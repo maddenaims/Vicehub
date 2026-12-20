@@ -1,6 +1,6 @@
 # Vicehub
 
-A Windows desktop app that keeps your GTA VI PC launchers, saves, mods, settings and gameplay recordings in one place.
+A Windows desktop app that keeps your PC launchers, saves, mods, settings and gameplay recordings in one place.
 
 Vicehub does not include or download the game, any launcher, or any mods. It organizes what you already have installed.
 
