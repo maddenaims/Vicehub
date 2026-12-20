@@ -131,7 +131,7 @@ try {
 
     if ($InstallDir -ne $source) {
         $files = 'server.py', 'app_update.py', 'VERSION', 'update.js', 'settings_manager.py', 'mod_manager.py', 'github_mods.py', 'save_manager.py', 'recordings.py', 'clips.py', 'projects.py', 'customize.py', 'site_browser.py', 'discovery.py',
-            'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'timeline.js', 'customize.js',
+            'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'timeline.js', 'image_editor.js', 'customize.js',
             'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'uninstall.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
         if (Test-Path (Join-Path $InstallDir 'server.py')) {
             # Keep the current app files until the new version is in place. Data, python, and anything else in the folder is not touched.

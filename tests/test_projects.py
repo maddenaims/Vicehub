@@ -221,6 +221,136 @@ class ProjectTimelineTests(unittest.TestCase):
         self.assertAlmostEqual(clips.duration(FFMPEG, Path(exp2['path'])), 3.5, delta=0.35)
         self.assertIsNotNone(exp2['fpsAvg'])
 
+    def test_custom_fps_overlay_position_and_scale(self):
+        dest = self.root / 'custom_hud.ass'
+        items = [({
+            'duration': 2.0, 'offset': 0.0,
+            'fpsSeries': [60.0, 62.0],
+            'ftSeries': [16.7, 18.2, 20.0, 16.5],
+            'baseFtSeries': [33.3, 33.4, 33.2, 33.3],
+            'fgFtSeries': [16.7, 16.8, 16.6, 16.7],
+        }, {'fpsAvg': 60.0, 'fpsP1': 55.0})]
+        ok = projects._build_fps_overlay_ass(self.root, items, dest, position='custom', fps_x=0.25, fps_y=0.5, fps_scale=1.5)
+        self.assertTrue(ok)
+        txt = dest.read_text(encoding='utf-8')
+        self.assertIn('Style: HUDNum,Segoe UI,84,', txt)
+        self.assertIn('33.3 ms', txt)
+        self.assertIn('[FG]', txt)
+        self.assertIn(r'\1c&H00FFFFFF&\p1}', txt)
+        self.assertIn(r'{\an8\pos(698,540)}', txt)
+
+    def test_save_image_overlay_track_and_clip_effects(self):
+        # 1. Create a project and import the test recording into it
+        recs = [r for g in self.rec.listing(hub)['groups'] for r in g['recordings']]
+        rec = next(r for r in recs if r['name'] == 'benchmark.mp4')
+        projects.action(hub, 'proj-create', dict(name='Overlay & FX Test'))
+        proj = next(p for p in projects.listing(hub)['projects'] if p['name'] == 'Overlay & FX Test')
+        projects.action(hub, 'proj-add-recording', dict(project=proj['id'], recId=rec['id'], addToTimeline=True))
+        proj = next(p for p in projects.listing(hub)['projects'] if p['id'] == proj['id'])
+        self.assertEqual(len(proj['clips']), 1)
+        clip = proj['clips'][0]
+
+        # 2. Save a 1x1 PNG into Project Bin (media) and as a Thumbnail (with alsoAddToBin)
+        import base64
+        tiny_png = base64.b64decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+        )
+        data_url = 'data:image/png;base64,' + base64.b64encode(tiny_png).decode('ascii')
+        projects.action(hub, 'proj-save-image', dict(
+            project=proj['id'], name='logo_badge', dataUrl=data_url, target='media',
+        ))
+        proj_m = next(p for p in projects.listing(hub)['projects'] if p['id'] == proj['id'])
+        self.assertEqual(len(proj_m['mediaClips']), 1)
+        media_item = proj_m['mediaClips'][0]
+        self.assertTrue(media_item['name'].startswith('logo_badge'))
+        self.assertTrue(self.rec.path_for(hub, media_item['id']).is_file())
+
+        projects.action(hub, 'proj-save-image', dict(
+            project=proj['id'], name='thumb_01', dataUrl=data_url, target='thumbnail', alsoAddToBin=True,
+        ))
+        proj_t = next(p for p in projects.listing(hub)['projects'] if p['id'] == proj['id'])
+        self.assertEqual(len(proj_t['thumbnails']), 1)
+        self.assertEqual(len(proj_t['mediaClips']), 2)
+
+        # 3. Save timeline with per-clip audio effects (volume, fadeIn, fadeOut) and OV1 overlay item
+        v1_track = next(t for t in proj_t['timeline']['tracks'] if t['type'] == 'video')
+        tl_save = {'tracks': [
+            {
+                'id': 'v1', 'type': 'video', 'name': 'Video 1', 'muted': False, 'volume': 1.0,
+                'items': [{
+                    'id': 'v_fx_1', 'clipId': clip['id'], 'in': 0.0, 'out': 3.0,
+                    'transition': 'none', 'transitionDuration': 0.0,
+                    'volume': 1.35, 'fadeIn': 0.5, 'fadeOut': 0.75,
+                }],
+            },
+            {'id': 'a1', 'type': 'audio', 'name': 'Audio 1', 'muted': False, 'volume': 1.0, 'items': []},
+            {
+                'id': 'ov1', 'type': 'overlay', 'name': 'Overlays', 'muted': False,
+                'items': [{
+                    'id': 'ov_1', 'mediaId': media_item['id'],
+                    'offset': 0.4, 'duration': 2.0,
+                    'x': 0.5, 'y': 0.5, 'scale': 0.3, 'opacity': 0.9,
+                    'animIn': 'slide-up', 'animOut': 'fade', 'animDuration': 0.35,
+                    'hidden': False,
+                }],
+            },
+        ]}
+        projects.action(hub, 'proj-timeline-save', dict(project=proj['id'], timeline=tl_save))
+        proj_saved = next(p for p in projects.listing(hub)['projects'] if p['id'] == proj['id'])
+        v_it = next(t for t in proj_saved['timeline']['tracks'] if t['type'] == 'video')['items'][0]
+        self.assertAlmostEqual(v_it['volume'], 1.35, delta=0.01)
+        self.assertAlmostEqual(v_it['fadeIn'], 0.5, delta=0.01)
+        self.assertAlmostEqual(v_it['fadeOut'], 0.75, delta=0.01)
+        ov_it = next(t for t in proj_saved['timeline']['tracks'] if t['type'] == 'overlay')['items'][0]
+        self.assertEqual(ov_it['mediaId'], media_item['id'])
+        self.assertEqual(ov_it['animIn'], 'slide-up')
+        self.assertEqual(ov_it['animOut'], 'fade')
+
+        # 4. Verify _overlay_filter_chain builds valid ffmpeg expressions for fade/slide/pop
+        parts, out_lbl = projects._overlay_filter_chain(1, 0, ov_it, 1920, 1080, '[vbase]')
+        fc = ';'.join(parts)
+        self.assertIn('[ovsrc0]', fc)
+        self.assertIn('overlay=', fc)
+        self.assertIn("enable='between(t,0.400,2.400)'", fc)
+        self.assertEqual(out_lbl, '[vov0]')
+
+        # 5. Export timeline with both clip audio FX and OV1 overlay burned in
+        projects.action(hub, 'proj-export', dict(project=proj['id'], name='fx_and_overlay_cut'))
+        ej = [j for j in self.wait_export() if j['output'].startswith('fx_and_overlay_cut')][0]
+        self.assertEqual(ej['state'], 'done', ej['error'])
+        proj_exp = next(p for p in projects.listing(hub)['projects'] if p['id'] == proj['id'])
+        exp = next(e for e in proj_exp['exports'] if e['name'].startswith('fx_and_overlay_cut'))
+        self.assertAlmostEqual(clips.duration(FFMPEG, Path(exp['path'])), 3.0, delta=0.35)
+
+        # 6. Pinned overlay follows its V1 clip when a new clip is inserted before it; unpinned stays put
+        tl_pin = {'tracks': [
+            {'id': 'v1', 'type': 'video', 'name': 'Video 1', 'items': [
+                {'id': 'v_host', 'clipId': clip['id'], 'in': 0.0, 'out': 3.0},
+            ]},
+            {'id': 'a1', 'type': 'audio', 'name': 'Audio 1', 'items': []},
+            {'id': 'ov1', 'type': 'overlay', 'name': 'Media 1', 'items': [
+                {'id': 'ov_pinned', 'mediaId': media_item['id'], 'offset': 0.8, 'duration': 1.5, 'pinClipId': 'v_host', 'pinOffset': 0.8},
+                {'id': 'ov_free', 'mediaId': media_item['id'], 'offset': 0.5, 'duration': 1.5, 'pinClipId': None, 'pinOffset': None},
+            ]},
+        ]}
+        projects.action(hub, 'proj-timeline-save', dict(project=proj['id'], timeline=tl_pin))
+        # Insert a 2.5s clip BEFORE v_host
+        tl_pin['tracks'][0]['items'].insert(0, {'id': 'v_intro', 'clipId': clip['id'], 'in': 0.0, 'out': 2.5})
+        projects.action(hub, 'proj-timeline-save', dict(project=proj['id'], timeline=tl_pin))
+        proj_shifted = next(p for p in projects.listing(hub)['projects'] if p['id'] == proj['id'])
+        ov_map = {x['id']: x for x in next(t for t in proj_shifted['timeline']['tracks'] if t['type'] == 'overlay')['items']}
+        # v_host now starts at 2.5s -> ov_pinned moves to 2.5 + 0.8 = 3.3s; ov_free stays at 0.5s
+        self.assertAlmostEqual(ov_map['ov_pinned']['offset'], 3.3, delta=0.05)
+        self.assertEqual(ov_map['ov_pinned']['pinClipId'], 'v_host')
+        self.assertAlmostEqual(ov_map['ov_free']['offset'], 0.5, delta=0.05)
+
+        # Removing v_host gracefully unpins ov_pinned
+        tl_pin['tracks'][0]['items'] = [it for it in tl_pin['tracks'][0]['items'] if it['id'] != 'v_host']
+        projects.action(hub, 'proj-timeline-save', dict(project=proj['id'], timeline=tl_pin))
+        proj_unpinned = next(p for p in projects.listing(hub)['projects'] if p['id'] == proj['id'])
+        ov_map2 = {x['id']: x for x in next(t for t in proj_unpinned['timeline']['tracks'] if t['type'] == 'overlay')['items']}
+        self.assertIsNone(ov_map2['ov_pinned']['pinClipId'])
+
 
 if __name__ == '__main__':
     unittest.main()

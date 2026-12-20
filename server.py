@@ -287,6 +287,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/github.js': return self.respond((HOME/'github.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/recordings.js': return self.respond((HOME/'recordings.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/timeline.js': return self.respond((HOME/'timeline.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/image_editor.js': return self.respond((HOME/'image_editor.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/customize.js': return self.respond((HOME/'customize.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/api/hub-custom': return self.respond(customize.view(sys.modules[__name__]))
             if self.path.startswith('/hub-art/'): return customize.serve_art(self,sys.modules[__name__])
@@ -294,6 +295,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/recordings': return self.respond(recordings.listing(sys.modules[__name__],recordings.live_status(sys.modules[__name__])))
             if self.path=='/api/projects': return self.respond(projects.listing(sys.modules[__name__]))
             if self.path.startswith('/media/'): return self.stream(recordings.path_for(sys.modules[__name__],urlsplit(self.path).path.split('/')[-1]))
+            if self.path.startswith('/thumb/'):
+                tp = recordings.thumbnail_for(sys.modules[__name__], urlsplit(self.path).path.split('/')[-1])
+                return self.respond(tp.read_bytes(), mime='image/jpeg')
             route=urlsplit(self.path);query=parse_qs(route.query)
             if route.path=='/api/browse': return self.respond(mod_manager.browse(query.get('q',[''])[0],query.get('url',[''])[0]))
             if route.path=='/api/mod-detail': return self.respond(mod_manager.mod_detail(query['url'][0]))
@@ -340,7 +344,8 @@ class Handler(BaseHTTPRequestHandler):
                 if length<=0 or length>64*1024*1024: raise ValueError('Choose a ZIP smaller than 64 MB.')
                 with LOCK:
                     import_zip(self.rfile.read(length)); return self.respond(view())
-            if length>1024*1024: raise ValueError('Request too large.')
+            max_json=24*1024*1024 if self.path=='/api/proj-save-image' else 1024*1024
+            if length>max_json: raise ValueError('Request too large.')
             args=json.loads(self.rfile.read(length)); action=self.path.removeprefix('/api/')
             if action=='shutdown':
                 self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return

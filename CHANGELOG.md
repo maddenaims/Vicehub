@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.3.0
+
+- **NLE Timeline Workspace & Resizable Panels**: Reorganized the Projects & Timeline editor into a 2-column upper split (**Project Bin** | **Timeline Preview**), a dedicated middle toolbar strip (**Overlay Options / Editing Tools / Export**), and a full-width **Editing Timeline** below—with draggable horizontal and vertical panel splitters (double-click to reset, saved across reloads) and container-scaled video preview.
+- **Grey Glass & White Glass Panel Surfaces**: Replaced the blue timeline panel backgrounds with translucent frosted glass and added a top-bar **Grey Glass | White Glass** toggle plus a live **Opacity** slider (`5%`–`90%`) with automatic dark/light contrast.
+- **Live Draggable & Resizable FPS + Frametime Overlay**: Preview, drag, and resize the benchmark-style FPS overlay directly on the timeline video and burn it at your exact custom position and scale on export. Displays large bold white **Base FPS**, smaller muted **Frame Gen FPS** with an `FG` badge when frame generation is active, and a flicker-free scrolling frametime graph with a coral dashed `33.3 ms` reference line (20 Hz CapFrameX telemetry, 60 FPS canvas preview, 10 Hz centisecond-aligned `.ass` export).
+- **Per-Clip Audio Effects (`✦ Clip effects`)**: Added a **Clip effects** button on every `V1` video clip with a per-clip **Volume** slider (`0%–200%`) plus **Audio Fade In** and **Audio Fade Out** toggles and duration sliders (`0.1s–5.0s`), applied live during playback and in ffmpeg MP4 exports.
+- **Timeline Media Overlays (`OV1`) & Clip Pinning**: Layer PNGs/images from the Project Bin onto Track `OV1` with timeline sliding, edge-handle duration resizing, video-monitor drag & resize, Appear/Disappear animations (`fade`, `slide-left/right/up/down`, `pop`), and **Pin to clip underneath** so inserting or reordering `V1` clips keeps pinned overlays locked to their clip.
+- **Smart Project Bin Drag & Drop**: Drag images from the Project Bin onto the timeline to auto-place on `OV1` at the drop time, drag audio clips to `A1`, and drag video clips onto `V1` with a live left/right/between-clips insertion indicator.
+- **Image Edit / Screenshot Studio (`EXPERIMENTAL`)**: New subtab in **Recordings** to capture frames from project clips (or via **📸 Grab Frame** on the timeline), layer Project Bin PNGs, text, badges, arrows, and shapes on a `1920×1080` canvas with background filters, and save directly to the Project Bin or `thumbnails/`.
+- **YouTube-Style Recordings Grid & Watch Stage**: Recordings now display cached 16:9 video thumbnails (`/thumb/<id>`) in a responsive multi-column grid with compact FPS strips and a full-width Watch Stage when playing or trimming a clip.
+- **Tactile UI Animations & Effects**: Added smooth page/drawer transitions, spring toasts and modals, tactile button press & click ripples, and cursor-following specular sheen on cards.
+- **Persistent Export Progress Dock & Timeline Alignment Fix**: Added a floating bottom-right export progress card visible across all tabs, and unified coordinate mapping (`0%–100%`) across the ruler, `V1`, `A1`, `OV1`, `FPS Data`, and playhead.
+
 ## 1.2.0
 
 - **Standalone installation (no Python required)**: `Install.cmd` / `install.ps1` now automatically bundles an embedded Python runtime when Python 3.12+ is not installed, and `Build Standalone.ps1` + `Vicehub.iss` build self-contained portable ZIP and Inno Setup installers.

@@ -12,7 +12,7 @@ foreach ($folder in 'Programs', 'Desktop') {
     if ((Test-Path $link) -and (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath -eq (Join-Path $root 'Vicehub.exe')) { Remove-Item $link }
 }
 $names = 'server.py', 'app_update.py', 'VERSION', 'CHANGELOG.md', 'update.js', 'settings_manager.py', 'mod_manager.py', 'github_mods.py', 'save_manager.py', 'recordings.py', 'clips.py', 'projects.py', 'customize.py', 'site_browser.py', 'discovery.py',
-    'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'timeline.js', 'customize.js',
+    'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'timeline.js', 'image_editor.js', 'customize.js',
     'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
     'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'desktop-error.log', 'desktop-server-error.log', 'python-path.txt',
     'webview2', 'fonts', 'default-art', 'python', '__pycache__', 'uninstall.ps1'

@@ -15,6 +15,8 @@ MIME = {
     '.webm': 'video/webm', '.flv': 'video/x-flv', '.ts': 'video/mp2t',
     '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4',
     '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.flac': 'audio/flac',
+    '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp', '.gif': 'image/gif',
 }
 IGNORED_EXE = ('unins', 'uninstall', 'crash', 'helper', 'update', 'setup', 'redist', 'dxsetup', 'launcher', 'installer', 'elevate')
 TOLERANCE = 8  # seconds of slack when pairing captures with recordings
@@ -438,10 +440,35 @@ def capture_stats(path):
         if elapsed >= edge - 1e-9:
             series.append(round(count / (acc / 1000), 1)); acc, count = 0.0, 0; edge += width
     if count: series.append(round(count / (acc / 1000), 1))
+    # High-resolution frametime series (~20 Hz, capped at 4000 points) for fast FPS readout & frametime graph
+    ft_bins = max(1, min(4000, int(round(total * 20))))
+    ft_w, ft_series, f_acc, f_cnt, f_el, f_edge = total / ft_bins, [], 0.0, 0, 0.0, total / ft_bins
+    for ft in times:
+        f_el += ft / 1000; f_acc += ft; f_cnt += 1
+        if f_el >= f_edge - 1e-9:
+            ft_series.append(round(f_acc / f_cnt, 1)); f_acc, f_cnt = 0.0, 0; f_edge += ft_w
+    if f_cnt: ft_series.append(round(f_acc / f_cnt, 1))
     end = parse_utc(info.get('CreationDate')) or Path(path).stat().st_mtime
     # Frame generation shows up as extra presents a few ms after each real frame (e.g. 33 ms + 0.6 ms pairs).
     short = sum(1 for x in times if x < 3)
     fg = short / len(times) >= 0.2
+    base_ft_series = []
+    if fg:
+        # Collapse <3ms generated frames into their parent real frame to get real base frametimes
+        real_fts = []
+        for x in times:
+            if x < 3 and real_fts:
+                real_fts[-1] += x
+            else:
+                real_fts.append(x)
+        if real_fts:
+            bf_bins = max(1, min(4000, int(round(total * 20))))
+            bf_w, b_acc, b_cnt, b_el, b_edge = total / bf_bins, 0.0, 0, 0.0, total / bf_bins
+            for ft in real_fts:
+                b_el += ft / 1000; b_acc += ft; b_cnt += 1
+                if b_el >= b_edge - 1e-9:
+                    base_ft_series.append(round(b_acc / b_cnt, 1)); b_acc, b_cnt = 0.0, 0; b_edge += bf_w
+            if b_cnt: base_ft_series.append(round(b_acc / b_cnt, 1))
     early, clock = 0, 0.0
     for x in times:
         clock += x
@@ -453,6 +480,7 @@ def capture_stats(path):
             'avg': round(len(times) / total, 1), 'p1': round(1000 / pct(0.99), 1), 'p01': round(1000 / pct(0.999), 1),
             'min': round(1000 / ordered[-1], 1), 'max': round(1000 / ordered[0], 1),
             'resolution': info.get('ResolutionInfo') or '', 'gpu': info.get('GPU') or '', 'series': series,
+            'ftSeries': ft_series, 'baseFtSeries': base_ft_series, 'ftHz': round(len(ft_series) / total, 2) if total > 0 else 20.0,
             'frameGen': fg, 'frameGenLost': fg_lost, 'baseFromPairs': round((len(times) - short) / total, 1) if fg else None}
 
 def load_json(path, default):
@@ -628,6 +656,42 @@ def path_for(h, ident):
     pp = P.path_for(h, ident)
     if pp: return pp
     raise ValueError('Recording is no longer available. Refresh the list.')
+
+
+_thumb_sem = threading.BoundedSemaphore(4)
+
+def thumbnail_for(h, ident):
+    """Return path to a cached 480px JPEG thumbnail extracted near the start of a recording."""
+    src = path_for(h, ident)
+    if src.suffix.lower() not in VIDEO_EXT:
+        raise ValueError('Not a video file.')
+    st = src.stat()
+    thumbs_dir = h.DATA / 'thumbs'
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    safe_id = re.sub(r'[^A-Za-z0-9_-]', '', str(ident))[:40] or 'vid'
+    dest = thumbs_dir / f'{safe_id}_{int(st.st_mtime)}_{st.st_size}.jpg'
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    import clips as C
+    ff = C.ffmpeg(h)
+    if not ff:
+        raise ValueError('ffmpeg not available for thumbnails.')
+    tmp = thumbs_dir / f'{safe_id}_{os.getpid()}_{threading.get_ident()}.tmp.jpg'
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    with _thumb_sem:
+        if dest.is_file() and dest.stat().st_size > 0:
+            return dest
+        try:
+            for seek in ('0.5', '0'):
+                cmd = [ff, '-hide_banner', '-loglevel', 'error', '-y', '-ss', seek,
+                       '-i', str(src), '-vframes', '1', '-vf', 'scale=480:-2', '-q:v', '5', str(tmp)]
+                subprocess.run(cmd, check=False, capture_output=True, timeout=15, creationflags=flags)
+                if tmp.is_file() and tmp.stat().st_size > 0:
+                    os.replace(tmp, dest)
+                    return dest
+        finally:
+            tmp.unlink(missing_ok=True)
+    raise ValueError('Could not generate thumbnail.')
 
 
 # ---------------------------------------------------------------- moving
