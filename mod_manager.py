@@ -65,8 +65,9 @@ def safe_name(raw):
     if any(re.match(r'^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)',part,re.I) for part in name.split('/')):raise ValueError('Reserved Windows path in ZIP.')
     return name
 
-def import_zip(h,raw,name,source=''):
-    """raw is the ZIP's bytes or the path of a ZIP file on disk (large downloads and uploads stay on disk)."""
+def unpack(raw,root):
+    """Check a ZIP and store it in root as archive.zip and content/. Returns its file list and size.
+    raw is the ZIP's bytes or the path of a ZIP file on disk (large downloads and uploads stay on disk)."""
     size=len(raw) if isinstance(raw,(bytes,bytearray)) else Path(raw).stat().st_size
     if size>MAX_ZIP:raise ValueError('This ZIP is over the 16 GB limit.')
     with zipfile.ZipFile(io.BytesIO(raw) if isinstance(raw,(bytes,bytearray)) else raw) as z:
@@ -80,19 +81,23 @@ def import_zip(h,raw,name,source=''):
             if rel.casefold() in names:raise ValueError('ZIP has duplicate Windows file paths.')
             names.add(rel.casefold())
             if (i.external_attr>>16)&0o170000==0o120000:raise ValueError('ZIP links are unsupported.')
-        pid=uuid.uuid4().hex;root=library(h)/pid;root.mkdir()
-        try:
-            if isinstance(raw,(bytes,bytearray)):(root/'archive.zip').write_bytes(raw)
-            else:shutil.copyfile(raw,root/'archive.zip')
-            content=root/'content';content.mkdir()
-            for i in entries:
-                target=content/safe_name(i.filename);target.parent.mkdir(parents=True,exist_ok=True)
-                with z.open(i) as src,target.open('wb') as out:shutil.copyfileobj(src,out)
-            data=dict(id=pid,name=(name.strip() or 'Imported mod')[:150],source=source,created=h.time.strftime('%Y-%m-%d %H:%M:%S'),files=[safe_name(i.filename) for i in entries],bytes=sum(i.file_size for i in entries),installations=[])
-            save(root,data);h.event('Added mod to hub: '+data['name']);return data
-        except Exception:shutil.rmtree(root);raise
+        if isinstance(raw,(bytes,bytearray)):(root/'archive.zip').write_bytes(raw)
+        else:shutil.copyfile(raw,root/'archive.zip')
+        content=root/'content';content.mkdir()
+        for i in entries:
+            target=content/safe_name(i.filename);target.parent.mkdir(parents=True,exist_ok=True)
+            with z.open(i) as src,target.open('wb') as out:shutil.copyfileobj(src,out)
+        return dict(files=[safe_name(i.filename) for i in entries],bytes=unpacked)
 
-def save(root,data):(root/'package.json').write_text(json.dumps(data,indent=2),encoding='utf-8')
+def import_zip(h,raw,name,source=''):
+    pid=uuid.uuid4().hex;root=library(h)/pid;root.mkdir()
+    try:
+        data=dict(id=pid,name=(name.strip() or 'Imported mod')[:150],source=source,created=h.time.strftime('%Y-%m-%d %H:%M:%S'),**unpack(raw,root),installations=[])
+        save(root,data);h.event('Added mod to hub: '+data['name']);return data
+    except Exception:shutil.rmtree(root);raise
+
+def save(root,data):
+    temp=root/'package.json.tmp';temp.write_text(json.dumps(data,indent=2),encoding='utf-8');temp.replace(root/'package.json')
 
 def exclude_managed(h,profile,entries):
     excluded=set(profile.get('syncExcluded',[]))
@@ -102,7 +107,8 @@ def exclude_managed(h,profile,entries):
     profile['syncExcluded']=sorted(excluded)
     h.state['conflicts']=[c for c in h.state['conflicts'] if not(c['profile']==profile['id'] and c['file'] in excluded)]
 
-def plan(h,pid,profile,mode='mods',prefix=''):
+def plan(h,pid,profile,mode='mods',prefix='',files=None,replacing=None):
+    """files and replacing are for updates: the new version's file list and the installation it takes over."""
     root,data=package(h,pid)
     p=next(p for p in h.state['profiles'] if p['id']==profile)
     if mode not in ('mods','root'):raise ValueError('Choose a destination.')
@@ -110,8 +116,8 @@ def plan(h,pid,profile,mode='mods',prefix=''):
     prefix=prefix.replace('\\','/').strip('/')
     if prefix:safe_name(prefix)
     result=[];seen=set()
-    owned={str(Path(f['target']).resolve()).casefold() for item in listing(h) for ins in item['installations'] for f in ins['files']}
-    for rel in data['files']:
+    owned={str(Path(f['target']).resolve()).casefold() for item in listing(h) for ins in item['installations'] if ins['id']!=replacing for f in ins['files']}
+    for rel in data['files'] if files is None else files:
         if prefix and not rel.startswith(prefix+'/'):continue
         mapped=rel[len(prefix)+1:] if prefix else rel
         path=target/mapped
@@ -141,7 +147,7 @@ def install(h,args):
             done.append(record)
             h.backup_copy(root/'content'/e['source'],dest)
             record['hash']=h.digest(dest)
-        data['installations'].append(dict(id=iid,profile=p['id'],launcher=p['name'],files=done))
+        data['installations'].append(dict(id=iid,profile=p['id'],launcher=p['name'],files=done,mode=args.get('mode','mods'),prefix=args.get('prefix','').replace('\\','/').strip('/')))
         save(root,data);h.event('Installed '+data['name']+' into '+p['name'])
         exclude_managed(h,p,done)
     except Exception:
@@ -196,7 +202,7 @@ class Links(HTMLParser):
 
 def url_ok(url):
     parsed=urllib.parse.urlsplit(url);host=parsed.hostname or ''
-    allowed=['gta6-mods.fr','github.com','objects.githubusercontent.com','release-assets.githubusercontent.com','codeload.github.com']
+    allowed=['gta6-mods.fr','github.com','api.github.com','objects.githubusercontent.com','release-assets.githubusercontent.com','codeload.github.com']
     if parsed.scheme!='https' or host not in allowed or parsed.username or parsed.password or parsed.port not in (None,443):raise ValueError('Download host unsupported. Open the source page and import its ZIP instead.')
     for info in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM):
         if not ipaddress.ip_address(info[4][0]).is_global:raise ValueError('Local network addresses are blocked.')
@@ -213,7 +219,7 @@ def fetch(url,limit=3*1024*1024,data=None):
         if len(raw)>limit:raise ValueError('Download exceeds size limit.')
         return raw
 
-def download(url,folder,limit=MAX_ZIP):
+def download(url,folder,limit=MAX_ZIP,zip_only=True):
     """Stream a download to a temporary file in folder (no size held in memory). Caller deletes it."""
     url_ok(url)
     op=urllib.request.build_opener(Redirects())
@@ -227,7 +233,7 @@ def download(url,folder,limit=MAX_ZIP):
                 done+=len(chunk)
                 if done>limit:raise ValueError('This download is over the 16 GB limit.')
                 out.write(chunk)
-        if not zipfile.is_zipfile(path):raise ValueError('The download is not a ZIP file. Open the mod page in your browser, download it there, then use Import ZIP (7z/RAR files need extracting and re-zipping first).')
+        if zip_only and not zipfile.is_zipfile(path):raise ValueError('The download is not a ZIP file. Open the mod page in your browser, download it there, then use Import ZIP (7z/RAR files need extracting and re-zipping first).')
         return path
     except Exception:
         path.unlink(missing_ok=True);raise
@@ -336,7 +342,7 @@ def share_folder(h):
     for name,pid in wanted.items():
         if name in bench:continue
         src,dest=library(h)/pid/'archive.zip',out/name
-        if made.get(name)==pid and dest.is_file() and dest.stat().st_size==src.stat().st_size:continue
+        if made.get(name)==pid and dest.is_file() and (dest.stat().st_size,int(dest.stat().st_mtime))==(src.stat().st_size,int(src.stat().st_mtime)):continue
         dest.unlink(missing_ok=True)
         try:os.link(src,dest)
         except OSError:shutil.copy2(src,dest)

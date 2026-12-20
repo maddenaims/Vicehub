@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys
 import settings_manager
 import mod_manager
+import github_mods
 import save_manager
 import recordings
 import customize
@@ -253,6 +254,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/settings.js': return self.respond((HOME/'settings.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/saves.js': return self.respond((HOME/'saves.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/browse.js': return self.respond((HOME/'browse.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/github.js': return self.respond((HOME/'github.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/recordings.js': return self.respond((HOME/'recordings.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/customize.js': return self.respond((HOME/'customize.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/api/hub-custom': return self.respond(customize.view(sys.modules[__name__]))
@@ -263,6 +265,7 @@ class Handler(BaseHTTPRequestHandler):
             route=urlsplit(self.path);query=parse_qs(route.query)
             if route.path=='/api/browse': return self.respond(mod_manager.browse(query.get('q',[''])[0],query.get('url',[''])[0]))
             if route.path=='/api/mod-detail': return self.respond(mod_manager.mod_detail(query['url'][0]))
+            if route.path=='/api/mod-github': return self.respond(github_mods.info(query.get('url',[''])[0]))
             if route.path=='/api/mod-comments': return self.respond(mod_manager.comments(query['url'][0],query.get('refresh',[''])[0]=='1'))
             if route.path=='/api/mod-discover':
                 with LOCK:return self.respond({'mods':mod_manager.discovered(sys.modules[__name__])})
@@ -313,6 +316,13 @@ class Handler(BaseHTTPRequestHandler):
                 hub=sys.modules[__name__]
                 recordings.action(hub,action,args)
                 return self.respond(recordings.listing(hub,recordings.live_status(hub)))
+            if action in ('mod-github-add','mod-github-check','mod-github-update'):
+                # These take the lock themselves, only while changing files.
+                hub=sys.modules[__name__];report=[];added=''
+                if action=='mod-github-check': github_mods.check(hub)
+                elif action=='mod-github-add': report,added=github_mods.add(hub,args)
+                else: report=github_mods.update(hub,args)
+                with LOCK: return self.respond(dict(view(),report=report,added=added))
             if action=='mod-download':
                 # Download outside LOCK so the rest of the hub keeps working during a big download.
                 hub=sys.modules[__name__];tmp=mod_manager.download(args['url'],mod_manager.library(hub))

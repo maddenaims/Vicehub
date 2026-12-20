@@ -9,6 +9,7 @@ Vicehub does not include or download the game, any launcher, or any mods. It org
 - **Launchers:** open every setup from one window, with your own photos, themes and wallpaper.
 - **Saves:** see each launcher's save slots with mission and completion percentage, keep copies in the hub, and load a save into another launcher.
 - **Mods:** browse gta6-mods.fr, keep mod ZIPs in a library, and install or remove them per launcher. Files that get replaced are backed up first.
+- **Mods from GitHub:** add a mod from its GitHub link, check for newer releases, and update it in every launcher at once.
 - **Settings:** edit launcher and mod config files, and save them as presets.
 - **Shared sync:** share mod files between compatible launchers.
 - **Recordings:** group OBS recordings by launcher, show matching CapFrameX FPS data, and trim clips.
@@ -61,11 +62,21 @@ You can add any other `.exe`, `.cmd` or `.bat` launcher and choose its folders. 
 - **The F8 message** expects F8 to be your recording hotkey in OBS. You can turn off the message, its sound and the REC badge.
 - **Importing a save replaces that slot** in the launcher. The launcher's current saves are backed up in the hub first.
 
+## Mods from GitHub
+
+In **Browse Mods** or **Mod library**, click **Add from GitHub** and paste a repository or release link. The hub uses ZIP and ASI files from the repository's releases. If there are none, it uses the current source files. For a mod you already have, open it in the library and click **Connect to GitHub**.
+
+- **Checking:** the hub checks when you open the Mod library, at most every 6 hours, or when you click **Check for updates**. It never installs an update until you ask it to.
+- **Updating:** close the game and launcher first. Settings files you edited are kept, and every replaced file is backed up. If one launcher can't be updated, nothing is changed for that mod.
+- **Going back:** use **Choose version** to pick an older release.
+
+Only public repositories work. GitHub allows about 60 checks an hour without an account.
+
 ## Your data
 
 Everything the hub stores is in the `data` folder inside the install folder. Back up that folder to keep your hub saves, mod library and presets. Replaced files are in `data/backups`, each with an `origin.txt` that says where it came from.
 
-The app runs a small local service that only your own PC can reach (`127.0.0.1`). It goes online only for what you open under Browse Mods and for mod downloads. There is no account or tracking.
+The app runs a small local service that only your own PC can reach (`127.0.0.1`). It goes online only for what you open under Browse Mods, mod downloads, and update checks for mods you added from GitHub. There is no account or tracking.
 
 ## Development
 

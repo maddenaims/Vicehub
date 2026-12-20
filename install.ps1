@@ -83,8 +83,8 @@ try {
 
     New-Item -ItemType Directory -Force $InstallDir | Out-Null
     if ($InstallDir -ne $source) {
-        $files = 'server.py', 'settings_manager.py', 'mod_manager.py', 'save_manager.py', 'recordings.py', 'clips.py', 'customize.py', 'site_browser.py', 'discovery.py',
-            'index.html', 'settings.js', 'browse.js', 'saves.js', 'recordings.js', 'customize.js',
+        $files = 'server.py', 'settings_manager.py', 'mod_manager.py', 'github_mods.py', 'save_manager.py', 'recordings.py', 'clips.py', 'customize.py', 'site_browser.py', 'discovery.py',
+            'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'customize.js',
             'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'uninstall.ps1', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
         foreach ($name in $files) {
             $from = Join-Path $source $name
