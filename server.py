@@ -1,0 +1,403 @@
+"""Local GTA launcher, save vault, and conservative file-based mod synchronization."""
+import hashlib, io, json, os, secrets, shutil, subprocess, threading, time, uuid, webbrowser, zipfile
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import sys
+import settings_manager
+import mod_manager
+import save_manager
+import recordings
+import customize
+import discovery
+import re
+import tempfile
+from urllib.parse import urlsplit, parse_qs
+
+HOME = Path(__file__).resolve().parent
+ROOT = HOME.parent
+DATA = HOME / 'data'
+DATA.mkdir(exist_ok=True)
+LOCK = threading.RLock()
+TOKEN = secrets.token_urlsafe(32)
+CONFIG = DATA / 'workspace-v2.json'
+if not CONFIG.exists() and (DATA/'state.json').exists():
+    shutil.copy2(DATA/'state.json',CONFIG)
+
+def persist():
+    temp = CONFIG.with_suffix('.tmp')
+    temp.write_text(json.dumps(state, indent=2), encoding='utf-8')
+    temp.replace(CONFIG)
+
+def initial(): return {'profiles': [], 'events': [], 'conflicts': []}
+
+state = json.loads(CONFIG.read_text(encoding='utf-8')) if CONFIG.exists() else initial()
+
+def event(message):
+    state['events'].insert(0, {'time': time.strftime('%Y-%m-%d %H:%M:%S'), 'message': message})
+    state['events'] = state['events'][:100]
+
+def new_profile(**values):
+    return dict(dict(id=uuid.uuid4().hex, name='', exe='', saves='', mods='', sync=False, baseline={}, lastLaunch=None), **values)
+
+def add_found(paths):
+    """Add launchers found on this PC, skipping those already in the hub. Returns how many were added."""
+    known={os.path.normcase(str(Path(p['exe']).resolve())) for p in state['profiles'] if p.get('exe')}
+    added=0
+    for exe in paths:
+        if os.path.normcase(str(Path(exe).resolve())) in known: continue
+        p=new_profile(name=discovery.display_name(exe,{p['name'] for p in state['profiles']}),exe=str(exe))
+        discovery.complete(p); state['profiles'].append(p); added+=1
+        event('Added '+p['name'])
+    return added
+
+def remove_profile(p):
+    """Forget a launcher. Its own files, saves and mods stay where they are."""
+    if not p: raise ValueError('Launcher not found.')
+    if any(i['profile']==p['id'] for m in mod_manager.listing(sys.modules[__name__]) for i in m['installations']):
+        raise ValueError('Remove the mods this hub installed in '+p['name']+' first (Mod library).')
+    state['profiles'].remove(p)
+    state['conflicts']=[c for c in state['conflicts'] if c['profile']!=p['id']]
+    event('Removed '+p['name']+' from the hub; its files were not changed')
+
+def directory(value):
+    if not value or not Path(value).is_absolute():
+        raise ValueError('Enter an absolute folder path first.')
+    p = Path(value).resolve()
+    if not p.is_dir():
+        raise ValueError('Folder does not exist: ' + str(p))
+    if p == p.parent or p == ROOT or p == HOME or p.is_relative_to(DATA) or DATA.is_relative_to(p):
+        raise ValueError('Choose a dedicated saves or mods folder, not the drive or hub folder.')
+    return p
+
+def files(folder):
+    if not folder.exists(): return {}
+    result = {}
+    for base, dirs, names in os.walk(folder, followlinks=False):
+        dirs[:] = [d for d in dirs if not (Path(base)/d).is_symlink() and not (Path(base)/d).is_junction()]
+        for name in names:
+            p = Path(base)/name
+            if p.is_symlink(): continue
+            result[p.relative_to(folder).as_posix()] = p
+    return result
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for chunk in iter(lambda: f.read(1024*1024), b''): h.update(chunk)
+    return h.hexdigest()
+
+def backup_copy(source, target):
+    if target.exists():
+        dest = DATA/'backups'/uuid.uuid4().hex/target.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target, dest)
+        (dest.parent/'origin.txt').write_text(str(target), encoding='utf-8')
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Refuse junction/symlink targets, including parent directories.
+    if any(p.is_symlink() or p.is_junction() for p in [target, *target.parents]):
+        raise ValueError('Linked destination paths are not supported.')
+    temp = target.with_name(target.name + '.vicehub-' + uuid.uuid4().hex)
+    try:
+        shutil.copy2(source, temp)
+        temp.replace(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+LIB = DATA/'mods'
+LIB.mkdir(exist_ok=True)
+
+def mod_library(p):
+    group=p.get('syncGroup','')
+    if group and not all(c.isalnum() or c in '-_' for c in group): raise ValueError('Invalid mod group.')
+    root=LIB/group if group else LIB
+    root.mkdir(exist_ok=True)
+    return root
+
+def mod_files(p, root):
+    entries=files(root)
+    entries={rel:f for rel,f in entries.items() if rel not in p.get('syncExcluded',[])}
+    if p.get('syncFiles') is not None:
+        return {rel:f for rel,f in entries.items() if rel in p['syncFiles']}
+    return entries
+
+def scan_mods():
+    """Publish edits only; pull is explicit or before launch. Never delete files."""
+    for p in state['profiles']:
+        if not p['sync'] or not p['mods']: continue
+        try:
+            local = mod_files(p,directory(p['mods']))
+            for rel, path in local.items():
+                current = digest(path)
+                old = p['baseline'].get(rel)
+                main = mod_library(p)/rel
+                central = digest(main) if main.exists() else None
+                if current == central:
+                    p['baseline'][rel] = current
+                    continue
+                if current == old: continue
+                if central is None or central == old:
+                    backup_copy(path, main)
+                    p['baseline'][rel] = current
+                    event(p['name'] + ': published ' + rel)
+                elif not any(c['profile']==p['id'] and c['file']==rel for c in state['conflicts']):
+                    state['conflicts'].append({'id':uuid.uuid4().hex, 'profile':p['id'], 'file':rel})
+                    event(p['name'] + ': conflict in ' + rel)
+        except (OSError, ValueError) as e:
+            event(p['name'] + ': sync paused — ' + str(e))
+    persist()
+
+def pull(p):
+    scan_mods()
+    if any(c['profile']==p['id'] for c in state['conflicts']):
+        raise ValueError('Resolve this setup’s mod conflicts before updating or launching with sync.')
+    root = directory(p['mods'])
+    for rel, path in mod_files(p,mod_library(p)).items():
+        target = root/rel
+        if not target.exists() or digest(target) != digest(path): backup_copy(path, target)
+        p['baseline'][rel] = digest(path)
+    event(p['name'] + ': updated from main mod library')
+    persist()
+
+def snapshot(p, label=''):
+    root = directory(p['saves'])
+    entries = files(root)
+    if not entries: raise ValueError('The saves folder is empty.')
+    sid = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8]
+    vault = DATA/'saves'; vault.mkdir(exist_ok=True)
+    with zipfile.ZipFile(vault/(sid+'.zip'), 'w', zipfile.ZIP_DEFLATED) as z:
+        for rel, path in entries.items(): z.write(path, rel)
+    (vault/(sid+'.json')).write_text(json.dumps({'id':sid,'name':label or p['name']+' save', 'profile':p['name'], 'created':time.strftime('%Y-%m-%d %H:%M:%S'), 'files':len(entries)}), encoding='utf-8')
+    event('Saved snapshot: ' + (label or p['name']))
+    persist()
+
+def archive(sid):
+    if not sid or any(c not in '0123456789-abcdef' for c in sid): raise ValueError('Invalid snapshot.')
+    p = DATA/'saves'/(sid+'.zip')
+    if not p.is_file(): raise ValueError('Snapshot not found.')
+    return p
+
+def import_zip(raw):
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        infos = z.infolist()
+        if not infos or len(infos)>20000 or sum(i.file_size for i in infos)>1024**3:
+            raise ValueError('Archive is empty or exceeds the 1 GB / 20,000 file limit.')
+        for i in infos:
+            name = i.filename.replace('\\','/')
+            if name.startswith('/') or ':' in name or '..' in name.split('/') or (i.external_attr >> 16) & 0o170000 == 0o120000:
+                raise ValueError('Archive contains an unsafe path or link.')
+        if z.testzip(): raise ValueError('Archive is damaged.')
+        # External launcher exports commonly wrap the live save tree in saves/.
+        actual=[i for i in infos if not i.is_dir()]
+        if actual and all(i.filename.replace('\\','/').startswith('saves/') for i in actual):
+            normalized=io.BytesIO()
+            with zipfile.ZipFile(normalized,'w',zipfile.ZIP_DEFLATED) as out:
+                for i in actual:out.writestr(i.filename.replace('\\','/')[6:],z.read(i))
+            raw=normalized.getvalue()
+    sid=time.strftime('%Y%m%d-%H%M%S')+'-'+uuid.uuid4().hex[:8]
+    vault=DATA/'saves'; vault.mkdir(exist_ok=True)
+    (vault/(sid+'.zip')).write_bytes(raw)
+    (vault/(sid+'.json')).write_text(json.dumps(dict(id=sid,name='Imported ZIP · '+time.strftime('%H:%M'),profile='External backup',created=time.strftime('%Y-%m-%d %H:%M:%S'),files=sum(not i.is_dir() for i in infos))),encoding='utf-8')
+    event('Imported ZIP into save vault'); persist()
+
+def restore(p, sid):
+    root = directory(p['saves'])
+    zpath = archive(sid)
+    with zipfile.ZipFile(zpath) as z:
+        for info in z.infolist():
+            target = (root/info.filename).resolve()
+            if not target.is_relative_to(root): raise ValueError('Invalid archive path.')
+        if files(root): snapshot(p, 'Before restore · ' + p['name'])
+        scratch = DATA/'staging'/uuid.uuid4().hex
+        scratch.mkdir(parents=True)
+        try:
+            z.extractall(scratch)
+            save_manager.clear_containers(root, scratch)
+            for rel, src in files(scratch).items(): backup_copy(src, root/rel)
+        finally: shutil.rmtree(scratch)
+    event('Restored save to ' + p['name']); persist()
+
+def view():
+    saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
+    return dict(profiles=state['profiles'], events=state['events'], conflicts=state['conflicts'], saves=sorted(saves,key=lambda s:s['id'],reverse=True), mods=[{'file':r,'bytes':p.stat().st_size} for r,p in files(LIB).items()], library=str(LIB), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]))
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args): pass
+    def respond(self, value, status=200, mime='application/json'):
+        data = json.dumps(value).encode() if mime=='application/json' else value
+        self.send_response(status); self.send_header('Content-Type',mime); self.send_header('Content-Length',str(len(data))); self.send_header('Cache-Control','no-store'); self.end_headers(); self.wfile.write(data)
+    def stream(self, path):
+        size=path.stat().st_size; start,end,status=0,size-1,200
+        m=re.match(r'bytes=(\d*)-(\d*)$',self.headers.get('Range','').strip())
+        if m and (m.group(1) or m.group(2)):
+            if m.group(1): start=int(m.group(1)); end=min(int(m.group(2)),size-1) if m.group(2) else size-1
+            else: start=max(0,size-int(m.group(2)))
+            if start>end or start>=size:
+                self.send_response(416); self.send_header('Content-Range',f'bytes */{size}'); self.send_header('Content-Length','0'); self.end_headers(); return
+            status=206
+        self.send_response(status); self.send_header('Content-Type',recordings.MIME.get(path.suffix.lower(),'application/octet-stream'))
+        self.send_header('Accept-Ranges','bytes'); self.send_header('Content-Length',str(end-start+1)); self.send_header('Cache-Control','no-store')
+        if status==206: self.send_header('Content-Range',f'bytes {start}-{end}/{size}')
+        self.end_headers()
+        try:
+            with path.open('rb') as f:
+                f.seek(start); remaining=end-start+1
+                while remaining>0:
+                    chunk=f.read(min(1024*1024,remaining))
+                    if not chunk: break
+                    self.wfile.write(chunk); remaining-=len(chunk)
+        except (ConnectionError, OSError): pass
+    def do_GET(self):
+        if self.headers.get('Host') != f'127.0.0.1:{self.server.server_port}': return self.respond({'error':'Invalid host'},403)
+        try:
+            if self.path=='/': return self.respond((HOME/'index.html').read_bytes(),mime='text/html; charset=utf-8')
+            if self.path=='/settings.js': return self.respond((HOME/'settings.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/saves.js': return self.respond((HOME/'saves.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/browse.js': return self.respond((HOME/'browse.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/recordings.js': return self.respond((HOME/'recordings.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/customize.js': return self.respond((HOME/'customize.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/api/hub-custom': return self.respond(customize.view(sys.modules[__name__]))
+            if self.path.startswith('/hub-art/'): return customize.serve_art(self,sys.modules[__name__])
+            if self.path=='/api/capture-status': return self.respond(recordings.live_status(sys.modules[__name__]) or {})
+            if self.path=='/api/recordings': return self.respond(recordings.listing(sys.modules[__name__],recordings.live_status(sys.modules[__name__])))
+            if self.path.startswith('/media/'): return self.stream(recordings.path_for(sys.modules[__name__],urlsplit(self.path).path.split('/')[-1]))
+            route=urlsplit(self.path);query=parse_qs(route.query)
+            if route.path=='/api/browse': return self.respond(mod_manager.browse(query.get('q',[''])[0],query.get('url',[''])[0]))
+            if route.path=='/api/mod-detail': return self.respond(mod_manager.mod_detail(query['url'][0]))
+            if route.path=='/api/mod-comments': return self.respond(mod_manager.comments(query['url'][0],query.get('refresh',[''])[0]=='1'))
+            if route.path=='/api/mod-discover':
+                with LOCK:return self.respond({'mods':mod_manager.discovered(sys.modules[__name__])})
+            if route.path=='/api/preset-preview':
+                with LOCK:return self.respond(settings_manager.preview(sys.modules[__name__],query['id'][0]))
+            if route.path=='/api/mod-downloads': return self.respond(mod_manager.downloads(query['url'][0]))
+            if route.path=='/api/mod-plan':
+                with LOCK:
+                    _,_,_,entries=mod_manager.plan(sys.modules[__name__],query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0])
+                    return self.respond({'files':entries})
+            if self.path=='/api/state':
+                with LOCK: return self.respond(view())
+            if self.path.startswith('/api/settings/'):
+                with LOCK: return self.respond(settings_manager.read(sys.modules[__name__],self.path.split('/')[-1]))
+            if self.path.startswith('/export/'):
+                return self.respond(archive(self.path.split('/')[-1]).read_bytes(),mime='application/zip')
+            self.respond({'error':'Not found'},404)
+        except Exception as e: self.respond({'error':str(e)},400)
+    def do_POST(self):
+        if self.headers.get('X-Hub-Token') != TOKEN: return self.respond({'error':'Reload the dashboard.'},403)
+        try:
+            length=int(self.headers.get('Content-Length',0))
+            if self.path.startswith('/api/hub-'): return customize.handle_post(self,sys.modules[__name__],length)
+            if self.path.startswith('/api/mod-upload?'):
+                if length<=0 or length>mod_manager.MAX_ZIP:raise ValueError('Choose a mod ZIP smaller than 16 GB.')
+                query=parse_qs(urlsplit(self.path).query)
+                fd,tmp=tempfile.mkstemp(suffix='.zip.partial',dir=mod_manager.library(sys.modules[__name__]));tmp=Path(tmp)
+                try:
+                    with os.fdopen(fd,'wb') as out:  # stream to disk so large mods never sit in memory
+                        left=length
+                        while left>0:
+                            chunk=self.rfile.read(min(1024*1024,left))
+                            if not chunk:raise ValueError('The upload stopped early. Try again.')
+                            out.write(chunk);left-=len(chunk)
+                    with LOCK:
+                        mod_manager.import_zip(sys.modules[__name__],tmp,query.get('name',['Imported mod'])[0],query.get('source',[''])[0]);persist();return self.respond(view())
+                finally:tmp.unlink(missing_ok=True)
+            if self.path=='/api/import-zip':
+                if length<=0 or length>64*1024*1024: raise ValueError('Choose a ZIP smaller than 64 MB.')
+                with LOCK:
+                    import_zip(self.rfile.read(length)); return self.respond(view())
+            if length>1024*1024: raise ValueError('Request too large.')
+            args=json.loads(self.rfile.read(length)); action=self.path.removeprefix('/api/')
+            if action=='shutdown':
+                self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
+            if action.startswith('rec-'):
+                # Outside LOCK: recording actions take the index lock first, then LOCK.
+                hub=sys.modules[__name__]
+                recordings.action(hub,action,args)
+                return self.respond(recordings.listing(hub,recordings.live_status(hub)))
+            if action=='mod-download':
+                # Download outside LOCK so the rest of the hub keeps working during a big download.
+                hub=sys.modules[__name__];tmp=mod_manager.download(args['url'],mod_manager.library(hub))
+                try:
+                    with LOCK:mod_manager.import_zip(hub,tmp,args.get('name','Downloaded mod'),args.get('source',args['url']));persist();return self.respond(view())
+                finally:tmp.unlink(missing_ok=True)
+            if action=='find-launchers':
+                # Search outside LOCK: walking folders can take a while.
+                raw=str(args.get('folder','')).strip().strip('"')
+                if raw and (not Path(raw).is_absolute() or not Path(raw).is_dir()): raise ValueError('That folder does not exist. Enter a full folder path.')
+                paths=discovery.scan([Path(raw)] if raw else discovery.default_folders(HOME))
+                with LOCK:
+                    added=add_found(paths); persist(); return self.respond(dict(view(),found=len(paths),added=added))
+            with LOCK:
+                p=next((p for p in state['profiles'] if p['id']==args.get('id')),None)
+                if action=='save-launch':
+                    save_manager.prepare_launch(sys.modules[__name__],p,args); action='launch'
+                if action.startswith('mod-'):
+                    mod_manager.action(sys.modules[__name__],action,args)
+                elif action.startswith('save-'):
+                    save_manager.action(sys.modules[__name__],action,args)
+                elif action in ('settings-save','preset-save','preset-apply','preset-delete','preset-rename'):
+                    settings_manager.action(sys.modules[__name__],action,args)
+                elif action=='profile':
+                    if not p:
+                        p=new_profile(); state['profiles'].append(p)
+                    if p.get('mods') != args['mods']: p['baseline']={}
+                    if p['exe'] != args['exe']: p['settingsFiles']=[]
+                    p.update({k:args[k] for k in ['name','exe','saves','mods','sync']})
+                    discovery.complete(p)
+                    event('Configured '+p['name'])
+                elif action=='profile-remove': remove_profile(p)
+                elif action=='scan': scan_mods()
+                elif action=='pull': pull(p)
+                elif action=='launch':
+                    if p['sync']: pull(p)
+                    if recordings.settings(sys.modules[__name__]).get('autoStart'): recordings.ensure_apps_async(sys.modules[__name__])
+                    exe=Path(p['exe'])
+                    if not exe.is_file() or exe.suffix.lower() not in ('.exe','.cmd','.bat'): raise ValueError('Choose an existing launcher EXE, CMD or BAT.')
+                    if args.get('direct') and save_manager.direct_play(sys.modules[__name__],p): pass
+                    elif exe.suffix.lower()=='.exe': subprocess.Popen([str(exe)],cwd=exe.parent)
+                    else: os.startfile(str(exe),cwd=str(exe.parent))
+                    p['lastLaunch']=time.strftime('%Y-%m-%d %H:%M'); event('Opened '+p['name'])
+                elif action=='snapshot': snapshot(p,args.get('label',''))
+                elif action=='restore': restore(p,args['snapshot'])
+                elif action=='resolve':
+                    c=next(c for c in state['conflicts'] if c['id']==args['conflict'])
+                    owner=next(p for p in state['profiles'] if p['id']==c['profile'])
+                    local=directory(owner['mods'])/c['file']; main=mod_library(owner)/c['file']
+                    if args['choice']=='local': backup_copy(local,main)
+                    else: backup_copy(main,local)
+                    owner['baseline'][c['file']]=digest(local)
+                    state['conflicts'].remove(c); event('Resolved '+c['file'])
+                elif action=='open-data': os.startfile(str(DATA))
+                else: raise ValueError('Unknown action.')
+                persist(); self.respond(view())
+        except Exception as e: self.respond({'error':str(e)},400)
+
+def watch():
+    while True:
+        time.sleep(10)
+        with LOCK:
+            try: scan_mods()
+            except Exception as e: event('Watcher: '+str(e))
+
+if __name__=='__main__':
+    server_lock=None
+    if os.name=='nt':
+        import msvcrt
+        server_lock=(DATA/'server.lock').open('a+b')
+        server_lock.seek(0);server_lock.write(b'1');server_lock.flush();server_lock.seek(0)
+        try:msvcrt.locking(server_lock.fileno(),msvcrt.LK_NBLCK,1)
+        except OSError:
+            info=json.loads((DATA/'desktop-server.json').read_text(encoding='utf-8'))
+            print('Vicehub is running at '+info['url'],flush=True)
+            if '--no-browser' not in sys.argv:webbrowser.open(info['url'])
+            sys.exit(0)
+    for p in state['profiles']: discovery.complete(p)  # pick up settings files added since last time
+    persist()
+    server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+    threading.Thread(target=watch,daemon=True).start()
+    recordings.start_monitor(sys.modules[__name__])
+    url=f'http://127.0.0.1:{server.server_port}'
+    (DATA/'desktop-server.json').write_text(json.dumps({'url':url,'pid':os.getpid()}),encoding='utf-8')
+    (DATA/'server.pid').write_text(str(os.getpid()),encoding='utf-8')
+    print('Vicehub is running at '+url+' — close this window to stop.',flush=True)
+    if '--no-browser' not in sys.argv:threading.Thread(target=webbrowser.open,args=(url,),daemon=True).start()
+    server.serve_forever()

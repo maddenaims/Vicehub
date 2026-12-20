@@ -1,0 +1,665 @@
+"""Game saves per launcher: lists each launcher's save slots with mission and
+completion percentage, imports single slots into the hub's save vault, and
+renames or deletes vault entries.
+
+Save layout (shared by every runtime here):
+    <saves>/<user>/<service>/SARC0001~<hash>/v<N>/{0,1,manifest}
+The runtime loads the highest complete v<N>. Blob `0` starts with an `ASAV`
+header: UTF-16 mission name at 0x28 and the completion percentage as a
+little-endian float at 0x158."""
+import io, json, math, os, re, shutil, struct, subprocess, threading, time, uuid, zipfile
+from pathlib import Path
+
+SLOT = re.compile(r'^SARC(\d{4})~[0-9A-Fa-f]{1,32}$')
+CONTAINER = re.compile(r'^(SARC\d{4}|Player|SettingsProfileSettings)~[0-9A-Fa-f]{1,32}$')
+VERSION = re.compile(r'^v([1-9]\d{0,8})$')
+GUID = re.compile(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
+DEFAULT_HOME = ('0009000000000001', '00000000-0000-0000-0000-00007952987a')
+HEADER = 0x180
+MAX_DEPTH = 6
+MAX_SOURCES = 60
+_cache = {}
+
+
+def parse_header(raw):
+    """Mission, completion % and autosave flag from the start of blob `0`."""
+    if len(raw) < 0x15c or raw[:4] != b'ASAV':
+        return None
+    mission = raw[0x28:0x128].decode('utf-16-le', 'replace').split('\0')[0].strip()
+    pct = struct.unpack_from('<f', raw, 0x158)[0]
+    if not math.isfinite(pct) or pct < 0 or pct > 100.5:
+        pct = None
+    autosave = mission.startswith('(Autosave)')
+    if autosave:
+        mission = mission[len('(Autosave)'):].strip()
+    return {'mission': mission or 'Untitled save', 'completion': None if pct is None else round(min(pct, 100.0), 2), 'autosave': autosave}
+
+
+def _plain_dir(p):
+    try:
+        return p.is_dir() and not p.is_symlink() and not p.is_junction()
+    except OSError:
+        return False
+
+
+def _subdirs(p):
+    try:
+        return sorted(d for d in p.iterdir() if _plain_dir(d))
+    except OSError:
+        return []
+
+
+def _find_containers(root, depth=0):
+    found = []
+    if depth > MAX_DEPTH:
+        return found
+    for d in _subdirs(root):
+        if SLOT.match(d.name):
+            found.append(d)
+        elif not CONTAINER.match(d.name) and not VERSION.match(d.name):
+            found.extend(_find_containers(d, depth + 1))
+    return found
+
+
+def _newest_version(container):
+    """The version the runtime loads: highest v<N> holding a manifest and blob 0."""
+    versions = sorted(((int(m.group(1)), d) for d in _subdirs(container) if (m := VERSION.match(d.name))), reverse=True)
+    for n, d in versions:
+        if (d / 'manifest').is_file() and (d / '0').is_file():
+            return n, d
+    return None
+
+
+def _header_from_file(path):
+    st = path.stat()
+    key = ('f', str(path), st.st_mtime_ns, st.st_size)
+    if key not in _cache:
+        with path.open('rb') as f:
+            _cache[key] = parse_header(f.read(HEADER))
+    return _cache[key]
+
+
+def _slot_info(rel_parts, slot_number, version, header, modified, size):
+    info = {'key': '/'.join(rel_parts), 'slot': 'SARC%04d' % slot_number, 'number': slot_number, 'version': version,
+            'modified': time.strftime('%Y-%m-%d %H:%M', time.localtime(modified)) if modified else '', 'stamp': modified, 'bytes': size}
+    info.update(header or {'mission': 'Unreadable save header', 'completion': None, 'autosave': slot_number == 15})
+    return info
+
+
+def dir_slots(root):
+    out = []
+    for c in _find_containers(root):
+        found = _newest_version(c)
+        if not found:
+            continue
+        n, vdir = found
+        try:
+            files = [f for f in vdir.iterdir() if f.is_file() and not f.is_symlink()]
+            modified = max(f.stat().st_mtime for f in files)
+            size = sum(f.stat().st_size for f in files)
+            header = _header_from_file(vdir / '0')
+        except OSError:
+            continue
+        out.append(_slot_info(c.relative_to(root).parts, int(SLOT.match(c.name).group(1)), n, header, modified, size))
+    return sorted(out, key=lambda s: (-s['stamp'], s['number']))
+
+
+def _zip_versions(z):
+    """{container path parts: (version, version prefix)} for the newest complete version in a ZIP."""
+    names = {i.filename.replace('\\', '/') for i in z.infolist() if not i.is_dir()}
+    best = {}
+    for name in names:
+        parts = name.split('/')
+        if len(parts) < 3 or parts[-1] != '0' or '..' in parts:
+            continue
+        m, s = VERSION.match(parts[-2]), SLOT.match(parts[-3])
+        prefix = '/'.join(parts[:-1])
+        if not (m and s) or prefix + '/manifest' not in names:
+            continue
+        cpath = tuple(parts[:-2])
+        n = int(m.group(1))
+        if n > best.get(cpath, (0, ''))[0]:
+            best[cpath] = (n, prefix)
+    return best
+
+
+def zip_slots(path):
+    st = path.stat()
+    key = ('z', str(path), st.st_mtime_ns, st.st_size)
+    if key in _cache:
+        return _cache[key]
+    out = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            for cpath, (n, prefix) in _zip_versions(z).items():
+                info = z.getinfo(prefix + '/0')
+                with z.open(info) as f:
+                    header = parse_header(f.read(HEADER))
+                size = sum(z.getinfo(n2).file_size for n2 in z.namelist() if n2.replace('\\', '/').startswith(prefix + '/'))
+                modified = time.mktime(info.date_time + (0, 0, -1))
+                out.append(_slot_info(cpath, int(SLOT.match(cpath[-1]).group(1)), n, header, modified, size))
+    except (OSError, zipfile.BadZipFile, KeyError, ValueError):
+        out = None
+    if out is not None:
+        out.sort(key=lambda s: (-s['stamp'], s['number']))
+    _cache[key] = out
+    return out
+
+
+def backup_folders(p):
+    """Read-only places where a launcher keeps exports or backup copies of its saves."""
+    seen, out = set(), []
+    candidates = [p.get('saveExports') or '']
+    candidates += [str(Path(f).parent / 'saves') for f in p.get('settingsFiles') or []]
+    if p.get('saves'):
+        candidates.append(str(Path(p['saves']).parent / 'save-backups'))
+    live = str(Path(p['saves']).resolve()).lower() if p.get('saves') else None
+    for c in candidates:
+        if not c or not Path(c).is_absolute():
+            continue
+        path = Path(c)
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        k = str(resolved).lower()
+        if k in seen or k == live or not _plain_dir(resolved):
+            continue
+        seen.add(k)
+        out.append(resolved)
+    return out
+
+
+def _sources(folder):
+    """Backup copies (folders) and ZIP exports inside a backup folder, newest first."""
+    items = []
+    try:
+        for e in folder.iterdir():
+            if e.is_symlink() or e.name.endswith(('.part', '.tmp')):
+                continue
+            if e.is_file() and e.suffix.lower() == '.zip':
+                items.append(e)
+            elif _plain_dir(e):
+                items.append(e)
+    except OSError:
+        return []
+    def mtime(e):
+        try:
+            return e.stat().st_mtime
+        except OSError:
+            return 0
+    items.sort(key=mtime, reverse=True)
+    out = []
+    for e in items[:MAX_SOURCES]:
+        if e.is_file():
+            slots = zip_slots(e)
+            label = e.stem
+        else:
+            slots = dir_slots(e)
+            label = e.name
+            try:
+                label = (e / 'name.txt').read_text(encoding='utf-8').strip()[:80] or label
+            except OSError:
+                pass
+        if slots:
+            out.append({'source': str(e), 'label': label, 'kind': 'zip' if e.is_file() else 'folder',
+                        'modified': time.strftime('%Y-%m-%d %H:%M', time.localtime(mtime(e))), 'slots': slots})
+    return out
+
+
+def launcher_saves(h, p):
+    entry = {'id': p['id'], 'name': p['name'], 'folder': p.get('saves') or '', 'slots': [], 'backups': [], 'error': ''}
+    if p.get('saves'):
+        try:
+            entry['slots'] = dir_slots(h.directory(p['saves']))
+            if not entry['slots']:
+                entry['error'] = 'No story save slots found in this folder yet.'
+        except (OSError, ValueError) as e:
+            entry['error'] = str(e)
+    else:
+        entry['error'] = 'No live save folder set. Open Settings on the Launchers page to choose one.'
+    for folder in backup_folders(p):
+        for src in _sources(folder):
+            src['folder'] = str(folder)
+            entry['backups'].append(src)
+    entry['backups'].extend(_sibling_backups(p))
+    return entry
+
+
+def _sibling_backups(p):
+    """Launcher backups kept beside the live folder, e.g. VODKA's `saves-backup-v1-<time>`."""
+    if not p.get('saves'):
+        return []
+    live = Path(p['saves'])
+    try:
+        dirs = [d for d in live.parent.iterdir() if d.name.lower().startswith('saves-backup-') and _plain_dir(d)]
+    except OSError:
+        return []
+    dirs.sort(key=lambda d: d.name, reverse=True)
+    out = []
+    for d in dirs[:MAX_SOURCES]:
+        slots = dir_slots(d)
+        if not slots:
+            continue
+        label = d.name
+        try:
+            meta = json.loads((d / 'backup.json').read_text(encoding='utf-8'))
+            label = str(meta.get('reason') or label)[:60]
+        except (OSError, ValueError, AttributeError):
+            pass
+        try:
+            modified = time.strftime('%Y-%m-%d %H:%M', time.localtime(d.stat().st_mtime))
+        except OSError:
+            modified = ''
+        out.append({'source': str(d), 'label': label, 'kind': 'folder', 'modified': modified, 'slots': slots, 'folder': str(live.parent)})
+    return out
+
+
+def vault_slots(h):
+    vault = h.DATA / 'saves'
+    out = {}
+    if vault.is_dir():
+        for z in vault.glob('*.zip'):
+            out[z.stem] = zip_slots(z) or []
+    return out
+
+
+def listing(h):
+    launchers = []
+    for p in h.state['profiles']:
+        try:
+            launchers.append(launcher_saves(h, p))
+        except Exception as e:  # never break the dashboard over one launcher
+            launchers.append({'id': p['id'], 'name': p['name'], 'folder': p.get('saves') or '', 'slots': [], 'backups': [], 'error': str(e)})
+    if len(_cache) > 4000:
+        _cache.clear()
+    return {'launchers': launchers, 'vault': vault_slots(h), 'recent': recent(h, launchers)}
+
+
+def _arc_prefix(parts):
+    """Root-relative container path: keep <user>/<service>/<container> when present."""
+    parts = list(parts)
+    if len(parts) >= 3 and GUID.match(parts[-2]) and re.match(r'^[0-9A-Za-z]{1,32}$', parts[-3]):
+        return parts[-3:]
+    return [*DEFAULT_HOME, parts[-1]]
+
+
+def _profile(h, pid):
+    p = next((p for p in h.state['profiles'] if p['id'] == pid), None)
+    if not p:
+        raise ValueError('Launcher not found.')
+    return p
+
+
+def _find_live(h, p, key):
+    root = h.directory(p['saves'])
+    slot = next((s for s in dir_slots(root) if s['key'] == key), None)
+    if not slot:
+        raise ValueError('That save is no longer in the launcher. Refresh and try again.')
+    return root, slot
+
+
+def _find_backup(p, source, key):
+    for src in [s for f in backup_folders(p) for s in _sources(f)] + _sibling_backups(p):
+        if src['source'] == source:
+            slot = next((s for s in src['slots'] if s['key'] == key), None)
+            if slot:
+                return Path(src['source']), src, slot
+    raise ValueError('That backup save is no longer available. Refresh and try again.')
+
+
+def valid_name(name):
+    name = (name or '').strip()
+    if not name or len(name) > 80 or any(ord(c) < 32 for c in name):
+        raise ValueError('Enter a name of 1–80 characters.')
+    return name
+
+
+def _write_vault(h, data, meta):
+    sid = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8]
+    vault = h.DATA / 'saves'
+    vault.mkdir(exist_ok=True)
+    part = vault / (sid + '.zip.part')
+    part.write_bytes(data)
+    part.replace(vault / (sid + '.zip'))
+    meta = dict(id=sid, created=time.strftime('%Y-%m-%d %H:%M:%S'), **meta)
+    (vault / (sid + '.json')).write_text(json.dumps(meta), encoding='utf-8')
+    return sid
+
+
+def _default_name(slot):
+    pct = '' if slot.get('completion') is None else ' · %s%%' % ('%g' % slot['completion'])
+    return (('Autosave · ' if slot.get('autosave') else '') + slot['mission'])[:80 - len(pct)] + pct
+
+
+def import_slot(h, args):
+    p = _profile(h, args.get('id'))
+    key = args.get('slot', '')
+    buf = io.BytesIO()
+    count = 0
+    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as out:
+        if args.get('source'):
+            path, src, slot = _find_backup(p, args['source'], key)
+            origin = p['name'] + ' backup · ' + src['label']
+            if path.is_file():
+                with zipfile.ZipFile(path) as z:
+                    cpath = tuple(key.split('/'))
+                    n, prefix = _zip_versions(z)[cpath]
+                    dest = '/'.join(_arc_prefix(cpath)) + '/v%d/' % n
+                    for i in z.infolist():
+                        name = i.filename.replace('\\', '/')
+                        if not i.is_dir() and name.startswith(prefix + '/') and '/' not in name[len(prefix) + 1:]:
+                            out.writestr(dest + name[len(prefix) + 1:], z.read(i)); count += 1
+            else:
+                count = _zip_version_dir(out, path / key, key, slot)
+        else:
+            root, slot = _find_live(h, p, key)
+            origin = p['name']
+            count = _zip_version_dir(out, root / key, key, slot)
+    if not count:
+        raise ValueError('The save had no files to import.')
+    name = valid_name(args.get('name') or _default_name(slot))
+    sid = _write_vault(h, buf.getvalue(), dict(name=name, profile=origin, files=count, kind='slot', slot=slot['slot'],
+                                               mission=slot['mission'], completion=slot['completion']))
+    h.event('Imported save into hub: ' + name)
+    return sid
+
+
+def _zip_version_dir(out, container, key, slot):
+    vdir = container / ('v%d' % slot['version'])
+    if not _plain_dir(container) or not _plain_dir(vdir):
+        raise ValueError('That save is no longer available. Refresh and try again.')
+    dest = '/'.join(_arc_prefix(key.split('/'))) + '/v%d/' % slot['version']
+    count = 0
+    for f in sorted(vdir.iterdir()):
+        if f.is_file() and not f.is_symlink():
+            out.write(f, dest + f.name); count += 1
+    return count
+
+
+def delete_slot(h, args):
+    """Remove one save slot from a launcher's live folder, keeping a vault copy first."""
+    p = _profile(h, args.get('id'))
+    root, slot = _find_live(h, p, args.get('slot', ''))
+    import_slot(h, {'id': p['id'], 'slot': slot['key'], 'name': ('Deleted from ' + p['name'] + ' · ' + _default_name(slot))[:80]})
+    target = (root / slot['key']).resolve()
+    if not target.is_relative_to(root) or not SLOT.match(target.name) or not _plain_dir(target):
+        raise ValueError('Invalid save location.')
+    shutil.rmtree(target)
+    h.event(p['name'] + ': deleted save ' + slot['slot'] + ' (' + slot['mission'] + '); a copy is in the hub')
+
+
+def rename(h, args):
+    h.archive(args.get('snapshot'))
+    meta_path = h.DATA / 'saves' / (args['snapshot'] + '.json')
+    meta = json.loads(meta_path.read_text(encoding='utf-8')) if meta_path.exists() else {'id': args['snapshot'], 'profile': 'Hub', 'created': '', 'files': 0}
+    old = meta.get('name', '')
+    meta['name'] = valid_name(args.get('name'))
+    tmp = meta_path.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(meta), encoding='utf-8')
+    tmp.replace(meta_path)
+    h.event('Renamed hub save “' + old + '” to “' + meta['name'] + '”')
+
+
+def delete(h, args):
+    z = h.archive(args.get('snapshot'))
+    meta_path = z.with_suffix('.json')
+    name = args['snapshot']
+    try:
+        name = json.loads(meta_path.read_text(encoding='utf-8')).get('name', name)
+    except (OSError, ValueError):
+        pass
+    z.unlink()
+    meta_path.unlink(missing_ok=True)
+    h.event('Deleted hub save: ' + name)
+
+
+def clear_containers(root, extracted):
+    """Before a restore: remove destination containers that the archive replaces.
+    The runtime loads the highest version folder, so merging an older version
+    beside a newer one would silently keep the newer save."""
+    root = Path(root).resolve()
+    for c in [c for c in _all_containers(extracted)]:
+        rel = c.relative_to(extracted)
+        target = (root / rel).resolve()
+        if target != root and target.is_relative_to(root) and CONTAINER.match(target.name) and _plain_dir(target):
+            shutil.rmtree(target)
+
+
+def _all_containers(root, depth=0):
+    found = []
+    if depth > MAX_DEPTH:
+        return found
+    for d in _subdirs(root):
+        if CONTAINER.match(d.name):
+            found.append(d)
+        elif not VERSION.match(d.name):
+            found.extend(_all_containers(d, depth + 1))
+    return found
+
+
+def prepare_launch(h, p, args):
+    """Get the chosen save into launcher `p` before it is launched.
+    args: {'snapshot': hub save id} or {'fromLauncher': launcher id, 'slot': live slot key}."""
+    if not p:
+        raise ValueError('Choose a launcher.')
+    if not p.get('saves'):
+        raise ValueError(p['name'] + ' has no save folder set. Open its Settings first.')
+    exe = Path(p['exe'])
+    if not exe.is_file() or exe.suffix.lower() not in ('.exe', '.cmd', '.bat'):
+        raise ValueError('Choose an existing launcher EXE, CMD or BAT.')
+    if args.get('snapshot'):
+        slots = zip_slots(h.archive(args['snapshot'])) or []
+        h.restore(p, args['snapshot'])
+        meta = _vault_meta(h, args['snapshot'])
+        best = max(slots, key=lambda s: s['stamp'], default=None)
+        _remember(h, p, 'hub', mission=meta.get('mission') or (best or {}).get('mission') or meta.get('name', 'Hub save'),
+                  completion=meta.get('completion') if meta.get('completion') is not None else (best or {}).get('completion'),
+                  snapshot=args['snapshot'], name=meta.get('name', ''))
+        h.event('Loaded hub save into ' + p['name'] + ' for launch')
+    elif args.get('fromLauncher'):
+        src = _profile(h, args['fromLauncher'])
+        root, slot = _find_live(h, src, args.get('slot', ''))
+        if src['id'] != p['id']:
+            _copy_live_slot(h, root, slot, p)
+            h.event('Copied ' + slot['mission'] + ' from ' + src['name'] + ' into ' + p['name'] + ' for launch')
+        _remember(h, p, 'live', mission=slot['mission'], completion=slot['completion'], fromLauncher=src['id'], slot=slot['key'])
+
+
+def _vault_meta(h, sid):
+    try:
+        return json.loads((h.DATA / 'saves' / (sid + '.json')).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+
+
+def _copy_live_slot(h, src_root, slot, p):
+    """Copy one live slot into launcher `p`, replacing that slot there (its saves are captured first)."""
+    dest_root = h.directory(p['saves'])
+    if h.files(dest_root):
+        h.snapshot(p, ('Before playing ' + slot['mission'] + ' · ' + p['name'])[:80])
+    parts = _arc_prefix(slot['key'].split('/'))
+    target = dest_root.joinpath(*parts).resolve()
+    if not target.is_relative_to(dest_root) or not SLOT.match(target.name):
+        raise ValueError('Invalid save location.')
+    source = src_root / slot['key'] / ('v%d' % slot['version'])
+    if not _plain_dir(source):
+        raise ValueError('That save is no longer available. Refresh and try again.')
+    tmp = target.with_name(target.name + '.vicehub-' + uuid.uuid4().hex[:8])
+    shutil.copytree(source, tmp / source.name)
+    if target.exists():
+        shutil.rmtree(target)
+    tmp.replace(target)
+
+
+def _remember(h, p, kind, **info):
+    history = h.state.setdefault('playHistory', [])
+    history.insert(0, dict(time=time.time(), launcher=p['id'], kind=kind, **info))
+    del history[50:]
+
+
+RECENT = 10
+
+
+def recent(h, launchers):
+    """The most recently played saves: slots the game wrote in each launcher, plus saves the hub launched."""
+    names = {p['id']: p['name'] for p in h.state['profiles']}
+    items = []
+    for l in launchers:
+        for s in l['slots']:
+            items.append({'kind': 'live', 'stamp': s['stamp'], 'launcher': l['id'], 'mission': s['mission'], 'completion': s['completion'],
+                          'autosave': s['autosave'], 'label': ('Autosave' if s['autosave'] else 'Slot %d' % s['number']),
+                          'fromLauncher': l['id'], 'slot': s['key']})
+    vault = h.DATA / 'saves'
+    for e in h.state.get('playHistory', []):
+        if e.get('launcher') not in names:
+            continue
+        if e.get('kind') == 'hub':
+            if not (vault / (str(e.get('snapshot')) + '.zip')).is_file():
+                continue
+            items.append({'kind': 'hub', 'stamp': e['time'], 'launcher': e['launcher'], 'mission': e.get('mission', ''), 'completion': e.get('completion'),
+                          'autosave': False, 'label': 'Hub save' + (' · ' + e['name'] if e.get('name') else ''), 'snapshot': e['snapshot']})
+        elif e.get('kind') == 'live' and e.get('fromLauncher') in names:
+            items.append({'kind': 'live', 'stamp': e['time'], 'launcher': e['launcher'], 'mission': e.get('mission', ''), 'completion': e.get('completion'),
+                          'autosave': False, 'label': 'From ' + names[e['fromLauncher']], 'fromLauncher': e['fromLauncher'], 'slot': e.get('slot', '')})
+    items.sort(key=lambda i: -i['stamp'])
+    seen, out = set(), []
+    for i in items:
+        key = (i['launcher'], i['mission'], i['completion'])
+        if key in seen:
+            continue
+        seen.add(key)
+        i['launcherName'] = names.get(i['launcher'], '')
+        i['when'] = time.strftime('%Y-%m-%d %H:%M', time.localtime(i['stamp']))
+        out.append(i)
+        if len(out) == RECENT:
+            break
+    return out
+
+
+def action(h, name, args):
+    if name == 'save-import':
+        import_slot(h, args)
+    elif name == 'save-delete-slot':
+        delete_slot(h, args)
+    elif name == 'save-rename':
+        rename(h, args)
+    elif name == 'save-delete':
+        delete(h, args)
+    else:
+        raise ValueError('Unknown save action.')
+
+
+# ---- Play now: start the game itself, skipping the launcher's own Play button ----
+NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW
+
+
+def _flag(v):
+    return '1' if v else '0'
+
+
+def _vodka_command(p, exe):
+    """VODKA's launcher has no documented play-on-start switch, so start its engine (vodka.exe) the way
+    its own command line does, with the launcher's saved settings from launcher-config.json."""
+    cfg_path = next((Path(f) for f in p.get('settingsFiles') or [] if Path(f).name.lower() == 'launcher-config.json'), None)
+    if not cfg_path or not cfg_path.is_file():
+        return None
+    cfg = json.loads(cfg_path.read_text(encoding='utf-8-sig'))
+    paths, launch = cfg.get('paths') or {}, cfg.get('launch') or {}
+    engine = Path(paths.get('larpExe') or (exe.parent / 'vodka.exe'))
+    game = Path(paths.get('gameDir') or '')
+    title = game / 'game_scarlett_master.exe'
+    if not engine.is_file() or not title.is_file():
+        return None
+    env = {'LARP_GAME_DIR': str(game), 'NO_COLOR': '1', 'LARP_LOG': 'info'}
+    for key, var in (('dataDir', 'LARP_DATA_DIR'), ('cacheDir', 'LARP_CACHE_DIR'), ('bindings', 'LARP_MNK_BINDINGS'), ('shaderReplace', 'LARP_SHADER_REPLACE')):
+        if paths.get(key):
+            env[var] = paths[key]
+    for name, var in (('dlss', 'LARP_DLSS_PATH'), ('fsr', 'LARP_FSR_PATH'), ('xess', 'LARP_XESS_PATH'), ('streamline', 'LARP_STREAMLINE_DIR'), ('shader-replace', 'LARP_SHADER_REPLACE')):
+        if var not in env and (engine.parent / name).is_dir():
+            env[var] = str(engine.parent / name)
+    simple = {'resolution': 'LARP_RESOLUTION', 'rt': 'LARP_RT', 'subrenderWorkers': 'LARP_SUBRENDER_WORKERS', 'dsTriggerStrength': 'LARP_DS_TRIGGER_STRENGTH'}
+    for key, var in simple.items():
+        if launch.get(key) not in (None, ''):
+            env[var] = str(launch[key])
+    for key, var in (('lazyPipelines', 'LARP_LAZY_PIPELINES'), ('perfOverlay', 'LARP_PERF_OVERLAY'), ('weatherFix', 'LARP_WEATHER_FIX'),
+                     ('ultrawide', 'LARP_ULTRAWIDE'), ('dsHaptics', 'LARP_DS_HAPTICS')):
+        if key in launch and launch[key] is not None:
+            env[var] = _flag(launch[key])
+    if launch.get('dlssPreset'):
+        env['LARP_DLSS_PRESET'] = str(launch['dlssPreset']).lower()
+    if (cfg.get('theme') or {}).get('preset'):
+        env['LARP_OVERLAY_THEME'] = cfg['theme']['preset']
+    argv = [str(engine), 'run', str(title), '--execute', '--console', launch.get('console') or 'series-x']
+    if launch.get('prepareMode') in ('full', 'balanced', 'fast'):
+        argv += ['--prepare-mode', launch['prepareMode']]
+    if launch.get('skipIntro'):
+        argv += ['--', '-skipToIIS']
+    log = cfg_path.parent / 'logs' / 'hub-play.log'
+    return argv, engine.parent, env, log
+
+
+def direct_command(p):
+    """(argv, cwd, extra env, log file or None) that starts the game without the launcher window, or None."""
+    exe = Path(p.get('exe') or '')
+    if not exe.is_file():
+        return None
+    name = exe.name.lower()
+    if name == 'larp-launcher.exe' and (exe.parent / 'bin' / 'launch.ps1').is_file():
+        # LarpMoreBetter 0.6.x: the launcher's Play runs bin\launch.ps1 with the saved options.
+        return (['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(exe.parent / 'bin' / 'launch.ps1')], exe.parent, {}, None)
+    if name in ('larp-launcher.exe', 'victory-suspect-launcher.exe'):
+        # LarpMoreBetter 0.7 (README: "larp-launcher.exe --play") and Victory Suspect (cli.rs: --play).
+        return ([str(exe), '--play'], exe.parent, {}, None)
+    if name == 'vodka-launcher.exe':
+        try:
+            return _vodka_command(p, exe)
+        except (OSError, ValueError):
+            return None
+    return None
+
+
+def _open_launcher(exe):
+    if exe.suffix.lower() == '.exe':
+        subprocess.Popen([str(exe)], cwd=exe.parent)
+    else:
+        os.startfile(str(exe), cwd=str(exe.parent))
+
+
+def direct_play(h, p):
+    """Start the game for launcher `p` directly. False when this launcher has no direct start
+    (the caller then opens the launcher). If the game process fails within a few seconds,
+    the launcher is opened instead."""
+    cmd = direct_command(p)
+    if not cmd:
+        return False
+    argv, cwd, extra, log = cmd
+    env = dict(os.environ, **extra)
+    out = subprocess.DEVNULL
+    if log:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        out = open(log, 'wb')
+    flags = NO_WINDOW if os.name == 'nt' else 0
+    try:
+        proc = subprocess.Popen(argv, cwd=str(cwd), env=env, stdout=out, stderr=subprocess.STDOUT if log else subprocess.DEVNULL, creationflags=flags)
+    except OSError:
+        if log:
+            out.close()
+        return False
+    exe = Path(p['exe'])
+
+    def watch():
+        try:
+            code = proc.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            code = None
+        finally:
+            if log:
+                out.close()
+        if code not in (None, 0):
+            with h.LOCK:
+                h.event(p['name'] + ': the game did not start directly (exit %s); opened the launcher instead' % code)
+                h.persist()
+            _open_launcher(exe)
+    threading.Thread(target=watch, daemon=True).start()
+    return True

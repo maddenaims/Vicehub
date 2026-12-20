@@ -1,0 +1,32 @@
+# Personal data: saves, mod packages, presets, launcher paths, photos, history
+/data/
+python-path.txt
+window-frame.txt
+
+# Built on each PC by "Build Desktop.ps1"
+/*.exe
+/*.dll
+
+# Optional ffmpeg placed here by the user
+/ffmpeg/
+
+# Never commit game files, mods, saves or recordings
+*.asi
+*.rpf
+*.zip
+*.mp4
+*.mkv
+*.mov
+*.fps.json
+
+# Logs, caches and backups
+*.log
+*.bak
+*.old
+*.tmp
+__pycache__/
+backup-*/
+clips-staging/
+
+# Mod ZIPs exported from the app
+/Mods to share/

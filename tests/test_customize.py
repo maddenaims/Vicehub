@@ -1,0 +1,66 @@
+"""Tests for Hub settings (customize.py). Run: python test_customize.py"""
+import io, json, tempfile, threading, unittest
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.parse import urlsplit, parse_qs
+import customize
+
+PID = '0123456789abcdef0123456789abcdef'
+PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 64
+
+
+class Hub(SimpleNamespace):
+    pass
+
+
+def hub(tmp):
+    return Hub(DATA=Path(tmp), LOCK=threading.RLock(), state={'profiles': [{'id': PID, 'name': 'VODKA'}]},
+               urlsplit=urlsplit, parse_qs=parse_qs)
+
+
+class T(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(); self.h = hub(self.tmp.name)
+
+    def tearDown(self): self.tmp.cleanup()
+
+    def test_defaults_and_clean(self):
+        v = customize.view(self.h)
+        self.assertEqual(v['theme'], 'classic'); self.assertEqual(v['photos'], {})
+        c = customize.clean({'theme': 'nope', 'colors': {'accent': 'red', 'bg': '#ABCDEF', 'x': '#000000'},
+                             'fontScale': 999, 'radius': -5, 'photoStyle': 'banner', 'brand': '  a   b ' + 'x' * 50})
+        self.assertEqual(c['theme'], 'classic'); self.assertEqual(c['colors'], {'bg': '#abcdef'})
+        self.assertEqual((c['fontScale'], c['radius'], c['photoStyle']), (130, 0, 'banner'))
+        self.assertTrue(c['brand'].startswith('a b')); self.assertLessEqual(len(c['brand']), 24)
+
+    def test_save_roundtrip(self):
+        customize.save(self.h, {'theme': 'vice', 'tagline': 'Night'})
+        v = customize.view(self.h); self.assertEqual((v['theme'], v['tagline']), ('vice', 'Night'))
+
+    def test_photos(self):
+        customize.set_photo(self.h, PID, PNG)
+        self.assertIn(PID, customize.view(self.h)['photos'])
+        customize.set_photo(self.h, PID, b'\xff\xd8\xff' + b'0' * 10)  # replaces png with jpg
+        files = sorted(p.name for p in (Path(self.tmp.name) / 'launcher-art').iterdir())
+        self.assertEqual(files, [PID + '.jpg'])
+        customize.set_photo(self.h, 'wallpaper', PNG)
+        customize.clear_photo(self.h, PID)
+        self.assertEqual(list(customize.view(self.h)['photos']), ['wallpaper'])
+
+    def test_rejects(self):
+        with self.assertRaises(ValueError): customize.set_photo(self.h, PID, b'not an image')
+        with self.assertRaises(ValueError): customize.set_photo(self.h, '../evil', PNG)
+        with self.assertRaises(ValueError): customize.set_photo(self.h, 'a' * 32, PNG)  # unknown launcher
+        with self.assertRaises(ValueError): customize.clear_photo(self.h, '../x')
+
+    def test_serve_art_blocks_traversal(self):
+        customize.set_photo(self.h, 'wallpaper', PNG)
+        for path, code in [('/hub-art/wallpaper.png?v=1', 200), ('/hub-art/..%2fhub-customize.json', 404), ('/hub-art/x.exe', 404)]:
+            out = []
+            hd = SimpleNamespace(path=path, wfile=io.BytesIO(), send_response=out.append, send_header=lambda *a: None,
+                                 end_headers=lambda: None, respond=lambda v, s=200: out.append(s))
+            customize.serve_art(hd, self.h); self.assertEqual(out[0], code, path)
+
+
+if __name__ == '__main__':
+    unittest.main()
