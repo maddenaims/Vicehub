@@ -6,6 +6,7 @@ import sys
 import settings_manager
 import mod_manager
 import github_mods
+import app_update
 import save_manager
 import recordings
 import customize
@@ -254,6 +255,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/settings.js': return self.respond((HOME/'settings.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/saves.js': return self.respond((HOME/'saves.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/browse.js': return self.respond((HOME/'browse.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/update.js': return self.respond((HOME/'update.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/github.js': return self.respond((HOME/'github.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/recordings.js': return self.respond((HOME/'recordings.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/customize.js': return self.respond((HOME/'customize.js').read_bytes(),mime='text/javascript; charset=utf-8')
@@ -265,6 +267,7 @@ class Handler(BaseHTTPRequestHandler):
             route=urlsplit(self.path);query=parse_qs(route.query)
             if route.path=='/api/browse': return self.respond(mod_manager.browse(query.get('q',[''])[0],query.get('url',[''])[0]))
             if route.path=='/api/mod-detail': return self.respond(mod_manager.mod_detail(query['url'][0]))
+            if route.path=='/api/app-update': return self.respond(app_update.view(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
             if route.path=='/api/mod-github': return self.respond(github_mods.info(query.get('url',[''])[0]))
             if route.path=='/api/mod-comments': return self.respond(mod_manager.comments(query['url'][0],query.get('refresh',[''])[0]=='1'))
             if route.path=='/api/mod-discover':
@@ -311,6 +314,8 @@ class Handler(BaseHTTPRequestHandler):
             args=json.loads(self.rfile.read(length)); action=self.path.removeprefix('/api/')
             if action=='shutdown':
                 self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
+            if action=='app-update-dismiss': app_update.dismiss(sys.modules[__name__]); return self.respond({'ok':True})
+            if action=='app-update-install': return self.respond({'version':app_update.install(sys.modules[__name__])})
             if action.startswith('rec-'):
                 # Outside LOCK: recording actions take the index lock first, then LOCK.
                 hub=sys.modules[__name__]
@@ -405,6 +410,7 @@ if __name__=='__main__':
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     threading.Thread(target=watch,daemon=True).start()
     recordings.start_monitor(sys.modules[__name__])
+    app_update.clean_up(sys.modules[__name__])
     url=f'http://127.0.0.1:{server.server_port}'
     (DATA/'desktop-server.json').write_text(json.dumps({'url':url,'pid':os.getpid()}),encoding='utf-8')
     (DATA/'server.pid').write_text(str(os.getpid()),encoding='utf-8')

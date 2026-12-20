@@ -37,7 +37,7 @@ The app goes in `%LOCALAPPDATA%\Programs\Vicehub`, with a Start menu shortcut. I
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -InstallDir "D:\Apps\Vicehub"
 ```
 
-**Update:** close Vicehub, download the new ZIP and run `Install.cmd` again, with the same `-InstallDir` if you used one. Your data is kept.
+**Update:** Vicehub checks GitHub for a new version when you open it, at most every 6 hours. Click **Update and restart** when it offers one, or **Check for updates** at the bottom of the window. Your data is kept, and if the update fails your previous version is restored. Version 1.0.0 can't do this: close it, download the new ZIP and run `Install.cmd` once, with the same `-InstallDir` if you used one.
 
 **Uninstall:** run `uninstall.ps1` from the install folder. It keeps your `data` folder unless you add `-RemoveData`.
 
@@ -76,7 +76,7 @@ Only public repositories work. GitHub allows about 60 checks an hour without an 
 
 Everything the hub stores is in the `data` folder inside the install folder. Back up that folder to keep your hub saves, mod library and presets. Replaced files are in `data/backups`, each with an `origin.txt` that says where it came from.
 
-The app runs a small local service that only your own PC can reach (`127.0.0.1`). It goes online only for what you open under Browse Mods, mod downloads, and update checks for mods you added from GitHub. There is no account or tracking.
+The app runs a small local service that only your own PC can reach (`127.0.0.1`). It goes online only for what you open under Browse Mods, mod downloads, and update checks for Vicehub and for mods you added from GitHub. There is no account or tracking.
 
 ## Development
 
@@ -89,6 +89,8 @@ powershell -ExecutionPolicy Bypass -File ".\Build Desktop.ps1"
 ```powershell
 python -m unittest discover tests
 ```
+
+To release a version, change `VERSION` and `CHANGELOG.md`, push, then push a matching tag such as `v1.2.0`. Installed copies offer the newest tag.
 
 To run it in your browser without building the window, use `python server.py`.
 

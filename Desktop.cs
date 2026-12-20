@@ -63,7 +63,9 @@ internal class HubWindow:Form {
         try{
             if(hubUrl==""||!args.Source.StartsWith(hubUrl+"/"))return;
             Dictionary<string,object> m=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(args.WebMessageAsJson);
-            object type;if(m==null||!m.TryGetValue("type",out type)||(type as string)!="hub-theme")return;
+            object type;if(m==null||!m.TryGetValue("type",out type))return;
+            if((type as string)=="hub-close"){BeginInvoke(new Action(Close));return;}  // an update is waiting for the app to close
+            if((type as string)!="hub-theme")return;
             object c,t,b;m.TryGetValue("caption",out c);m.TryGetValue("text",out t);m.TryGetValue("border",out b);
             int[] next=new int[]{ParseColor(c),ParseColor(t),ParseColor(b),1};
             if(next[0]<0||next[1]<0||next[2]<0)return;
