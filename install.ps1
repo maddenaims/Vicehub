@@ -1,8 +1,9 @@
 <#
-Installs or updates Vicehub for the current user. No administrator rights needed.
+Installs or updates Vicehub for the current user. No administrator rights or Python needed.
 
   .\install.ps1                                  install to %LOCALAPPDATA%\Programs\Vicehub
   .\install.ps1 -InstallDir "D:\Apps\Vicehub"    install somewhere else
+  .\install.ps1 -Standalone                      bundle embedded Python inside Vicehub (no system Python required)
   .\install.ps1 -DesktopShortcut                 also add a desktop shortcut
   .\install.ps1 -NoShortcuts -NoLaunch           copy and build only
 
@@ -12,6 +13,7 @@ Running it again updates the app and keeps the data folder.
 #>
 param(
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Programs\Vicehub'),
+    [switch]$Standalone,
     [switch]$DesktopShortcut,
     [switch]$NoShortcuts,
     [switch]$NoLaunch,
@@ -19,8 +21,11 @@ param(
     [int]$WaitFor
 )
 $ErrorActionPreference = 'Stop'
+$EmbedPythonUrl = 'https://www.python.org/ftp/python/3.13.3/python-3.13.3-embed-amd64.zip'
 
-function Find-HubPython {
+function Find-HubPython([string]$TargetDir) {
+    $bundled = Join-Path $TargetDir 'python\python.exe'
+    if (Test-Path $bundled) { return $bundled }
     $candidates = @()
     foreach ($root in "$env:LOCALAPPDATA\Programs\Python", $env:ProgramFiles) {
         if (Test-Path $root) {
@@ -37,6 +42,32 @@ function Find-HubPython {
             $real = & $exe -c "import sys; print(sys.executable if sys.version_info >= (3, 12) else '')"
             if ($LASTEXITCODE -eq 0 -and $real) { return "$real".Trim() }
         } catch { }
+    }
+}
+
+function Install-EmbeddedPython([string]$TargetDir) {
+    $pyDir = Join-Path $TargetDir 'python'
+    $pyExe = Join-Path $pyDir 'python.exe'
+    if (Test-Path $pyExe) { return $pyExe }
+    Write-Host 'Downloading standalone Python runtime (no system Python needed)...'
+    $zip = Join-Path ([IO.Path]::GetTempPath()) ('vicehub-py-' + [Guid]::NewGuid().ToString('N') + '.zip')
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $EmbedPythonUrl -OutFile $zip -UseBasicParsing
+        New-Item -ItemType Directory -Force $pyDir | Out-Null
+        Expand-Archive -Path $zip -DestinationPath $pyDir -Force
+        # Allow importing Vicehub modules from the parent folder.
+        $pth = Get-ChildItem $pyDir -Filter 'python*._pth' | Select-Object -First 1
+        if ($pth) {
+            $lines = Get-Content $pth.FullName
+            if ($lines -notcontains '..') { $lines += '..' }
+            $lines = $lines -replace '^#\s*import site', 'import site'
+            [IO.File]::WriteAllLines($pth.FullName, $lines)
+        }
+        if (-not (Test-Path $pyExe)) { throw 'Embedded Python download did not contain python.exe.' }
+        return $pyExe
+    } finally {
+        if (Test-Path $zip) { Remove-Item $zip -Force -ErrorAction SilentlyContinue }
     }
 }
 
@@ -80,17 +111,6 @@ try {
     $InstallDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir).TrimEnd('\')
     if ($InstallDir -match '^[A-Za-z]:$') { throw 'Choose a folder on the drive, not the drive itself.' }
 
-    $python = Find-HubPython
-    if (-not $python) {
-        Install-WithWinget 'Python.Python.3.13' 'Python 3.12 or newer' 'https://www.python.org/downloads/windows/'
-        $python = Find-HubPython
-        if (-not $python) { throw 'Python was installed but could not be found. Run Install.cmd again.' }
-    }
-    Write-Host "Python: $python"
-    if (-not (Test-WebView2)) {
-        Install-WithWinget 'Microsoft.EdgeWebView2Runtime' 'Microsoft Edge WebView2 Runtime' 'https://developer.microsoft.com/microsoft-edge/webview2/'
-    }
-
     if ($Update) {
         # The app closes itself after starting this script. Wait for its window and its service.
         $deadline = (Get-Date).AddSeconds(60)
@@ -99,15 +119,25 @@ try {
     if (Get-OpenApp) { throw 'Vicehub is open. Close it, then run Install.cmd again.' }
 
     New-Item -ItemType Directory -Force $InstallDir | Out-Null
+
+    $python = if ($Standalone) { Install-EmbeddedPython $InstallDir } else { Find-HubPython $InstallDir }
+    if (-not $python) {
+        $python = Install-EmbeddedPython $InstallDir
+    }
+    Write-Host "Python: $python"
+    if (-not (Test-WebView2)) {
+        Install-WithWinget 'Microsoft.EdgeWebView2Runtime' 'Microsoft Edge WebView2 Runtime' 'https://developer.microsoft.com/microsoft-edge/webview2/'
+    }
+
     if ($InstallDir -ne $source) {
-        $files = 'server.py', 'app_update.py', 'VERSION', 'update.js', 'settings_manager.py', 'mod_manager.py', 'github_mods.py', 'save_manager.py', 'recordings.py', 'clips.py', 'customize.py', 'site_browser.py', 'discovery.py',
-            'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'customize.js',
+        $files = 'server.py', 'app_update.py', 'VERSION', 'update.js', 'settings_manager.py', 'mod_manager.py', 'github_mods.py', 'save_manager.py', 'recordings.py', 'clips.py', 'projects.py', 'customize.py', 'site_browser.py', 'discovery.py',
+            'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'timeline.js', 'customize.js',
             'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'uninstall.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
         if (Test-Path (Join-Path $InstallDir 'server.py')) {
-            # Keep the current app files until the new version is in place. Data and anything else in the folder is not touched.
+            # Keep the current app files until the new version is in place. Data, python, and anything else in the folder is not touched.
             $undo = Join-Path ([IO.Path]::GetTempPath()) ('Vicehub-undo-' + [Guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory $undo | Out-Null
-            $appFiles = $files + 'webview2', 'fonts', 'Vicehub.exe', 'python-path.txt', 'WebView2Loader.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'
+            $appFiles = $files + 'webview2', 'fonts', 'default-art', 'Vicehub.exe', 'python-path.txt', 'WebView2Loader.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'
             Get-ChildItem $InstallDir -Force | Where-Object { $_.Name -in $appFiles } | Copy-Item -Destination $undo -Recurse -Force
         }
         foreach ($name in $files) {
@@ -115,7 +145,10 @@ try {
             if (Test-Path $from) { Copy-Item $from $InstallDir -Force }
             elseif ($name -notin 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { throw "$name is missing. Download Vicehub again and extract the whole ZIP." }
         }
-        foreach ($folder in 'webview2', 'fonts') { Copy-Item (Join-Path $source $folder) $InstallDir -Recurse -Force }
+        foreach ($folder in 'webview2', 'fonts', 'default-art') {
+            $srcDir = Join-Path $source $folder
+            if (Test-Path $srcDir) { Copy-Item $srcDir $InstallDir -Recurse -Force }
+        }
     }
     # Files from a downloaded ZIP are marked as blocked, which stops .NET from loading the DLLs.
     Get-ChildItem $InstallDir -File | Unblock-File

@@ -59,13 +59,49 @@ internal class HubWindow:Form {
         try{string f=Path.Combine(home,"data","window-frame.txt");if(!File.Exists(f))return;string[] v=File.ReadAllText(f).Trim().Split(',');
             int[] parsed=new int[]{ParseColor(v[0]),ParseColor(v[1]),ParseColor(v[2]),1};if(parsed[0]>=0&&parsed[1]>=0&&parsed[2]>=0){frame=parsed;BackColor=Color.FromArgb(parsed[0]&0xFF,(parsed[0]>>8)&0xFF,(parsed[0]>>16)&0xFF);}}catch{}
     }
+    void PickPathDialog(string reqId,string kind,string title,string initial,string filter){
+        string chosen="";
+        try{
+            if(kind=="file"){
+                using(OpenFileDialog dlg=new OpenFileDialog()){
+                    dlg.Title=String.IsNullOrEmpty(title)?"Choose file":title;
+                    if(!String.IsNullOrEmpty(filter))dlg.Filter=filter;
+                    if(!String.IsNullOrEmpty(initial)){
+                        if(File.Exists(initial)){dlg.InitialDirectory=Path.GetDirectoryName(initial);dlg.FileName=Path.GetFileName(initial);}
+                        else if(Directory.Exists(initial))dlg.InitialDirectory=initial;
+                    }
+                    if(dlg.ShowDialog(this)==DialogResult.OK)chosen=dlg.FileName;
+                }
+            }else{
+                using(FolderBrowserDialog dlg=new FolderBrowserDialog()){
+                    dlg.Description=String.IsNullOrEmpty(title)?"Choose folder":title;
+                    dlg.ShowNewFolderButton=true;
+                    if(!String.IsNullOrEmpty(initial)&&Directory.Exists(initial))dlg.SelectedPath=initial;
+                    if(dlg.ShowDialog(this)==DialogResult.OK)chosen=dlg.SelectedPath;
+                }
+            }
+        }catch{}
+        try{
+            Dictionary<string,object> reply=new Dictionary<string,object>();
+            reply["type"]="hub-pick-result";reply["id"]=reqId;reply["path"]=chosen;
+            view.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(reply));
+        }catch{}
+    }
     void OnWebMessage(object sender,CoreWebView2WebMessageReceivedEventArgs args){
         try{
             if(hubUrl==""||!args.Source.StartsWith(hubUrl+"/"))return;
             Dictionary<string,object> m=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(args.WebMessageAsJson);
             object type;if(m==null||!m.TryGetValue("type",out type))return;
-            if((type as string)=="hub-close"){BeginInvoke(new Action(Close));return;}  // an update is waiting for the app to close
-            if((type as string)!="hub-theme")return;
+            string kind=type as string;
+            if(kind=="hub-close"){BeginInvoke(new Action(Close));return;}  // an update is waiting for the app to close
+            if(kind=="hub-pick-path"){
+                object oid,okind,otitle,oinit,ofilter;
+                m.TryGetValue("id",out oid);m.TryGetValue("kind",out okind);m.TryGetValue("title",out otitle);m.TryGetValue("initial",out oinit);m.TryGetValue("filter",out ofilter);
+                string rid=oid as string??"",pk=okind as string??"folder",pt=otitle as string??"",pi=oinit as string??"",pf=ofilter as string??"";
+                BeginInvoke(new Action(()=>PickPathDialog(rid,pk,pt,pi,pf)));
+                return;
+            }
+            if(kind!="hub-theme")return;
             object c,t,b;m.TryGetValue("caption",out c);m.TryGetValue("text",out t);m.TryGetValue("border",out b);
             int[] next=new int[]{ParseColor(c),ParseColor(t),ParseColor(b),1};
             if(next[0]<0||next[1]<0||next[2]<0)return;
@@ -108,8 +144,10 @@ internal class HubWindow:Form {
             File.AppendAllText(Path.Combine(home,"desktop-error.log"),DateTime.Now+" "+ex+Environment.NewLine);
         }
     }
-    // The installer records the Python it checked; otherwise use the newest standard install, then PATH.
+    // Prefer bundled standalone Python first, then installer-recorded Python, then standard installs, then PATH.
     string FindPython() {
+        string bundled=Path.Combine(home,"python","python.exe");
+        if(File.Exists(bundled))return bundled;
         try{string saved=File.ReadAllText(Path.Combine(home,"python-path.txt")).Trim();if(File.Exists(saved))return saved;}catch{}
         string best=null;int bestMinor=11;
         string[] roots={Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Python"),Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)};

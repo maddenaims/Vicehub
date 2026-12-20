@@ -55,5 +55,12 @@ class UpdateTests(unittest.TestCase):
         for f in [*ROOT.glob('*.py'), *ROOT.glob('*.js'), ROOT / 'VERSION']:
             self.assertIn("'" + f.name + "'", script); self.assertIn("'" + f.name + "'", gone)
 
+    def test_standalone_bundled_python_can_self_update(self):
+        (self.root / 'python-path.txt').unlink()
+        self.assertTrue(up.blocked())
+        (self.root / 'python').mkdir()
+        (self.root / 'python' / 'python.exe').write_text('py')
+        self.assertEqual(up.blocked(), '')
+
 
 if __name__ == '__main__': unittest.main()

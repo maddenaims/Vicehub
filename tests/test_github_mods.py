@@ -131,5 +131,83 @@ class GithubTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'does not match'): self.add()
         self.assertEqual(len(mm.listing(hub)), 1); self.assertEqual(list((hub.DATA / 'packages').glob('*partial*')), [])
 
+    def test_site_github_link_extraction_and_ranking(self):
+        import site_browser
+        # 1. Dependency (ViceHook) ranked below the mod's own repo
+        tabs = [
+            dict(name='Description', html='<p><a href="https://' + 'github.com/maddenaims/Apple-Music-VI">Repo</a></p>'),
+            dict(name='Installation', html='<p>Needs <a href="https://' + 'github.com/0x000NULL/vicehook/releases/latest">ViceHook</a> and <a href="https://' + 'github.com/maddenaims/Apple-Music-VI/releases">Releases</a></p>'),
+        ]
+        links = site_browser.github_links(tabs, title='Apple Music VI', author='MaddenAims')
+        self.assertEqual(links[0]['repo'], 'maddenaims/Apple-Music-VI')
+        # 2. Plain-text URL in Installation tab (not wrapped in <a>)
+        tabs2 = [dict(name='Installation', html='<p>Source: https://' + 'github.com/SIEMIPIER/Bank-Heist-Mod</p>')]
+        links2 = site_browser.github_links(tabs2, title='Bank Heist Mod', author='Semper')
+        self.assertEqual(links2[0]['repo'], 'SIEMIPIER/Bank-Heist-Mod')
+        # 3. Profile links ignored, own repo ranked above credit repo
+        tabs3 = [
+            dict(name='Description', html='<a href="https://' + 'github.com/nvianin">nvianin</a> <a href="https://' + 'github.com/Modmee/modmee-character-editor">Modmee</a> <a href="https://' + 'github.com/ACDevkit/Kerosene#addons">Addons</a>'),
+            dict(name='Installation', html='<a href="https://' + 'github.com/ACDevkit/Kerosene/releases/latest">Releases</a>'),
+        ]
+        links3 = site_browser.github_links(tabs3, title='Kerosene mod menu', author='Github & ACDevkit')
+        self.assertEqual(links3[0]['repo'], 'ACDevkit/Kerosene')
+        self.assertNotIn('nvianin', [x['repo'] for x in links3])
+
+    def test_one_click_github_add_preserves_browse_source(self):
+        self.release('v1.0', {'Mod-1.0.zip': mkzip({'m.asi': 'one'})}, 1)
+        site_url = 'https://' + 'gta6-mods.fr/en/cool-mod/'
+        msgs, pid = gm.add(hub, dict(url='https://' + 'github.com/o/mod', name='Cool Mod', source=site_url))
+        self.assertIn('Cool Mod', msgs[0])
+        d = self.data(pid)
+        self.assertEqual(d['source'], site_url)
+        self.assertEqual(d['github']['repo'], 'o/mod')
+        self.assertEqual(d['github']['tag'], 'v1.0')
+
+    def test_unified_check_all_and_update_all(self):
+        import site_browser
+        a = self.profile('VODKA')
+        # Mod 1: from Browse Mods with a GitHub link in its description
+        src_gh = 'https://' + 'gta6-mods.fr/en/bank-heist/'
+        d1 = mm.import_zip(hub, mkzip({'m.asi': 'old'}), 'Bank Heist', src_gh)
+        root1, p1 = mm.package(hub, d1['id']); p1['created'] = '2026-01-01 00:00:00'; mm.save(root1, p1)
+        mm.install(hub, dict(mod=d1['id'], profile='VODKA'))
+        self.release('v1.2', {'BankHeist-1.2.zip': mkzip({'m.asi': 'new-gh'})}, 5)
+
+        # Mod 2: from Browse Mods without GitHub, with a direct ZIP download
+        src_zip = 'https://' + 'gta6-mods.fr/en/direct-mod/'
+        direct_url = 'https://' + 'gta6-mods.fr/files/direct-2.zip'
+        self.blobs[direct_url] = mkzip({'d.asi': 'new-zip'})
+        d2 = mm.import_zip(hub, mkzip({'d.asi': 'old-zip'}), 'Direct Mod', src_zip)
+        root2, p2 = mm.package(hub, d2['id']); p2['created'] = '2026-01-01 00:00:00'; mm.save(root2, p2)
+
+        # Mod 3: from Browse Mods without GitHub, with a web download page only
+        src_page = 'https://' + 'gta6-mods.fr/en/homestead/'
+        d3 = mm.import_zip(hub, mkzip({'h.dll': 'old-h'}), 'Homestead', src_page)
+        root3, p3 = mm.package(hub, d3['id']); p3['created'] = '2026-01-01 00:00:00'; mm.save(root3, p3)
+
+        fake_pages = {
+            src_gh: dict(name='Bank Heist', url=src_gh, published='2026-01-05', version='1.2', downloads=[], tabs=[],
+                         github=[dict(repo='o/mod', url='https://' + 'github.com/o/mod', link='https://' + 'github.com/o/mod')]),
+            src_zip: dict(name='Direct Mod', url=src_zip, published='2026-01-05', version='2.0',
+                          downloads=[dict(name='Download', url=direct_url, external=False, page=False)], tabs=[], github=[]),
+            src_page: dict(name='Homestead', url=src_page, published='2026-01-05', version='1.1',
+                           downloads=[dict(name='Download', url=src_page + 'telechargement/99/', external=False, page=True)], tabs=[], github=[]),
+        }
+        with patch.object(site_browser, 'load_page', side_effect=lambda f, u, k, force=False: fake_pages[u]):
+            picks = gm.check_all(hub)
+            self.assertEqual(set(picks.keys()), {d1['id'], d2['id'], d3['id']})
+            self.assertTrue(self.data(d1['id'])['latest']['available'])
+            self.assertTrue(self.data(d1['id'])['latest']['autoUpdate'])
+            self.assertTrue(self.data(d2['id'])['latest']['available'])
+            self.assertTrue(self.data(d2['id'])['latest']['autoUpdate'])
+            self.assertTrue(self.data(d3['id'])['latest']['available'])
+            self.assertFalse(self.data(d3['id'])['latest']['autoUpdate'])
+
+            msgs = gm.update_all(hub, {})
+            self.assertEqual((a / 'm.asi').read_text(), 'new-gh')
+            self.assertEqual(self.data(d1['id'])['github']['repo'], 'o/mod')
+            self.assertEqual((hub.DATA / 'packages' / d2['id'] / 'content/d.asi').read_text(), 'new-zip')
+            self.assertTrue(any('Homestead' in m and 'Browse Mods' in m for m in msgs))
+
 
 if __name__ == '__main__': unittest.main()

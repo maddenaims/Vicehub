@@ -23,12 +23,13 @@ NUMBERS = {  # key: (min, max, default)
     'wallDim': (0, 95, 70),
     'wallBlur': (0, 20, 0),
     'photoDim': (0, 90, 45),
-    'clarity': (0, 100, 50),
+    'clarity': (0, 100, 100),
 }
 TEXTS = {'brand': 24, 'tagline': 40}
-DEFAULTS = dict(theme='classic', font='sf', colors={}, photoStyle='thumb', photoFit='cover', density='compact',
-                brand='', tagline='', **{k: v[2] for k, v in NUMBERS.items()})
+DEFAULTS = dict(theme='glass', font='sf', colors={}, photoStyle='thumb', photoFit='cover', density='compact',
+                brand='', tagline='', wallpaperRemoved=False, **{k: v[2] for k, v in NUMBERS.items()})
 MIME = {'png': 'image/png', 'jpg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif'}
+DEFAULT_WALLPAPER = Path(__file__).resolve().parent / 'default-art' / 'wallpaper.webp'
 
 
 def _paths(hub):
@@ -69,10 +70,11 @@ def clean(values):
     for key, limit in TEXTS.items():
         text = values.get(key, '')
         out[key] = ' '.join(str(text).split())[:limit] if isinstance(text, str) else ''
+    out['wallpaperRemoved'] = bool(values.get('wallpaperRemoved', False))
     return out
 
 
-def _photos(hub):
+def _photos(hub, data=None):
     _, art = _paths(hub)
     result = {}
     if art.is_dir():
@@ -80,13 +82,15 @@ def _photos(hub):
             stem, _, ext = f.name.rpartition('.')
             if f.is_file() and ext in MIME and stem:
                 result[stem] = f'/hub-art/{f.name}?v={int(f.stat().st_mtime)}'
+    if 'wallpaper' not in result and not (data or {}).get('wallpaperRemoved') and DEFAULT_WALLPAPER.is_file():
+        result['wallpaper'] = f'/hub-art/default-wallpaper.webp?v={int(DEFAULT_WALLPAPER.stat().st_mtime)}'
     return result
 
 
 def view(hub):
     with _LOCK:
         data = _load(hub)
-        data['photos'] = _photos(hub)
+        data['photos'] = _photos(hub, data)
     data['themes'] = list(THEMES)
     return data
 
@@ -104,13 +108,20 @@ def _remove(art, key):
         (art / f'{key}.{ext}').unlink(missing_ok=True)
 
 
-def save(hub, args):
+def _write_settings(hub, data):
     path, _ = _paths(hub)
+    tmp = path.with_name(path.name + '.tmp')
+    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    tmp.replace(path)
+
+
+def save(hub, args):
     with _LOCK:
-        data = clean(args if isinstance(args, dict) else {})
-        tmp = path.with_name(path.name + '.tmp')
-        tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
-        tmp.replace(path)
+        incoming = dict(args) if isinstance(args, dict) else {}
+        if 'wallpaperRemoved' not in incoming:
+            incoming['wallpaperRemoved'] = _load(hub).get('wallpaperRemoved', False)
+        data = clean(incoming)
+        _write_settings(hub, data)
 
 
 def set_photo(hub, key, raw):
@@ -125,12 +136,22 @@ def set_photo(hub, key, raw):
         tmp.write_bytes(raw)
         _remove(art, key)
         tmp.replace(art / f'{key}.{ext}')
+        if key == 'wallpaper':
+            data = _load(hub)
+            if data.get('wallpaperRemoved'):
+                data['wallpaperRemoved'] = False
+                _write_settings(hub, data)
 
 
 def clear_photo(hub, key):
     if key != 'wallpaper' and not re.fullmatch(r'[0-9a-f]{32}', key or ''): raise ValueError('Unknown photo.')
     _, art = _paths(hub)
-    with _LOCK: _remove(art, key)
+    with _LOCK:
+        _remove(art, key)
+        if key == 'wallpaper':
+            data = _load(hub)
+            data['wallpaperRemoved'] = True
+            _write_settings(hub, data)
 
 
 def handle_post(handler, hub, length):
@@ -156,6 +177,9 @@ def serve_art(handler, hub):
         font = Path(__file__).resolve().parent / 'fonts' / 'inter-latin.woff2'
         if not font.is_file(): return handler.respond({'error': 'Not found'}, 404)
         return _send(handler, font.read_bytes(), 'font/woff2')
+    if name == 'default-wallpaper.webp':
+        if not DEFAULT_WALLPAPER.is_file(): return handler.respond({'error': 'Not found'}, 404)
+        return _send(handler, DEFAULT_WALLPAPER.read_bytes(), 'image/webp')
     stem, _, ext = name.rpartition('.')
     if ext not in MIME or not re.fullmatch(r'[0-9a-f]{32}|wallpaper', stem):
         return handler.respond({'error': 'Not found'}, 404)

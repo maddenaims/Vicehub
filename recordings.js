@@ -1,4 +1,4 @@
-let recData=null,recLoading=false,recLauncher='all',recSearch='',recPlaying=null,recLive=null,recMarks={changed:null,seq:null},recOpenOrphans={};
+let recData=null,recLoading=false,recLauncher='all',recSearch='',recPlaying=null,recLive=null,recMarks={changed:null,seq:null},recOpenOrphans={},recSubTab='recordings',recQuickProj=null;
 const recCss=document.createElement('style');recCss.textContent=`.rec-live{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 18px}.rec-pill{border:1px solid var(--line);border-radius:999px;padding:7px 13px;font-size:12px;color:var(--muted);background:var(--panel)}.rec-pill.on{color:#ffb4b4;border-color:#7a3b3b;background:#2c1b1d}.rec-pill.ok{color:var(--accent);border-color:#405038}.rec-pill.off{opacity:.75}.rec-settings{display:grid;grid-template-columns:minmax(260px,1fr) auto;gap:12px 18px;align-items:end;padding:16px 20px;border:1px solid var(--line);border-radius:12px;background:var(--panel);margin-bottom:18px}.rec-settings label{margin:0 0 6px}.rec-checks{display:flex;gap:18px;flex-wrap:wrap;grid-column:1 / -1}.rec-checks label{margin:0}.rec-tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:8px 0 6px}.rec-tools input{max-width:320px}.rec-tools button.sel{background:#293326;color:var(--accent);border-color:#405038}.rec-group{margin:26px 0 8px;display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:8px}.rec-item{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px 18px;margin:10px 0}.rec-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start}.rec-name{font-weight:650;word-break:break-all}.rec-meta{font-size:12px;color:var(--muted);margin-top:4px;line-height:1.6}.rec-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;align-items:center}.rec-actions button{padding:7px 11px;font-size:13px}.rec-actions select{width:auto;padding:7px;font-size:13px}.rec-caps{display:grid;gap:8px;margin-top:12px}.rec-cap{display:grid;grid-template-columns:repeat(4,minmax(70px,auto)) minmax(140px,1fr) auto;gap:14px;align-items:center;background:#11161b;border:1px solid var(--line);border-radius:9px;padding:9px 12px}.rec-cap b{display:block;font-size:18px;color:var(--text)}.rec-cap span{font-size:11px;color:var(--muted)}.rec-cap svg{width:100%;height:34px}.rec-base{background:#141a14}.rec-nofps{font-size:12px;color:#d8b26a;margin-top:10px}.rec-badge{display:inline-block;font-size:10px;letter-spacing:.5px;padding:3px 7px;border-radius:5px;border:1px solid var(--line);margin-left:6px;color:var(--muted)}.rec-badge.live{color:#ffb4b4;border-color:#7a3b3b}.rec-video{margin-top:12px}.rec-video video{width:100%;max-height:520px;background:#000;border-radius:9px}.rec-orphans{margin:8px 0 0}.rec-orphans>button{font-size:12px;padding:6px 10px}@media(max-width:900px){.rec-cap{grid-template-columns:repeat(2,1fr)}.rec-head{grid-template-columns:1fr}.rec-actions{justify-content:flex-start}}`;document.head.append(recCss);
 function recTime(s){return s?new Date(s*1000).toLocaleString([], {year:'numeric',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'—'}
 function recDur(s){s=Math.max(0,Math.round(s||0));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')}
@@ -12,10 +12,11 @@ async function recPost(action,args,update=true){try{const r=await fetch('/api/'+
 function recLiveBar(){const s=recLive;if(!s||!s.obs)return '<div class="rec-live"><span class="rec-pill off">Live status starting…</span></div>';const o=s.obs,c=s.cfx;return `<div class="rec-live"><span class="rec-pill ${o.recording?'on':o.running?'ok':'off'}">${o.recording?'● OBS recording '+recDur(o.elapsed):o.running?'OBS open · not recording':'OBS closed'}</span><span class="rec-pill ${c.capturing?'on':c.running?'ok':'off'}">${c.capturing?'● CapFrameX capturing '+recDur(c.elapsed):c.running?'CapFrameX open · idle':'CapFrameX closed'}</span>${s.presenter?'<span class="rec-pill ok">Frame gen presenter running</span>':''}${s.baseFps!=null?`<span class="rec-pill ok">Base ${s.baseFps} FPS</span>`:''}<span class="rec-pill ${s.game?'ok':'off'}">${s.game?'Game: '+esc((recData?.profiles||[]).find(p=>p.id===s.game.launcher)?.name||s.game.process):'No game running'}</span><span class="rec-pill off">F8 confirmation ${s.settings?.overlay?'on':'off'}</span></div>`}
 function renderRecordings(){
  if(!recData){if(!recLoading)loadRecordings();$('#content').innerHTML='<div class="empty">Finding your recordings and FPS captures…</div>';return}
- const s=recData.settings;
- $('#content').innerHTML=`<div id="recLive">${recLiveBar()}</div><form class="rec-settings" id="recSettings"><div><label>Recordings library folder</label><input name="root" value="${esc(s.root)}" placeholder="C:\\Videos\\GTA Recordings"></div><div style="display:flex;gap:8px"><button type="button" data-recopenlib>Open folder ↗</button><button class="primary">Save</button></div><div class="rec-checks"><label class="check"><input type="checkbox" name="autoFile" ${s.autoFile?'checked':''}> File new recordings into a folder per launcher</label><label class="check"><input type="checkbox" name="overlay" ${s.overlay?'checked':''}> Show F8 confirmation over the game</label><label class="check"><input type="checkbox" name="sound" ${s.sound?'checked':''}> Play a confirmation sound</label><label class="check"><input type="checkbox" name="indicator" ${s.indicator?'checked':''}> Keep a small REC badge on screen while recording</label><label class="check"><input type="checkbox" name="autoStart" ${s.autoStart?'checked':''}> Open OBS and CapFrameX when I launch a game</label><label class="check"><input type="checkbox" name="cfxControl" ${s.cfxControl?'checked':''}> Start CapFrameX captures with OBS, on the frame-gen process when it's running</label></div><div class="small" style="grid-column:1 / -1">OBS: ${esc(s.obsPath||'not found yet, open it once')} · CapFrameX: ${esc(s.cfxPath||'not found yet, open it once')} <button type="button" data-recstartapps style="padding:5px 10px;font-size:12px;margin-left:8px">Open them now</button></div></form><div id="recList"></div>`;
- $('#recSettings').onsubmit=async e=>{e.preventDefault();const f=e.target;if(await recPost('rec-settings',{root:f.elements.root.value,autoFile:f.elements.autoFile.checked,overlay:f.elements.overlay.checked,sound:f.elements.sound.checked,indicator:f.elements.indicator.checked,autoStart:f.elements.autoStart.checked,cfxControl:f.elements.cfxControl.checked}))toast('Recording settings saved.')};
- renderRecList();
+ if(typeof projData!=='undefined'&&!projData&&!projLoading)loadProjects(true);
+ const s=recData.settings,pCount=(typeof projData!=='undefined'&&projData)?` (${projData.projects.length})`:'';
+ $('#content').innerHTML=`<div id="recLive">${recLiveBar()}</div><div class="rec-subnav"><button class="${recSubTab==='recordings'?'active':''}" data-recsubtab="recordings">● Recordings</button><button class="${recSubTab==='projects'?'active':''}" data-recsubtab="projects">▤ Projects & Timeline${pCount}</button></div>${recSubTab==='recordings'?`<form class="rec-settings" id="recSettings"><div><label>Recordings library folder</label><div class="path-row"><input name="root" value="${esc(s.root)}" placeholder="C:\\Videos\\GTA Recordings"><button type="button" data-pick="folder" data-pick-title="Choose recordings library folder">Browse…</button></div></div><div style="display:flex;gap:8px"><button type="button" data-recopenlib>Open folder ↗</button><button class="primary">Save</button></div><div class="rec-checks"><label class="check"><input type="checkbox" name="autoFile" ${s.autoFile?'checked':''}> File new recordings into a folder per launcher</label><label class="check"><input type="checkbox" name="overlay" ${s.overlay?'checked':''}> Show F8 confirmation over the game</label><label class="check"><input type="checkbox" name="sound" ${s.sound?'checked':''}> Play a confirmation sound</label><label class="check"><input type="checkbox" name="indicator" ${s.indicator?'checked':''}> Keep a small REC badge on screen while recording</label><label class="check"><input type="checkbox" name="autoStart" ${s.autoStart?'checked':''}> Open OBS and CapFrameX when I launch a game</label><label class="check"><input type="checkbox" name="cfxControl" ${s.cfxControl?'checked':''}> Start CapFrameX captures with OBS, on the frame-gen process when it's running</label></div><div class="small" style="grid-column:1 / -1">OBS: ${esc(s.obsPath||'not found yet, open it once')} · CapFrameX: ${esc(s.cfxPath||'not found yet, open it once')} <button type="button" data-recstartapps style="padding:5px 10px;font-size:12px;margin-left:8px">Open them now</button></div></form>`:''}<div id="recList"></div>`;
+ const sf=$('#recSettings');if(sf)sf.onsubmit=async e=>{e.preventDefault();const f=e.target;if(await recPost('rec-settings',{root:f.elements.root.value,autoFile:f.elements.autoFile.checked,overlay:f.elements.overlay.checked,sound:f.elements.sound.checked,indicator:f.elements.indicator.checked,autoStart:f.elements.autoStart.checked,cfxControl:f.elements.cfxControl.checked}))toast('Recording settings saved.')};
+ if(recSubTab==='projects'&&typeof renderProjectsView==='function')renderProjectsView();else renderRecList();
 }
 function recMatches(r){if(!recSearch)return true;const q=recSearch.toLowerCase();return (r.name+' '+r.folder+' '+(r.note||'')+' '+r.captures.map(c=>c.process+' '+c.game).join(' ')).toLowerCase().includes(q)}
 function renderRecList(){
@@ -23,13 +24,19 @@ function renderRecList(){
  const groups=recData.groups.filter(g=>recLauncher==='all'||g.id===recLauncher);
  const all=recData.groups.flatMap(g=>g.recordings),withFps=all.filter(r=>r.captures.length).length,secs=all.reduce((a,r)=>a+(r.stop-r.start),0),bytes=all.reduce((a,r)=>a+r.size,0);
  const opts=r=>`<select data-recassign="${r.id}" title="Launcher"><option value="">Needs a launcher</option>${recData.profiles.map(p=>`<option value="${p.id}" ${p.id===r.launcher?'selected':''}>${esc(p.name)}</option>`).join('')}</select>`;
- const item=r=>`<div class="rec-item"><div class="rec-head"><div><div class="rec-name">${esc(r.name)}${r.live?'<span class="rec-badge live">● RECORDING NOW</span>':''}${r.clip?'<span class="rec-badge">Clip</span>':''}${r.trims?'<span class="rec-badge">Trimmed</span>':''}${r.inLibrary?'<span class="rec-badge">In library</span>':'<span class="rec-badge">Outside library</span>'}</div><div class="rec-meta">${recTime(r.start)} · ${recDur(r.stop-r.start)} · ${recSize(r.size)}<br><span title="${esc(r.path)}">${esc(r.folder)}</span>${r.launcherSource?'<br>Launcher from '+esc(r.launcherSource):''}${r.hint?'<br><span style="color:#d8b26a">'+esc(r.hint)+'</span>':''}</div>${recNoteHtml(r)}${recJobHtml(r)}</div><div class="rec-actions">${r.live?'':`<button data-recplay="${r.id}">${recPlaying===r.id?'Close player':'▶ Play'}</button><button data-recopen="${r.id}">Open ↗</button>`}${r.live?'':`<button data-recedit="${r.id}">✂ Trim / clip</button>`}<button data-recnote="${r.id}">${r.note?'Edit note':'Add note'}</button><button data-recreveal="${r.id}">Show in folder</button>${r.live?'':opts(r)}${!r.inLibrary&&!r.live?`<button data-recmove="${r.id}" data-launcher="${r.launcher}">Move into library</button>`:''}</div></div>${r.captures.length?`<div class="rec-caps">${r.captures.map(recCap).join('')}</div>`:(r.base?'<div class="small" style="margin-top:10px">No CapFrameX capture. Base FPS from the game\'s own counter:</div>'+recBase(r.base,"Game's own FPS counter"):'<div class="rec-nofps">No CapFrameX FPS data overlaps this recording.</div>')}${recPlaying===r.id?`<div class="rec-video"><video controls autoplay preload="metadata" src="/media/${r.id}"></video><div class="small" data-recvideoerr hidden>This video's format can't play inside the hub. Use Open ↗ to play it in your video player.</div>${recEditorHtml(r)}</div>`:''}</div>`;
+ const quickProjHtml=r=>{if(recQuickProj!==r.id)return '';const projs=(typeof projData!=='undefined'&&projData?.projects)||[];return `<div class="tl-quick-proj"><span class="small">Copy with FPS data to project:</span><select data-recquickselect>${projs.map(p=>`<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('')}<option value="__new__">+ New project folder…</option></select><input data-recquicknew placeholder="New project name" ${projs.length?'hidden':''}><label class="check" style="margin:0;font-size:12px"><input type="checkbox" data-recquicktl checked> Add to timeline</label><button class="primary" data-recquickgo="${r.id}">Send</button><button data-recquickclose>Cancel</button></div>`};
+ const item=r=>`<div class="rec-item"><div class="rec-head"><div><div class="rec-name">${esc(r.name)}${r.live?'<span class="rec-badge live">● RECORDING NOW</span>':''}${r.clip?'<span class="rec-badge">Clip</span>':''}${r.trims?'<span class="rec-badge">Trimmed</span>':''}${r.inLibrary?'<span class="rec-badge">In library</span>':'<span class="rec-badge">Outside library</span>'}</div><div class="rec-meta">${recTime(r.start)} · ${recDur(r.stop-r.start)} · ${recSize(r.size)}<br><span title="${esc(r.path)}">${esc(r.folder)}</span>${r.launcherSource?'<br>Launcher from '+esc(r.launcherSource):''}${r.hint?'<br><span style="color:#d8b26a">'+esc(r.hint)+'</span>':''}</div>${recNoteHtml(r)}${quickProjHtml(r)}${recJobHtml(r)}</div><div class="rec-actions">${r.live?'':`<button data-recplay="${r.id}">${recPlaying===r.id?'Close player':'▶ Play'}</button><button data-recopen="${r.id}">Open ↗</button>`}${r.live?'':`<button data-recedit="${r.id}">✂ Trim / clip</button><button data-recquick="${r.id}">→ Project</button>`}<button data-recnote="${r.id}">${r.note?'Edit note':'Add note'}</button><button data-recreveal="${r.id}">Show in folder</button>${r.live?'':opts(r)}${!r.inLibrary&&!r.live?`<button data-recmove="${r.id}" data-launcher="${r.launcher}">Move into library</button>`:''}</div></div>${r.captures.length?`<div class="rec-caps">${r.captures.map(recCap).join('')}</div>`:(r.base?'<div class="small" style="margin-top:10px">No CapFrameX capture. Base FPS from the game\'s own counter:</div>'+recBase(r.base,"Game's own FPS counter"):'<div class="rec-nofps">No CapFrameX FPS data overlaps this recording.</div>')}${recPlaying===r.id?`<div class="rec-video"><video controls autoplay preload="metadata" src="/media/${r.id}"></video><div class="small" data-recvideoerr hidden>This video's format can't play inside the hub. Use Open ↗ to play it in your video player.</div>${recEditorHtml(r)}</div>`:''}</div>`;
  box.innerHTML=`<div class="stats"><div class="stat"><strong>${String(all.length).padStart(2,'0')}</strong><span>Recordings · ${recSize(bytes)}</span></div><div class="stat"><strong>${(secs/3600).toFixed(1)} h</strong><span>Recorded gameplay</span></div><div class="stat"><strong>${String(withFps).padStart(2,'0')}</strong><span>With FPS data</span></div></div><div class="rec-tools"><input id="recSearch" placeholder="Search recordings" value="${esc(recSearch)}"><button class="${recLauncher==='all'?'sel':''}" data-reclauncher="all">All launchers</button>${recData.groups.map(g=>`<button class="${recLauncher===g.id?'sel':''}" data-reclauncher="${g.id}">${esc(g.name)} · ${g.recordings.length}</button>`).join('')}<button data-recrefresh>Refresh</button></div><p class="small">Library: ${esc(recData.root)}${recData.rootExists?'':' (created when the first recording is filed)'} · CapFrameX captures: ${esc(recData.captureRoot)}</p>`+
  groups.map(g=>{const rs=g.recordings.filter(recMatches);if(!rs.length&&!g.captures.length&&recLauncher==='all')return '';const key=g.id||'none';return `<div class="rec-group"><h2>${esc(g.name)}</h2><span class="small">${g.recordings.length} recordings · ${g.recordings.filter(r=>r.captures.length).length} with FPS data</span></div>${rs.map(item).join('')||'<div class="empty" style="padding:24px">No recordings here yet.</div>'}${g.captures.length?`<div class="rec-orphans"><button data-recorphans="${key}">${recOpenOrphans[key]?'Hide':'Show'} ${g.captures.length} FPS captures without a video</button>${recOpenOrphans[key]?`<div class="rec-caps">${g.captures.map(c=>`<div class="small" style="margin-top:6px">${recTime(c.start)}</div>`+recCap(c)).join('')}</div>`:''}</div>`:''}`}).join('');
  const v=box.querySelector('video');if(v)v.addEventListener('error',()=>{const n=box.querySelector('[data-recvideoerr]');if(n)n.hidden=false});recAfterRender(box);
  const q=$('#recSearch');q.oninput=()=>{recSearch=q.value;const pos=q.selectionStart;renderRecList();const n=$('#recSearch');n.focus();n.setSelectionRange(pos,pos)};
 }
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||page!=='recordings')return;const d=b.dataset;
+ if(d.recsubtab){recSubTab=d.recsubtab;renderRecordings();return}
+ if(d.recopenproj){recSubTab='projects';if(typeof projData!=='undefined'&&projData){const f=projData.projects.find(p=>p.name===d.recopenproj);if(f)projSelectedId=f.id}renderRecordings();return}
+ if(d.recquick){recQuickProj=recQuickProj===d.recquick?null:d.recquick;renderRecList();return}
+ if(d.recquickclose!==undefined){recQuickProj=null;renderRecList();return}
+ if(d.recquickgo){const wrap=b.closest('.tl-quick-proj'),sel=wrap?.querySelector('[data-recquickselect]'),ni=wrap?.querySelector('[data-recquicknew]'),tl=wrap?.querySelector('[data-recquicktl]');const proj=sel?.value==='__new__'?(ni?.value||'').trim():sel?.value;if(!proj){toast('Enter a project folder name.');ni?.focus();return}if(await projPost('proj-add-recording',{project:proj,recId:d.recquickgo,addToTimeline:!!tl?.checked})){recQuickProj=null;renderRecList();toast('Copied recording + FPS data to project "'+proj+'".')}return}
  if(d.reclauncher){recLauncher=d.reclauncher;renderRecList()}
  if(d.recrefresh!==undefined){recData=null;renderRecordings()}
  if(d.recplay){recPlaying=recPlaying===d.recplay?null:d.recplay;renderRecList()}
@@ -41,12 +48,12 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(d.recorphans){recOpenOrphans[d.recorphans]=!recOpenOrphans[d.recorphans];renderRecList()}
  if(d.recmove){const name=recData.profiles.find(p=>p.id===d.launcher)?.name||'Unsorted';if(confirm(`Move this video into ${recData.root}\\${name}? Its FPS data is copied next to it. If a video editor project uses the file from its current folder, you'll need to relink it.`)){recPlaying=null;if(await recPost('rec-move',{id:d.recmove,launcher:d.launcher}))toast('Moved into your recordings library.')}}
 });
-document.addEventListener('change',async e=>{const s=e.target.closest('select[data-recassign]');if(!s||page!=='recordings')return;const r=recData.groups.flatMap(g=>g.recordings).find(r=>r.id===s.dataset.recassign);if(r&&r.inLibrary&&!confirm('Move this video (and its FPS data) into the '+(s.selectedOptions[0].text)+' folder?')){renderRecList();return}recPlaying=null;if(await recPost('rec-assign',{id:s.dataset.recassign,launcher:s.value}))toast('Launcher updated.')});
-setInterval(async()=>{if(page!=='recordings'||document.hidden)return;try{const r=await fetch('/api/capture-status');if(!r.ok)return;const st=await r.json();recLive=st;recJobsTick(st.clipJobs);const live=$('#recLive');if(live)live.innerHTML=recLiveBar();if(recMarks.changed!==null&&(st.changed!==recMarks.changed||st.seq!==recMarks.seq))loadRecordings();recMarks={changed:st.changed,seq:st.seq}}catch(e){}},1500);
+document.addEventListener('change',async e=>{if(page!=='recordings')return;const qs=e.target.closest('select[data-recquickselect]');if(qs){const ni=qs.closest('.tl-quick-proj')?.querySelector('[data-recquicknew]');if(ni){ni.hidden=qs.value!=='__new__';if(!ni.hidden)ni.focus()}return}const es=e.target.closest('select[data-receditproject]');if(es&&recEdit){recEdit.project=es.value;renderRecList();return}const s=e.target.closest('select[data-recassign]');if(!s)return;const r=recData.groups.flatMap(g=>g.recordings).find(r=>r.id===s.dataset.recassign);if(r&&r.inLibrary&&!confirm('Move this video (and its FPS data) into the '+(s.selectedOptions[0].text)+' folder?')){renderRecList();return}recPlaying=null;if(await recPost('rec-assign',{id:s.dataset.recassign,launcher:s.value}))toast('Launcher updated.')});
+setInterval(async()=>{if(page!=='recordings'||document.hidden)return;try{const r=await fetch('/api/capture-status');if(!r.ok)return;const st=await r.json();recLive=st;recJobsTick(st.clipJobs);if(typeof tlExportJobsTick==='function')tlExportJobsTick(st.exportJobs);const live=$('#recLive');if(live)live.innerHTML=recLiveBar();if(recMarks.changed!==null&&(st.changed!==recMarks.changed||st.seq!==recMarks.seq)){loadRecordings();if(typeof loadProjects==='function')loadProjects(true)}recMarks={changed:st.changed,seq:st.seq}}catch(e){}},1500);
 
 // ---------------------------------------------------------------- trim, clips and notes (clips.py)
-let recEdit=null,recNoteEdit=null,recJobSeen={};
-const recClipCss=document.createElement('style');recClipCss.textContent=`.rec-note{margin-top:8px;padding:8px 11px;border-left:3px solid #405038;background:#11161b;border-radius:6px;font-size:13px;white-space:pre-wrap;word-break:break-word}.rec-noteedit{margin-top:8px;display:grid;gap:6px}.rec-noteedit textarea{width:100%;min-height:74px;resize:vertical;font:inherit;background:#11161b;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:9px}.rec-noteedit div{display:flex;gap:6px}.rec-noteedit button{padding:6px 11px;font-size:13px}.rec-job{margin-top:8px;font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rec-job progress{width:180px;accent-color:#bded94}.rec-job.err{color:#ffb4b4}.rec-job.ok{color:var(--accent)}.rec-job button{padding:4px 8px;font-size:11px}.rec-edit{margin-top:10px;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:#11161b;display:grid;gap:10px}.rec-edit-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.rec-edit-row input:not([type=checkbox]){width:110px;padding:7px}.rec-edit-row input.rec-clipname{width:280px}.rec-edit-row button{padding:6px 10px;font-size:12px}.rec-edit-bar{position:relative;height:10px;background:#20272e;border-radius:5px;overflow:hidden}.rec-edit-bar span{position:absolute;top:0;bottom:0;background:#6d8f52}main:has(#recList){max-width:none}.rec-video video{max-height:calc(100vh - 120px)}`;document.head.append(recClipCss);
+let recEdit=null,recNoteEdit=null,recJobSeen={},recScrub=null;
+const recClipCss=document.createElement('style');recClipCss.textContent=`.rec-note{margin-top:8px;padding:8px 11px;border-left:3px solid #405038;background:#11161b;border-radius:6px;font-size:13px;white-space:pre-wrap;word-break:break-word}.rec-noteedit{margin-top:8px;display:grid;gap:6px}.rec-noteedit textarea{width:100%;min-height:74px;resize:vertical;font:inherit;background:#11161b;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:9px}.rec-noteedit div{display:flex;gap:6px}.rec-noteedit button{padding:6px 11px;font-size:13px}.rec-job{margin-top:8px;font-size:12px;color:var(--muted);display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rec-job progress{width:180px;accent-color:#bded94}.rec-job.err{color:#ffb4b4}.rec-job.ok{color:var(--accent)}.rec-job button{padding:4px 8px;font-size:11px}.rec-edit{margin-top:10px;padding:14px 16px;border:1px solid var(--line);border-radius:9px;background:#11161b;display:grid;gap:11px}.rec-edit-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.rec-edit-row input:not([type=checkbox]){width:110px;padding:7px}.rec-edit-row input.rec-clipname{width:280px}.rec-edit-row button{padding:6px 10px;font-size:12px}.rec-scrub-wrap{padding:22px 10px 4px;user-select:none;touch-action:none}.rec-scrub{position:relative;height:42px;background:#181f27;border:1px solid var(--line);border-radius:8px;cursor:pointer}.rec-scrub-bg{position:absolute;inset:2px 0;opacity:.32;pointer-events:none}.rec-scrub-bg svg{width:100%;height:100%;display:block}.rec-scrub-dim{position:absolute;top:0;bottom:0;background:rgba(8,10,13,.66);pointer-events:none;border-radius:7px}.rec-scrub-sel{position:absolute;top:-1px;bottom:-1px;border-top:3px solid var(--accent);border-bottom:3px solid var(--accent);background:rgba(189,237,148,.13);cursor:grab;box-sizing:border-box}.rec-scrub-sel:active{cursor:grabbing}.rec-scrub-handle{position:absolute;top:-3px;bottom:-3px;width:16px;margin-left:-8px;background:var(--accent);border-radius:6px;cursor:ew-resize;display:flex;align-items:center;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.55);z-index:3;transition:transform .08s}.rec-scrub-handle:hover,.rec-scrub-handle.active{transform:scaleX(1.12);background:#d2f6b2}.rec-scrub-handle:after{content:'';width:2px;height:16px;border-left:2px solid #182414;border-right:2px solid #182414;box-sizing:content-box}.rec-scrub-tip{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:#232e20;border:1px solid #536b46;color:var(--accent);font:11px Consolas,monospace;padding:2px 6px;border-radius:5px;white-space:nowrap;pointer-events:none}.rec-scrub-playhead{position:absolute;top:-4px;bottom:-4px;width:2px;background:#ff6b6b;pointer-events:none;z-index:2}.rec-scrub-playhead:before{content:'';position:absolute;top:-2px;left:-4px;border-left:5px solid transparent;border-right:5px solid transparent;border-top:6px solid #ff6b6b}.rec-scrub-times{display:flex;justify-content:space-between;font:11px Consolas,monospace;color:var(--muted);margin-top:5px}main:has(#recList){max-width:none}.rec-video video{max-height:calc(100vh - 120px)}`;document.head.append(recClipCss);
 function recClock(s){s=Math.round(Math.max(0,s||0)*10)/10;const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=(s%60).toFixed(1).padStart(4,'0');return (h?h+':'+String(m).padStart(2,'0'):m)+':'+x}
 function recParse(t){t=String(t).trim();if(!t)return NaN;const p=t.split(':');if(p.length>3||p.some(x=>x.trim()===''||isNaN(x)))return NaN;return p.reduce((a,x)=>a*60+parseFloat(x),0)}
 function recFind(id){return recData?recData.groups.flatMap(g=>g.recordings).find(r=>r.id===id):null}
@@ -55,37 +62,136 @@ function recNoteHtml(r){const clip=r.clip?`<div class="rec-meta">Clip of ${esc(r
  if(recNoteEdit&&recNoteEdit.id===r.id)return clip+`<div class="rec-noteedit"><textarea data-recnotetext placeholder="What happened in this recording? Settings, bugs to report, good moments…">${esc(recNoteEdit.text)}</textarea><div><button class="primary" data-recnotesave="${r.id}">Save note</button><button data-recnotecancel>Cancel</button></div></div>`;
  return clip+(r.note?`<div class="rec-note">${esc(r.note)}</div>`:'')}
 function recJobHtml(r){return recJobsFor(r.id).map(j=>{
- if(j.state==='running')return `<div class="rec-job" data-recjob="${j.id}"><span>${j.kind==='clip'?'Saving clip '+esc(j.output):'Trimming '+esc(j.source)}…</span><progress max="1" value="${j.progress}"></progress><span data-recjobpct>${Math.round(j.progress*100)}%</span><button data-recjobcancel="${j.id}">Cancel</button></div>`;
- if(j.state==='done')return `<div class="rec-job ok"><span>✓ ${j.kind==='clip'?'Saved clip '+esc(j.output)+' next to this video ('+recClock(j.end-j.start)+')':'Trimmed to '+recClock(j.end-j.start)+'. The original is in the Recycle Bin if you need it back.'}</span><button data-recjobdismiss="${j.id}">OK</button></div>`;
+ if(j.state==='running')return `<div class="rec-job" data-recjob="${j.id}"><span>${j.kind==='clip'?'Saving clip '+esc(j.output):'Trimming '+esc(j.source)}${j.project?' → '+esc(j.project):''}…</span><progress max="1" value="${j.progress}"></progress><span data-recjobpct>${Math.round(j.progress*100)}%</span><button data-recjobcancel="${j.id}">Cancel</button></div>`;
+ if(j.state==='done')return `<div class="rec-job ok"><span>✓ ${j.project?(j.kind==='clip'?'Saved clip '+esc(j.output)+' into project '+esc(j.project)+' ('+recClock(j.end-j.start)+') with FPS data':'Trimmed into project '+esc(j.project)+' ('+recClock(j.end-j.start)+') with FPS data. Original in Recycle Bin.'):(j.kind==='clip'?'Saved clip '+esc(j.output)+' next to this video ('+recClock(j.end-j.start)+') with FPS data':'Trimmed to '+recClock(j.end-j.start)+'. The original is in the Recycle Bin if you need it back.')}</span>${j.project?`<button data-recopenproj="${esc(j.project)}">Open in Timeline →</button>`:''}<button data-recjobdismiss="${j.id}">OK</button></div>`;
  return `<div class="rec-job ${j.state==='error'?'err':''}"><span>${j.state==='error'?'⚠ '+esc(j.error):(j.kind==='clip'?'Clip':'Trim')+' cancelled.'}</span><button data-recjobdismiss="${j.id}">Dismiss</button></div>`}).join('')}
-function recEditorHtml(r){const e=recEdit;if(!e||e.id!==r.id)return '';const busy=recJobsFor(r.id).some(j=>j.state==='running');
- return `<div class="rec-edit" data-receditor="${r.id}"><div class="rec-edit-bar" title="Selected part of the video"></div>
-<div class="rec-edit-row"><span>Start</span><input data-receditfield="start" value="${recClock(e.start)}"><button data-recsetstart>Set to playhead</button><span style="width:12px"></span><span>End</span><input data-receditfield="end" value="${e.end==null?'':recClock(e.end)}" placeholder="end of video"><button data-recsetend>Set to playhead</button><span class="small" data-receditlen></span></div>
+function recEditorHtml(r){const e=recEdit;if(!e||e.id!==r.id)return '';const busy=recJobsFor(r.id).some(j=>j.state==='running');const projs=(typeof projData!=='undefined'&&projData?.projects)||[];const hasProj=!!e.project;const bgSeries=r.captures?.[0]?.series||r.base?.series||null;
+ return `<div class="rec-edit" data-receditor="${r.id}">
+<div class="rec-scrub-wrap">
+  <div class="rec-scrub" data-recscrub title="Drag the left and right green handles to set start & end, or click to scrub">
+    ${bgSeries&&bgSeries.length>=2?`<div class="rec-scrub-bg">${recSpark(bgSeries)}</div>`:''}
+    <div class="rec-scrub-dim" data-recdiml style="left:0;width:0%"></div>
+    <div class="rec-scrub-dim" data-recdimr style="right:0;width:0%"></div>
+    <div class="rec-scrub-sel" data-recsel style="left:0%;width:100%" title="Drag selection to slide clip window"></div>
+    <div class="rec-scrub-playhead" data-recph style="left:0%"></div>
+    <div class="rec-scrub-handle" data-rechandle="start" style="left:0%" title="Drag to set clip start"><span class="rec-scrub-tip" data-rectip="start">0:00.0</span></div>
+    <div class="rec-scrub-handle" data-rechandle="end" style="left:100%" title="Drag to set clip end"><span class="rec-scrub-tip" data-rectip="end">—</span></div>
+  </div>
+  <div class="rec-scrub-times"><span>0:00.0</span><span data-receditlen></span><span data-recdurlabel>${e.dur?recClock(e.dur):''}</span></div>
+</div>
+<div class="rec-edit-row"><span>Start</span><input data-receditfield="start" value="${recClock(e.start)}"><button data-recsetstart>Set to playhead</button><span style="width:12px"></span><span>End</span><input data-receditfield="end" value="${e.end==null?'':recClock(e.end)}" placeholder="end of video"><button data-recsetend>Set to playhead</button></div>
 <div class="rec-edit-row"><button data-recpreview>▶ Preview selection</button><label class="check" style="margin:0"><input type="checkbox" data-receditexact ${e.exact?'checked':''}> Exact cut (re-encodes, slower)</label></div>
+<div class="rec-edit-row"><span class="small">Destination</span><select data-receditproject style="width:auto;min-width:210px;padding:7px"><option value="" ${!e.project?'selected':''}>Keep in recordings library</option>${projs.map(p=>`<option value="${esc(p.name)}" ${e.project===p.name?'selected':''}>Project: ${esc(p.name)}</option>`).join('')}<option value="__new__" ${e.project==='__new__'?'selected':''}>+ New project folder…</option></select>${e.project==='__new__'?`<input data-receditnewproj value="${esc(e.newProject||'')}" placeholder="New project name" style="width:200px">`:''}${hasProj?`<label class="check" style="margin:0"><input type="checkbox" data-receditaddtl ${e.addToTimeline!==false?'checked':''}> Add to timeline</label>`:''}</div>
 <div class="rec-edit-row"><input class="rec-clipname" data-receditname value="${esc(e.name)}" placeholder="Clip name"><button class="primary" data-recsaveclip ${busy?'disabled':''}>Save as new clip</button><button data-rectrim ${busy?'disabled':''}>Trim this recording…</button><button data-receditclose>Close</button></div>
-<div class="small">Play or scrub the video, then press Set to playhead. Times are minutes:seconds. Without exact cut the cut is near-instant and keeps full quality, but it snaps to the nearest keyframe, so it can start a second or two early.</div></div>`}
-function recEditUpdate(setInputs){const e=recEdit,box=e&&document.querySelector(`[data-receditor="${e.id}"]`);if(!box)return;const end=e.end==null?(e.dur||0):e.end;
- if(e.dur)box.querySelector('.rec-edit-bar').innerHTML=`<span style="left:${Math.min(100,e.start/e.dur*100)}%;width:${Math.max(0,Math.min(100,(end-e.start)/e.dur*100))}%"></span>`;
- box.querySelector('[data-receditlen]').textContent=e.end==null&&!e.dur?'':end>e.start?'Selected '+recClock(end-e.start):'End must be after start';
+<div class="small">Drag the two green handles to scrub and pick your start and end frames (or drag the middle highlight to slide the window). Clips and trims automatically keep their CapFrameX &amp; base FPS data.</div></div>`}
+function recEditUpdate(setInputs){const e=recEdit,box=e&&document.querySelector(`[data-receditor="${e.id}"]`);if(!box)return;const dur=e.dur||0,end=e.end==null?dur:e.end;
+ if(dur>0){
+  const lPct=Math.max(0,Math.min(100,e.start/dur*100));
+  const rPct=Math.max(lPct,Math.min(100,end/dur*100));
+  const phPct=Math.max(0,Math.min(100,(e.t||0)/dur*100));
+  const dl=box.querySelector('[data-recdiml]'),dr=box.querySelector('[data-recdimr]'),sel=box.querySelector('[data-recsel]');
+  const hs=box.querySelector('[data-rechandle="start"]'),he=box.querySelector('[data-rechandle="end"]'),ph=box.querySelector('[data-recph]');
+  const ts=box.querySelector('[data-rectip="start"]'),te=box.querySelector('[data-rectip="end"]'),du=box.querySelector('[data-recdurlabel]');
+  if(dl)dl.style.width=lPct+'%';
+  if(dr)dr.style.width=(100-rPct)+'%';
+  if(sel){sel.style.left=lPct+'%';sel.style.width=(rPct-lPct)+'%'}
+  if(hs)hs.style.left=lPct+'%';
+  if(he)he.style.left=rPct+'%';
+  if(ph)ph.style.left=phPct+'%';
+  if(ts)ts.textContent=recClock(e.start);
+  if(te)te.textContent=recClock(end);
+  if(du)du.textContent=recClock(dur);
+ }
+ box.querySelector('[data-receditlen]').textContent=e.end==null&&!dur?'':end>e.start?'Selected '+recClock(end-e.start):'End must be after start';
  if(setInputs){box.querySelector('[data-receditfield="start"]').value=recClock(e.start);box.querySelector('[data-receditfield="end"]').value=e.end==null?'':recClock(e.end)}}
 function recAfterRender(box){const v=box.querySelector('video');
- if(v&&recEdit&&recEdit.id===recPlaying){v.addEventListener('loadedmetadata',()=>{const e=recEdit;if(!e)return;if(isFinite(v.duration)){e.dur=v.duration;if(e.end!=null&&e.end>v.duration)e.end=v.duration}if(e.t)v.currentTime=e.t;recEditUpdate(true)});
-  v.addEventListener('timeupdate',()=>{const e=recEdit;if(!e)return;e.t=v.currentTime;if(e.preview&&v.currentTime>=(e.end??Infinity)){v.pause();e.preview=false}});recEditUpdate(false)}
+ if(v&&recEdit&&recEdit.id===recPlaying){
+  const syncDur=()=>{const e=recEdit;if(!e)return;if(isFinite(v.duration)&&v.duration>0){e.dur=v.duration;if(e.end==null||e.end>v.duration)e.end=v.duration}if(e.t)v.currentTime=e.t;recEditUpdate(true)};
+  v.addEventListener('loadedmetadata',syncDur);
+  if(v.readyState>=1)syncDur();
+  v.addEventListener('timeupdate',()=>{const e=recEdit;if(!e)return;e.t=v.currentTime;if(e.preview&&v.currentTime>=(e.end??Infinity)){v.pause();e.preview=false}const ph=box.querySelector('[data-recph]');if(ph&&e.dur>0)ph.style.left=Math.max(0,Math.min(100,v.currentTime/e.dur*100))+'%'});
+  recEditUpdate(false)}
  if(recNoteEdit){const t=box.querySelector('[data-recnotetext]');if(t){t.focus();t.setSelectionRange(t.value.length,t.value.length)}}}
+document.addEventListener('pointerdown',e=>{
+ if(page!=='recordings'||!recEdit)return;
+ const bar=e.target.closest('[data-recscrub]');if(!bar)return;
+ const v=document.querySelector('.rec-video video');
+ const dur=recEdit.dur||(v&&isFinite(v.duration)?v.duration:0);
+ if(!(dur>0))return;
+ recEdit.dur=dur;
+ if(recEdit.end==null)recEdit.end=dur;
+ e.preventDefault();
+ const handle=e.target.closest('[data-rechandle]');
+ const sel=e.target.closest('[data-recsel]');
+ const rect=bar.getBoundingClientRect();
+ const timeAt=cx=>Math.max(0,Math.min(dur,((cx-rect.left)/rect.width)*dur));
+ let mode='seek';
+ if(handle)mode=handle.dataset.rechandle;
+ else if(sel)mode='window';
+ if(handle)handle.classList.add('active');
+ const wasPlaying=v&&!v.paused;
+ if(v&&(mode==='start'||mode==='end'||mode==='window'))v.pause();
+ recEdit.preview=false;
+ recScrub={mode,bar,rect,dur,v,handle,start0:recEdit.start,end0:recEdit.end,downT:timeAt(e.clientX),wasPlaying};
+ bar.setPointerCapture(e.pointerId);
+ if(mode==='seek'){const t=timeAt(e.clientX);recEdit.t=t;if(v)v.currentTime=t;recEditUpdate(false)}
+});
+document.addEventListener('pointermove',e=>{
+ if(!recScrub||!recEdit)return;
+ const {mode,rect,dur,v,start0,end0,downT}=recScrub;
+ const t=Math.max(0,Math.min(dur,((e.clientX-rect.left)/rect.width)*dur));
+ const minGap=Math.min(0.25,dur*0.02);
+ if(mode==='start'){
+  recEdit.start=Math.min(t,(recEdit.end??dur)-minGap);
+  recEdit.t=recEdit.start;
+  if(v)v.currentTime=recEdit.start;
+  recEditUpdate(true);
+ }else if(mode==='end'){
+  recEdit.end=Math.max(t,recEdit.start+minGap);
+  recEdit.t=recEdit.end;
+  if(v)v.currentTime=recEdit.end;
+  recEditUpdate(true);
+ }else if(mode==='window'){
+  const len=end0-start0;
+  let ns=start0+(t-downT);
+  ns=Math.max(0,Math.min(dur-len,ns));
+  recEdit.start=ns;recEdit.end=ns+len;
+  recEdit.t=ns;
+  if(v)v.currentTime=ns;
+  recEditUpdate(true);
+ }else if(mode==='seek'){
+  recEdit.t=t;
+  if(v)v.currentTime=t;
+  recEditUpdate(false);
+ }
+});
+document.addEventListener('pointerup',e=>{
+ if(!recScrub)return;
+ if(recScrub.handle)recScrub.handle.classList.remove('active');
+ try{recScrub.bar.releasePointerCapture(e.pointerId)}catch(_){}
+ recScrub=null;
+});
+document.addEventListener('pointercancel',()=>{
+ if(!recScrub)return;
+ if(recScrub.handle)recScrub.handle.classList.remove('active');
+ recScrub=null;
+});
 function recJobsTick(jobs){let reload=false;for(const j of jobs||[]){if(recJobSeen[j.id]==='running'&&j.state!=='running')reload=true;recJobSeen[j.id]=j.state;
  const row=document.querySelector(`[data-recjob="${j.id}"]`);if(row&&j.state==='running'){row.querySelector('progress').value=j.progress;row.querySelector('[data-recjobpct]').textContent=Math.round(j.progress*100)+'%'}}
- if(reload)loadRecordings()}
+ if(reload){loadRecordings();if(typeof loadProjects==='function')loadProjects(true)}}
 function recReleaseVideo(){const v=document.querySelector('.rec-video video');if(v){v.pause();v.removeAttribute('src');v.load()}}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b||page!=='recordings')return;const d=b.dataset,ed=recEdit,v=document.querySelector('.rec-video video');
- if(d.recedit){if(recEdit&&recEdit.id===d.recedit&&recPlaying===d.recedit)recEdit=null;else{const r=recFind(d.recedit);recEdit={id:d.recedit,start:0,end:null,dur:0,exact:true,name:(r?r.name.replace(/\.[^.]+$/,''):'')+' clip'};recPlaying=d.recedit}renderRecList();return}
+ if(d.recedit){if(recEdit&&recEdit.id===d.recedit&&recPlaying===d.recedit)recEdit=null;else{const r=recFind(d.recedit);recEdit={id:d.recedit,start:0,end:null,dur:0,exact:true,name:(r?r.name.replace(/\.[^.]+$/,''):'')+' clip',project:'',newProject:'',addToTimeline:true};recPlaying=d.recedit}renderRecList();return}
  if(d.recsetstart!==undefined&&ed&&v){ed.start=v.currentTime;recEditUpdate(true)}
  if(d.recsetend!==undefined&&ed&&v){ed.end=v.currentTime;recEditUpdate(true)}
  if(d.recpreview!==undefined&&ed&&v){v.currentTime=ed.start;ed.preview=true;v.play()}
  if(d.receditclose!==undefined){recEdit=null;renderRecList()}
  if((d.recsaveclip!==undefined||d.rectrim!==undefined)&&ed){const trim=d.rectrim!==undefined,end=ed.end==null?1e9:ed.end;
   if(!(end>ed.start+0.2)){toast('Set the end after the start.');return}
-  if(trim&&!confirm(`Trim this recording to ${recClock(ed.start)} – ${ed.end==null?'the end':recClock(ed.end)}? Everything outside that part is cut from the file. The original goes to the Recycle Bin, so you can restore it from there.`))return;
-  const args={id:ed.id,start:ed.start,end,exact:ed.exact,name:ed.name};
+  const projName=ed.project==='__new__'?(ed.newProject||'').trim():(ed.project||'');
+  if(ed.project==='__new__'&&!projName){toast('Enter a name for the new project folder.');return}
+  if(trim&&!confirm(`Trim this recording to ${recClock(ed.start)} – ${ed.end==null?'the end':recClock(ed.end)}${projName?' and move it into project "'+projName+'"':''}? Everything outside that part is cut from the file. The original goes to the Recycle Bin, so you can restore it from there.`))return;
+  const args={id:ed.id,start:ed.start,end,exact:ed.exact,name:ed.name,project:projName,addToTimeline:!!(projName&&ed.addToTimeline!==false)};
   if(trim){recReleaseVideo();recPlaying=null;recEdit=null}
   if(await recPost(trim?'rec-trim':'rec-clip',args))toast(trim?'Trimming. You can keep using the hub.':'Saving clip. You can keep using the hub.')}
  if(d.recnote){const r=recFind(d.recnote);recNoteEdit={id:d.recnote,text:r?.note||''};renderRecList()}
@@ -99,4 +205,6 @@ document.addEventListener('input',e=>{if(page!=='recordings')return;const t=e.ta
  if(!recEdit)return;
  if(t.dataset.receditfield){const f=t.dataset.receditfield,val=recParse(t.value);if(f==='end'&&!t.value.trim())recEdit.end=null;else if(!isNaN(val))recEdit[f]=val;recEditUpdate(false)}
  if(t.matches('[data-receditname]'))recEdit.name=t.value;
+ if(t.matches('[data-receditnewproj]'))recEdit.newProject=t.value;
+ if(t.matches('[data-receditaddtl]'))recEdit.addToTimeline=t.checked;
  if(t.matches('[data-receditexact]'))recEdit.exact=t.checked});

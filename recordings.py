@@ -10,7 +10,12 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 VIDEO_EXT = {'.mp4', '.mkv', '.mov', '.flv', '.ts', '.webm'}
-MIME = {'.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.flv': 'video/x-flv', '.ts': 'video/mp2t'}
+MIME = {
+    '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska',
+    '.webm': 'video/webm', '.flv': 'video/x-flv', '.ts': 'video/mp2t',
+    '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4',
+    '.aac': 'audio/aac', '.ogg': 'audio/ogg', '.flac': 'audio/flac',
+}
 IGNORED_EXE = ('unins', 'uninstall', 'crash', 'helper', 'update', 'setup', 'redist', 'dxsetup', 'launcher', 'installer', 'elevate')
 TOLERANCE = 8  # seconds of slack when pairing captures with recordings
 INDEX_LOCK = threading.RLock()
@@ -521,6 +526,8 @@ def listing(h, live=None):
     for key, r in index['records'].items(): candidates[key] = r['path']
     if root.is_dir():
         for base, dirs, names in os.walk(root):
+            if norm(base) == norm(root):
+                dirs[:] = [d for d in dirs if d.lower() != 'projects']
             for n in names:
                 if Path(n).suffix.lower() in VIDEO_EXT: candidates[norm(Path(base) / n)] = str(Path(base) / n)
     recording_now = norm(live['obs']['file']) if live and live['obs'].get('recording') and live['obs'].get('file') else None
@@ -592,8 +599,12 @@ def listing(h, live=None):
                             'These numbers are neither your base FPS nor your on-screen FPS.')
         if not c.get('launcher'):
             c['launcher'] = next((x.get('launcher') for x in hit if x.get('launcher')), '')
+    import projects as P
     for r in recs:
         hit, samples = window(r['start'], r['stop'])
+        if not samples:
+            bsc = P.load_base_sidecar(r['path'])
+            if bsc: samples = bsc.get('samples', [])
         r['base'] = summarize(samples) if not r['captures'] else None
         if not r['launcher']:
             owner = next((x.get('launcher') for x in hit if x.get('launcher')), '')
@@ -612,8 +623,11 @@ def listing(h, live=None):
 def path_for(h, ident):
     if ident not in _last_paths: listing(h)
     p = _last_paths.get(ident)
-    if not p or not Path(p).is_file(): raise ValueError('Recording is no longer available. Refresh the list.')
-    return Path(p)
+    if p and Path(p).is_file(): return Path(p)
+    import projects as P
+    pp = P.path_for(h, ident)
+    if pp: return pp
+    raise ValueError('Recording is no longer available. Refresh the list.')
 
 
 # ---------------------------------------------------------------- moving
@@ -1051,6 +1065,7 @@ def start_monitor(h):
 def live_status(h):
     s = MONITOR.status() if MONITOR else None
     if s is not None:
-        import clips
+        import clips, projects
         s['clipJobs'] = clips.jobs()
+        s['exportJobs'] = projects.export_jobs()
     return s

@@ -45,7 +45,8 @@ def latest():
 def blocked():
     """Why this copy cannot update itself, or ''."""
     if (HOME / '.git').exists(): return 'This is a development copy. Update it with git.'
-    if os.name != 'nt' or not (HOME / 'python-path.txt').is_file(): return 'This copy was not set up by the installer. Run Install.cmd from a new download instead.'
+    has_py = (HOME / 'python-path.txt').is_file() or (HOME / 'python' / 'python.exe').is_file()
+    if os.name != 'nt' or not has_py: return 'This copy was not set up by the installer. Run Install.cmd from a new download instead.'
     return ''
 
 

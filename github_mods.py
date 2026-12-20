@@ -141,29 +141,156 @@ def get(h, c):
         path.unlink(missing_ok=True); raise
 
 
-def find_choice(raw, cid):
+def find_choice(raw, cid=''):
     """(repository, chosen file, its update status)."""
-    repo = parse(raw)[0]
+    repo, tag, name = parse(raw)
     found = choices(repo)
-    pick = next((c for c in found if c['id'] == cid), None)
-    if not pick: raise ValueError('That file is no longer on GitHub. Search the repository again.')
+    if not cid or cid == 'auto':
+        pick = next((c for c in found if (not tag or c['tag'] == tag) and (not name or c['file'] == name)), None) if tag else None
+        pick = pick or next((c for c in found if not c['prerelease']), found[0])
+    else:
+        pick = next((c for c in found if c['id'] == cid), None)
+        if not pick: raise ValueError('That file is no longer on GitHub. Search the repository again.')
     return repo, pick, status(record(repo, pick), found)
 
 
 def add(h, args):
     """Add a GitHub file as a new mod, or with `mod` switch an existing mod to it. Returns (messages, mod id)."""
-    repo, pick, latest = find_choice(args.get('url'), args.get('choice'))
+    repo, pick, latest = find_choice(args.get('url'), args.get('choice') or '')
+    latest['via'] = 'github'
+    latest['autoUpdate'] = bool(latest['available'])
     path = get(h, pick)
     try:
         with h.LOCK:
             if args.get('mod'):
                 message = apply(h, args['mod'], path, repo, pick, latest)
                 h.persist(); return [message], args['mod']
-            data = mm.import_zip(h, path, args.get('name') or repo.split('/')[1], 'https://github.com/' + repo)
+            source = (args.get('source') or '').strip() or ('https://' + 'github.com/' + repo)
+            data = mm.import_zip(h, path, args.get('name') or repo.split('/')[1], source)
             root, data = mm.package(h, data['id'])
             data.update(github=record(repo, pick), latest=latest); mm.save(root, data); h.persist()
             return ['Added ' + data['name'] + ' ' + pick['tag'] + '. Choose a launcher to install it.'], data['id']
     finally: path.unlink(missing_ok=True)
+
+
+def _iso_dt(raw):
+    try: return datetime.fromisoformat(str(raw or '').replace('Z', '+00:00'))
+    except ValueError: return None
+
+
+def _pkg_dt(pkg):
+    raw = pkg.get('updated') or pkg.get('created') or ''
+    if not raw: return None
+    try: return datetime.strptime(raw[:19], '%Y-%m-%d %H:%M:%S').astimezone(timezone.utc)
+    except ValueError: return None
+
+
+def _pick_variant(top, pkg):
+    """Pick the best matching release asset for an unlinked mod, or None if ambiguous."""
+    if not top: return None
+    if len(top) == 1: return top[0]
+    hints = [i.get('launcher', '').lower() for i in pkg.get('installations') or []]
+    hints.append((pkg.get('name') or '').lower())
+    blob = ' '.join(hints)
+    tokens = []
+    if any(k in blob for k in ('larp', 'vodka', 'nerr', 'cnf')): tokens.append('larp')
+    if any(k in blob for k in ('victory', 'darner', 'foxhound', 'ocean')): tokens.extend(['victory', 'darner'])
+    if tokens:
+        matched = [c for c in top if any(t in c['file'].lower() for t in tokens)]
+        if len(matched) == 1: return matched[0]
+    return None
+
+
+def _site_changed(prev, curr):
+    if not prev: return False
+    if curr['published'] and prev.get('published') and curr['published'] > prev['published']: return True
+    if curr['version'] and prev.get('version') and curr['version'] != prev['version']: return True
+    if curr['downloads'] and prev.get('downloads') and curr['downloads'] != prev['downloads']: return True
+    return False
+
+
+def check_all(h, only=None):
+    """Check every mod against its GitHub repo and/or Browse Mods page. Returns {package id: pick_info}."""
+    import site_browser
+    with h.LOCK:
+        mods = [m for m in mm.listing(h) if not only or m['id'] == only]
+    gh_cache, site_cache, picks = {}, {}, {}
+    now = datetime.now(timezone.utc).isoformat(timespec='seconds')
+    for m in mods:
+        pid = m['id']
+        gh = m.get('github')
+        source = m.get('source') or ''
+        site_snap = None
+        latest = None
+        if gh:
+            try:
+                if gh['repo'] not in gh_cache: gh_cache[gh['repo']] = choices(gh['repo'])
+                latest = status(gh, gh_cache[gh['repo']])
+                latest['via'] = 'github'
+                latest['autoUpdate'] = bool(latest['available'])
+                if latest['available']:
+                    pick = next(c for c in gh_cache[gh['repo']] if c['id'] == latest['id'])
+                    picks[pid] = dict(kind='github', repo=gh['repo'], choice=pick)
+            except (ValueError, KeyError, OSError) as e:
+                latest = dict(checked=now, available=False, tag='', id='', via='github', autoUpdate=False, note='Check failed: ' + str(e))
+        elif source.startswith(site_browser.BASE.rsplit('/en/', 1)[0] + '/'):
+            try:
+                if source not in site_cache:
+                    site_cache[source] = site_browser.load_page(mm.fetch, source, 'detail', force=True)
+                det = site_cache[source]
+                site_snap = dict(published=det.get('published') or '', version=det.get('version') or '', downloads=[d['url'] for d in det.get('downloads') or []])
+                gh_list = det.get('github') or []
+                prev_site = m.get('site')
+                if gh_list:
+                    primary = gh_list[0]
+                    repo = primary['repo']
+                    if repo not in gh_cache: gh_cache[repo] = choices(repo)
+                    found = gh_cache[repo]
+                    pool = [c for c in found if not c['prerelease']] or found
+                    top = [c for c in pool if c['tag'] == pool[0]['tag']]
+                    pick_dt = _iso_dt(top[0]['published'])
+                    pkg_dt = _pkg_dt(m)
+                    is_newer = bool((pick_dt and pkg_dt and pick_dt > pkg_dt) or _site_changed(prev_site, site_snap))
+                    variant = _pick_variant(top, m) if is_newer else None
+                    note = ''
+                    if is_newer and not variant:
+                        note = top[0]['tag'] + ' is out on GitHub (' + repo + '). Use Choose version to pick the right file.'
+                    latest = dict(checked=now, available=is_newer, tag=top[0]['tag'], id=variant['id'] if variant else '',
+                                  via='site-github', repo=repo, url=primary['url'], sourceUrl=source,
+                                  autoUpdate=bool(is_newer and variant), note=note)
+                    if is_newer and variant:
+                        picks[pid] = dict(kind='github', repo=repo, choice=variant, site=site_snap)
+                    elif is_newer:
+                        picks[pid] = dict(kind='manual-github', repo=repo, url=primary['url'], name=m['name'])
+                else:
+                    direct = next((d for d in det.get('downloads') or [] if not d.get('external') and not d.get('page')), None)
+                    if prev_site:
+                        is_newer = _site_changed(prev_site, site_snap)
+                    else:
+                        pkg_date = (m.get('updated') or m.get('created') or '')[:10]
+                        is_newer = bool(site_snap['published'] and pkg_date and site_snap['published'][:10] > pkg_date)
+                    tag = site_snap['version'] or site_snap['published'] or 'New version'
+                    note = '' if not is_newer else ('' if direct else 'Newer version on Browse Mods. Open the mod page to download.')
+                    latest = dict(checked=now, available=is_newer, tag=tag if is_newer else '', id='',
+                                  via='site', sourceUrl=source, downloadUrl=direct['url'] if direct else '',
+                                  autoUpdate=bool(is_newer and direct), note=note)
+                    if is_newer and direct:
+                        picks[pid] = dict(kind='site-zip', url=direct['url'], site=site_snap, tag=tag)
+                    elif is_newer:
+                        picks[pid] = dict(kind='manual-site', url=source, name=m['name'])
+            except (ValueError, KeyError, OSError) as e:
+                latest = dict(checked=now, available=False, tag='', id='', via='site', sourceUrl=source, autoUpdate=False, note='Check failed: ' + str(e))
+        if latest is None:
+            continue
+        with h.LOCK:
+            try: root, data = mm.package(h, pid)
+            except ValueError: continue
+            if gh and data.get('github', {}).get('id') != gh['id']: continue
+            data['latest'] = latest
+            if site_snap and not latest['available'] and not data.get('site'):
+                data['site'] = site_snap
+            mm.save(root, data)
+    return picks
 
 
 def update(h, args):
@@ -176,6 +303,48 @@ def update(h, args):
             with h.LOCK: _, data = mm.package(h, pid)
             path = get(h, pick)
             with h.LOCK: messages.append(apply(h, pid, path, data['github']['repo'], pick, status(record(data['github']['repo'], pick), [pick]))); h.persist()
+        except (ValueError, OSError, zipfile.BadZipFile) as e:
+            if args.get('mod'): raise ValueError(str(e))
+            messages.append(data['name'] + ' was not updated: ' + str(e))
+        finally:
+            if path: path.unlink(missing_ok=True)
+    return messages or ['No newer version was found.']
+
+
+def update_all(h, args):
+    """Update one mod, or every mod with an available update (GitHub and/or Browse Mods)."""
+    picks = check_all(h, args.get('mod'))
+    messages = []
+    for pid, info_pick in picks.items():
+        kind = info_pick['kind']
+        if kind == 'manual-github':
+            msg = info_pick['name'] + ': multiple files on GitHub (' + info_pick['repo'] + '). Open the mod and use Choose version.'
+            if args.get('mod'): raise ValueError(msg)
+            messages.append(msg); continue
+        if kind == 'manual-site':
+            msg = info_pick['name'] + ': open its Browse Mods page to download the update.'
+            if args.get('mod'): raise ValueError(msg)
+            messages.append(msg); continue
+        path = None
+        try:
+            with h.LOCK: _, data = mm.package(h, pid)
+            if kind == 'github':
+                pick = info_pick['choice']
+                repo = info_pick['repo']
+                path = get(h, pick)
+                done_latest = status(record(repo, pick), [pick])
+                done_latest.update(via='github', autoUpdate=False)
+                with h.LOCK:
+                    messages.append(apply(h, pid, path, repo, pick, done_latest, site=info_pick.get('site')))
+                    h.persist()
+            elif kind == 'site-zip':
+                path = mm.download(info_pick['url'], mm.library(h))
+                done_latest = dict(checked=datetime.now(timezone.utc).isoformat(timespec='seconds'), available=False,
+                                   tag=info_pick.get('tag', ''), id='', via='site', sourceUrl=data.get('source', ''),
+                                   autoUpdate=False, note='')
+                with h.LOCK:
+                    messages.append(apply(h, pid, path, None, None, done_latest, site=info_pick.get('site'), label=info_pick.get('tag', 'latest')))
+                    h.persist()
         except (ValueError, OSError, zipfile.BadZipFile) as e:
             if args.get('mod'): raise ValueError(str(e))
             messages.append(data['name'] + ' was not updated: ' + str(e))
@@ -234,7 +403,7 @@ def placement(h, ins, old_files):
     return mode, prefix
 
 
-def apply(h, pid, zip_path, repo, pick, latest):
+def apply(h, pid, zip_path, repo, pick, latest, site=None, label=''):
     """Swap package `pid` to a downloaded version and update every launcher that has it.
     Nothing is changed unless every launcher can be updated; a failure part-way is undone."""
     root, data = mm.package(h, pid)
@@ -287,8 +456,15 @@ def apply(h, pid, zip_path, repo, pick, latest):
                 else: dest.unlink(missing_ok=True)
             installs.append((profile, dict(ins, files=records, mode=mode, prefix=prefix), [*records, *old.values()]))
         was = (data.get('github') or {}).get('tag', '')
-        new.update(installations=[i for _, i, _ in installs], github=record(repo, pick), source='https://github.com/' + repo if data.get('github') or not data.get('source') else data['source'],
-                   latest=latest, updated=h.time.strftime('%Y-%m-%d %H:%M:%S'))
+        tag_out = pick['tag'] if pick else (label or 'latest')
+        updates = dict(installations=[i for _, i, _ in installs], latest=latest, updated=h.time.strftime('%Y-%m-%d %H:%M:%S'))
+        if repo and pick:
+            updates['github'] = record(repo, pick)
+            if data.get('github') or not data.get('source'):
+                updates['source'] = 'https://' + 'github.com/' + repo
+        if site is not None:
+            updates['site'] = site
+        new.update(**updates)
         retired = staged / 'retired'; retired.mkdir()
         swapped = []
         try:
@@ -312,7 +488,7 @@ def apply(h, pid, zip_path, repo, pick, latest):
     finally:
         shutil.rmtree(staged, ignore_errors=True)
     places = ', '.join(i['launcher'] for _, i, _ in installs)
-    message = new['name'] + ': ' + (was + ' → ' if was and was != pick['tag'] else '') + pick['tag'] + (' in ' + places if places else ' in the hub')
+    message = new['name'] + ': ' + (was + ' → ' if was and was != tag_out else '') + tag_out + (' in ' + places if places else ' in the hub')
     if kept: message += '. Kept %d file%s you edited' % (kept, '' if kept == 1 else 's')
     h.event('Updated ' + message)
     return 'Updated ' + message

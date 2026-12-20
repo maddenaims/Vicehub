@@ -143,6 +143,7 @@ def set_note(h, args):
         R.save_index(h, index)
 
 def start_cut(h, name, args):
+    import projects
     rec = find(h, args.get('id'))
     if rec['live']: raise ValueError('This video is still recording. Trim it after OBS stops.')
     with JOBS_LOCK:
@@ -154,16 +155,23 @@ def start_cut(h, name, args):
     start, end = seconds(args.get('start'), 'Start'), seconds(args.get('end'), 'End')
     end = min(end, total)
     if start >= end - 0.2: raise ValueError('The end has to be after the start (at least a fraction of a second).')
-    if name == 'rec-trim' and start < 0.05 and end > total - 0.05: raise ValueError('That keeps the whole video, so there is nothing to trim.')
+    project_arg = str(args.get('project') or '').strip()
+    if name == 'rec-trim' and not project_arg and start < 0.05 and end > total - 0.05:
+        raise ValueError('That keeps the whole video, so there is nothing to trim.')
     exact = bool(args.get('exact', True))
     ext = src.suffix.lower() if src.suffix.lower() in MUXER else '.mp4'
-    if name == 'rec-clip':
+    proj_dir = projects.ensure_project(h, project_arg) if project_arg else None
+    if proj_dir is not None:
+        fallback = src.stem + (' clip' if name == 'rec-clip' else '')
+        dest = R.unique(proj_dir / (clean_name(args.get('name'), fallback) + ext))
+    elif name == 'rec-clip':
         dest = R.unique(src.with_name(clean_name(args.get('name'), src.stem + ' clip') + ext))
     else:
         dest = src.with_suffix(ext)
         if dest != src and dest.exists(): raise ValueError(dest.name + ' already exists next to this video.')
     temp = dest.with_name(dest.name + '.vicehub-partial')
     job = dict(id=uuid.uuid4().hex[:12], rec=rec['id'], kind='clip' if name == 'rec-clip' else 'trim', source=src.name, output=dest.name,
+               project=proj_dir.name if proj_dir else '', _proj_dir=proj_dir, _add_to_timeline=bool(args.get('addToTimeline', False)),
                start=start, end=end, exact=exact, progress=0.0, state='running', error='', started=time.time(), ended=0)
     with JOBS_LOCK: JOBS[job['id']] = job
     threading.Thread(target=work, args=(h, job, exe, rec, src, dest, temp, command(exe, src, temp, start, end - start, exact, MUXER[ext])), daemon=True).start()
@@ -197,14 +205,41 @@ def work(h, job, exe, rec, src, dest, temp, cmd):
         bump()
 
 def finish(h, job, rec, src, dest, temp):
+    import projects
     start, end = job['start'], job['end']
+    cut_start, cut_end = rec['start'] + start, rec['start'] + end
+    proj_dir = job.get('_proj_dir')
+    if proj_dir is not None:
+        if job['kind'] == 'trim':
+            recycle(src)
+            with R.INDEX_LOCK:
+                index = R.load_index(h)
+                index['records'].pop(R.norm(src), None)
+                R.save_index(h, index)
+        temp.replace(dest)
+        projects.copy_or_slice_fps(h, rec, cut_start, cut_end, dest)
+        projects.register_clip(
+            h, proj_dir, dest,
+            source_name=src.name, launcher=rec['launcher'] or '',
+            start=start, end=end, rec_start=cut_start, rec_stop=cut_end,
+            note=rec.get('note', ''),
+            add_to_timeline=bool(job.get('_add_to_timeline')),
+        )
+        if job['kind'] == 'clip':
+            message = 'Saved clip ' + dest.name + ' into project ' + proj_dir.name
+        else:
+            message = 'Trimmed ' + src.name + ' into project ' + proj_dir.name + ' (original in the Recycle Bin)'
+        with h.LOCK: h.event(message); h.persist()
+        return
+
     with R.INDEX_LOCK:
         index = R.load_index(h)
         old = index['records'].get(R.norm(src), {})
         base = dict(launcher=rec['launcher'] or '', source=old.get('source') or ('clip' if job['kind'] == 'clip' else 'manual'))
         if job['kind'] == 'clip':
             temp.replace(dest)
-            index['records'][R.norm(dest)] = dict(base, path=str(dest), source='clip', start=rec['start'] + start, stop=rec['start'] + end,
+            projects.copy_or_slice_fps(h, rec, cut_start, cut_end, dest)
+            index['records'][R.norm(dest)] = dict(base, path=str(dest), source='clip', start=cut_start, stop=cut_end,
                                                   clip=dict(of=src.name, start=round(start, 2), end=round(end, 2)))
             message = 'Saved clip ' + dest.name + ' from ' + src.name
         else:
@@ -212,10 +247,11 @@ def finish(h, job, rec, src, dest, temp):
             try: temp.replace(dest)
             except OSError:  # never lose the cut once the original is in the Recycle Bin
                 dest = R.unique(dest.with_name(dest.stem + ' trimmed' + dest.suffix)); temp.replace(dest); job['output'] = dest.name
+            projects.copy_or_slice_fps(h, rec, cut_start, cut_end, dest)
             entry = index['records'].pop(R.norm(src), None) or {}
             trims = entry.get('trims', []) + [dict(start=round(start, 2), end=round(end, 2), at=time.time())]
             index['records'][R.norm(dest)] = dict(base, **{k: v for k, v in entry.items() if k not in ('path', 'start', 'stop', 'trims')},
-                                                  path=str(dest), start=rec['start'] + start, stop=rec['start'] + end, trims=trims)
+                                                  path=str(dest), start=cut_start, stop=cut_end, trims=trims)
             message = 'Trimmed ' + src.name + ' to ' + clock(end - start) + ' (original in the Recycle Bin)'
         R.save_index(h, index)
     with h.LOCK: h.event(message); h.persist()

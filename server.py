@@ -9,6 +9,7 @@ import github_mods
 import app_update
 import save_manager
 import recordings
+import projects
 import customize
 import discovery
 import re
@@ -70,6 +71,33 @@ def directory(value):
     if p == p.parent or p == ROOT or p == HOME or p.is_relative_to(DATA) or DATA.is_relative_to(p):
         raise ValueError('Choose a dedicated saves or mods folder, not the drive or hub folder.')
     return p
+
+def pick_path(kind='folder', title='', initial='', file_filter=''):
+    """Open a native Windows folder or file picker dialog (browser fallback)."""
+    if os.name != 'nt':
+        raise ValueError('Native file picker is only supported on Windows.')
+    kind = 'file' if kind == 'file' else 'folder'
+    env = dict(os.environ, VH_PICK_KIND=kind, VH_PICK_TITLE=str(title or ''), VH_PICK_INIT=str(initial or ''), VH_PICK_FILTER=str(file_filter or ''))
+    script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$owner = New-Object System.Windows.Forms.Form; $owner.TopMost = $true; $owner.StartPosition = 'CenterScreen'; "
+        "if ($env:VH_PICK_KIND -eq 'file') { "
+        "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+        "if ($env:VH_PICK_TITLE) { $d.Title = $env:VH_PICK_TITLE }; "
+        "if ($env:VH_PICK_FILTER) { $d.Filter = $env:VH_PICK_FILTER }; "
+        "if ($env:VH_PICK_INIT) { if (Test-Path $env:VH_PICK_INIT -PathType Leaf) { $d.InitialDirectory = Split-Path $env:VH_PICK_INIT; $d.FileName = Split-Path $env:VH_PICK_INIT -Leaf } elseif (Test-Path $env:VH_PICK_INIT -PathType Container) { $d.InitialDirectory = $env:VH_PICK_INIT } }; "
+        "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.FileName) } "
+        "} else { "
+        "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+        "$d.ShowNewFolderButton = $true; "
+        "if ($env:VH_PICK_TITLE) { $d.Description = $env:VH_PICK_TITLE }; "
+        "if ($env:VH_PICK_INIT -and (Test-Path $env:VH_PICK_INIT -PathType Container)) { $d.SelectedPath = $env:VH_PICK_INIT }; "
+        "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) } "
+        "}; $owner.Dispose()"
+    )
+    shell = str(Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe')
+    res = subprocess.run([shell, '-NoProfile', '-STA', '-Command', script], capture_output=True, text=True, encoding='utf-8', errors='replace', env=env, creationflags=0x08000000)
+    return (res.stdout or '').strip()
 
 def files(folder):
     if not folder.exists(): return {}
@@ -258,11 +286,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/update.js': return self.respond((HOME/'update.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/github.js': return self.respond((HOME/'github.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/recordings.js': return self.respond((HOME/'recordings.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/timeline.js': return self.respond((HOME/'timeline.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/customize.js': return self.respond((HOME/'customize.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/api/hub-custom': return self.respond(customize.view(sys.modules[__name__]))
             if self.path.startswith('/hub-art/'): return customize.serve_art(self,sys.modules[__name__])
             if self.path=='/api/capture-status': return self.respond(recordings.live_status(sys.modules[__name__]) or {})
             if self.path=='/api/recordings': return self.respond(recordings.listing(sys.modules[__name__],recordings.live_status(sys.modules[__name__])))
+            if self.path=='/api/projects': return self.respond(projects.listing(sys.modules[__name__]))
             if self.path.startswith('/media/'): return self.stream(recordings.path_for(sys.modules[__name__],urlsplit(self.path).path.split('/')[-1]))
             route=urlsplit(self.path);query=parse_qs(route.query)
             if route.path=='/api/browse': return self.respond(mod_manager.browse(query.get('q',[''])[0],query.get('url',[''])[0]))
@@ -314,6 +344,8 @@ class Handler(BaseHTTPRequestHandler):
             args=json.loads(self.rfile.read(length)); action=self.path.removeprefix('/api/')
             if action=='shutdown':
                 self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
+            if action=='pick-path':
+                return self.respond({'path':pick_path(args.get('kind','folder'),args.get('title',''),args.get('initial',''),args.get('filter',''))})
             if action=='app-update-dismiss': app_update.dismiss(sys.modules[__name__]); return self.respond({'ok':True})
             if action=='app-update-install': return self.respond({'version':app_update.install(sys.modules[__name__])})
             if action.startswith('rec-'):
@@ -321,12 +353,20 @@ class Handler(BaseHTTPRequestHandler):
                 hub=sys.modules[__name__]
                 recordings.action(hub,action,args)
                 return self.respond(recordings.listing(hub,recordings.live_status(hub)))
-            if action in ('mod-github-add','mod-github-check','mod-github-update'):
+            if action.startswith('proj-'):
+                hub=sys.modules[__name__]
+                created_id=projects.action(hub,action,args)
+                res=projects.listing(hub)
+                if created_id: res['createdId']=created_id
+                return self.respond(res)
+            if action in ('mod-github-add','mod-github-check','mod-github-update','mod-check','mod-update'):
                 # These take the lock themselves, only while changing files.
                 hub=sys.modules[__name__];report=[];added=''
                 if action=='mod-github-check': github_mods.check(hub)
                 elif action=='mod-github-add': report,added=github_mods.add(hub,args)
-                else: report=github_mods.update(hub,args)
+                elif action=='mod-github-update': report=github_mods.update(hub,args)
+                elif action=='mod-check': github_mods.check_all(hub,args.get('mod'))
+                else: report=github_mods.update_all(hub,args)
                 with LOCK: return self.respond(dict(view(),report=report,added=added))
             if action=='mod-download':
                 # Download outside LOCK so the rest of the hub keeps working during a big download.

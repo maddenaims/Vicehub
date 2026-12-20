@@ -30,3 +30,7 @@ clips-staging/
 
 # Mod ZIPs exported from the app
 /Mods to share/
+
+# Standalone build outputs & bundled runtime
+/dist/
+/python/

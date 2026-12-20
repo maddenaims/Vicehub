@@ -11,12 +11,12 @@ const THEMES={
  jungle:{label:'Jungle',accent:'#4fd18b',bg:'#0c1511',panel:'#14211a',side:'#0f1a14',text:'#e8f4ec',muted:'#98b3a3',line:'#2a3f33'},
  mono:{label:'Mono',accent:'#e6e6e6',bg:'#111111',panel:'#1b1b1b',side:'#151515',text:'#f0f0f0',muted:'#a0a0a0',line:'#333333'}};
 const COLORS=[['accent','Accent'],['bg','Background'],['panel','Cards & panels'],['side','Sidebar'],['text','Text'],['muted','Secondary text'],['line','Borders']];
-const DEFAULTS={theme:'classic',font:'sf',colors:{},photoStyle:'thumb',photoFit:'cover',density:'compact',brand:'',tagline:'',fontScale:100,radius:12,wallDim:70,wallBlur:0,photoDim:45,clarity:50};
+const DEFAULTS={theme:'glass',font:'sf',colors:{},photoStyle:'thumb',photoFit:'cover',density:'compact',brand:'',tagline:'',fontScale:100,radius:12,wallDim:70,wallBlur:0,photoDim:45,clarity:100};
 let saved=load(),draft=null,photos={},online=false;
 const hesc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function load(){try{return Object.assign({},DEFAULTS,JSON.parse(localStorage.getItem('hubCustom')||'{}'))}catch(e){return Object.assign({},DEFAULTS)}}
 function cur(){return draft||saved}
-function palette(c){return Object.assign({},THEMES[c.theme]||THEMES.classic,c.colors||{})}
+function palette(c){return Object.assign({},THEMES[c.theme]||THEMES.glass,c.colors||{})}
 function derived(c,p){const x=!Object.keys(c.colors||{}).length&&(THEMES[c.theme]||{}).exact;if(x)return x;return {btn:mix(p.panel,p.text,.07),input:mix(p.bg,'#000000',.25),nav:mix(p.side,p.accent,.16),ink:lum(p.accent)>.35?mix(p.bg,'#000000',.3):'#ffffff',noticeBg:mix(p.panel,p.accent,.08),noticeLine:mix(p.panel,p.accent,.3),noticeText:mix(p.text,p.accent,.25),toastBg:mix(p.panel,p.accent,.12),toastLine:mix(p.panel,p.accent,.45)}}
 function rgb(h){h=h.replace('#','');return [0,2,4].map(i=>parseInt(h.substr(i,2),16))}
 function hex(a){return '#'+a.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,'0')).join('')}

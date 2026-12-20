@@ -26,10 +26,13 @@ class T(unittest.TestCase):
 
     def test_defaults_and_clean(self):
         v = customize.view(self.h)
-        self.assertEqual(v['theme'], 'classic'); self.assertEqual(v['photos'], {})
+        self.assertEqual(v['theme'], 'glass'); self.assertEqual(v['clarity'], 100)
+        self.assertIn('wallpaper', v['photos']); self.assertTrue(v['photos']['wallpaper'].startswith('/hub-art/default-wallpaper.webp'))
+        customize.clear_photo(self.h, 'wallpaper')
+        self.assertNotIn('wallpaper', customize.view(self.h)['photos'])
         c = customize.clean({'theme': 'nope', 'colors': {'accent': 'red', 'bg': '#ABCDEF', 'x': '#000000'},
                              'fontScale': 999, 'radius': -5, 'photoStyle': 'banner', 'brand': '  a   b ' + 'x' * 50})
-        self.assertEqual(c['theme'], 'classic'); self.assertEqual(c['colors'], {'bg': '#abcdef'})
+        self.assertEqual(c['theme'], 'glass'); self.assertEqual(c['colors'], {'bg': '#abcdef'})
         self.assertEqual((c['fontScale'], c['radius'], c['photoStyle']), (130, 0, 'banner'))
         self.assertTrue(c['brand'].startswith('a b')); self.assertLessEqual(len(c['brand']), 24)
 
