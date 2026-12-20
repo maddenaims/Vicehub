@@ -100,15 +100,16 @@ try {
 
     New-Item -ItemType Directory -Force $InstallDir | Out-Null
     if ($InstallDir -ne $source) {
-        if (Test-Path (Join-Path $InstallDir 'server.py')) {
-            # Keep the current app files until the new version is in place. The data folder is not touched.
-            $undo = Join-Path ([IO.Path]::GetTempPath()) ('Vicehub-undo-' + [Guid]::NewGuid().ToString('N'))
-            New-Item -ItemType Directory $undo | Out-Null
-            Get-ChildItem $InstallDir -Force | Where-Object { $_.Name -notin 'data', 'ffmpeg', 'Mods to share', '__pycache__' } | Copy-Item -Destination $undo -Recurse -Force
-        }
         $files = 'server.py', 'app_update.py', 'VERSION', 'update.js', 'settings_manager.py', 'mod_manager.py', 'github_mods.py', 'save_manager.py', 'recordings.py', 'clips.py', 'customize.py', 'site_browser.py', 'discovery.py',
             'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'customize.js',
             'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'uninstall.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
+        if (Test-Path (Join-Path $InstallDir 'server.py')) {
+            # Keep the current app files until the new version is in place. Data and anything else in the folder is not touched.
+            $undo = Join-Path ([IO.Path]::GetTempPath()) ('Vicehub-undo-' + [Guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory $undo | Out-Null
+            $appFiles = $files + 'webview2', 'fonts', 'Vicehub.exe', 'python-path.txt', 'WebView2Loader.dll', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll'
+            Get-ChildItem $InstallDir -Force | Where-Object { $_.Name -in $appFiles } | Copy-Item -Destination $undo -Recurse -Force
+        }
         foreach ($name in $files) {
             $from = Join-Path $source $name
             if (Test-Path $from) { Copy-Item $from $InstallDir -Force }
