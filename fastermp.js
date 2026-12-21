@@ -302,9 +302,12 @@
       return;
     }
 
+    const activeId = (typeof window.getActiveProfile === 'function' ? window.getActiveProfile()?.id : '') || '';
     if(!g.targetChoice || (g.targetChoice !== '__all__' && !usable.some(p => p.id === g.targetChoice))){
       const pref = fmp.overview?.prefs?.profileId || '';
-      g.targetChoice = (pref && usable.some(p => p.id === pref)) ? pref : usable[0].id;
+      g.targetChoice = (activeId && usable.some(p => p.id === activeId))
+        ? activeId
+        : ((pref && usable.some(p => p.id === pref)) ? pref : usable[0].id);
     }
 
     const relSummary = rel.tag
@@ -313,14 +316,14 @@
 
     const targetHtml = usable.length === 1
       ? `<div class="fmp-gate-box">
-           <div><strong>Launcher:</strong> ${esc(usable[0].name)}</div>
+           <div><strong>Launcher:</strong> ${esc(usable[0].name)}${usable[0].id === activeId ? ' <span class="small">(Active)</span>' : ''}</div>
            <div class="small" style="margin-top:4px">Mods folder: ${usable[0].mods ? esc(usable[0].mods) : 'Will be created automatically'}</div>
            <div class="small" style="margin-top:4px">Release: ${esc(relSummary)}</div>
          </div>`
       : `<div class="fmp-gate-box">
            <label style="margin:0 0 6px;display:block">Install FasterMP into</label>
            <select id="fmpGateProfile" style="width:100%">
-             ${usable.map(p => `<option value="${esc(p.id)}" ${g.targetChoice===p.id?'selected':''}>${esc(p.name)} — ${esc(p.mods || 'auto-create mods folder')}</option>`).join('')}
+             ${usable.map(p => `<option value="${esc(p.id)}" ${g.targetChoice===p.id?'selected':''}>${esc(p.name)}${p.id===activeId?' (Active)':''} — ${esc(p.mods || 'auto-create mods folder')}</option>`).join('')}
              <option value="__all__" ${g.targetChoice==='__all__'?'selected':''}>All launchers (${usable.length})</option>
            </select>
            <div class="small" style="margin-top:8px">Release: ${esc(relSummary)}</div>
@@ -355,6 +358,7 @@
     syncFasterMPLock(true);
     if(fmp.gate.state === 'idle' || fmp.gate.state === 'done'){
       fmp.gate.state = 'prompt';
+      fmp.gate.targetChoice = '';
       fmp.gate.error = '';
       fmp.gate.percent = 0;
       fmp.gate.stage = '';
@@ -427,7 +431,9 @@
     }else{
       const sel = $('#fmpGateProfile');
       if(sel) fmp.gate.targetChoice = sel.value;
-      const choice = fmp.gate.targetChoice || usable[0].id;
+      const activeId = (typeof window.getActiveProfile === 'function' ? window.getActiveProfile()?.id : '') || '';
+      const fallbackId = (activeId && usable.some(p => p.id === activeId)) ? activeId : usable[0].id;
+      const choice = fmp.gate.targetChoice || fallbackId;
       payload = choice === '__all__'
         ? {profileIds: usable.map(p => p.id)}
         : {profileId: choice};
