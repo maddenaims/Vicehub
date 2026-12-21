@@ -673,6 +673,7 @@ def direct_play(h, p, extra_env=None):
         if log:
             out.close()
         return False
+    _LAUNCHED_PIDS.add(proc.pid)
     exe = Path(p['exe'])
 
     def watch():
@@ -683,6 +684,8 @@ def direct_play(h, p, extra_env=None):
         finally:
             if log:
                 out.close()
+        if code is not None:
+            _LAUNCHED_PIDS.discard(proc.pid)
         if code not in (None, 0):
             with h.LOCK:
                 h.event(p['name'] + ': the game did not start directly (exit %s); opened the launcher instead' % code)
@@ -697,6 +700,96 @@ GAME_WINDOW_EXES = {
     'game_scarlett_master.exe', 'larpmorebetter.exe', 'larpcity.exe',
     'victorysuspect.exe', 'victory-suspect.exe',
 }
+_LAUNCHED_PIDS = set()
+
+
+def _running_game_processes():
+    """Return running game processes matching GAME_WINDOW_EXES, even before a window is visible."""
+    if os.name != 'nt':
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        TH32CS_SNAPPROCESS = 0x00000002
+        MAX_PATH = 260
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ('dwSize', wintypes.DWORD),
+                ('cntUsage', wintypes.DWORD),
+                ('th32ProcessID', wintypes.DWORD),
+                ('th32DefaultHeapID', ctypes.c_size_t),
+                ('th32ModuleID', wintypes.DWORD),
+                ('cntThreads', wintypes.DWORD),
+                ('th32ParentProcessID', wintypes.DWORD),
+                ('pcPriClassBase', wintypes.LONG),
+                ('dwFlags', wintypes.DWORD),
+                ('szExeFile', wintypes.WCHAR * MAX_PATH),
+            ]
+
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        invalid = ctypes.c_void_p(-1).value
+        if not snap or snap == invalid:
+            return []
+        procs = []
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            ok = kernel32.Process32FirstW(snap, ctypes.byref(entry))
+            while ok:
+                exe_name = str(entry.szExeFile)
+                if exe_name.lower() in GAME_WINDOW_EXES:
+                    procs.append({'pid': int(entry.th32ProcessID), 'process': exe_name})
+                ok = kernel32.Process32NextW(snap, ctypes.byref(entry))
+        finally:
+            kernel32.CloseHandle(snap)
+        return procs
+    except Exception:
+        return []
+
+
+def _terminate_pid(pid):
+    """Force-terminate a Windows process tree via taskkill, falling back to TerminateProcess."""
+    if os.name != 'nt' or not pid:
+        return
+    try:
+        subprocess.run(
+            ['taskkill', '/PID', str(pid), '/T', '/F'],
+            capture_output=True, text=True, timeout=5,
+            creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        import ctypes
+        from ctypes import wintypes
+        PROCESS_TERMINATE = 0x0001
+        kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.TerminateProcess.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        hproc = kernel32.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+        if hproc:
+            try:
+                kernel32.TerminateProcess(hproc, 1)
+            finally:
+                kernel32.CloseHandle(hproc)
+    except Exception:
+        pass
 
 
 def _visible_game_windows():
@@ -750,54 +843,69 @@ def _visible_game_windows():
 
 
 def running_game():
-    """Return status dict describing whether a game window is currently open."""
+    """Return status dict describing whether a game window or process is currently running."""
     wins = _visible_game_windows()
-    if not wins:
+    procs = _running_game_processes()
+    if not wins and not procs:
         return {'running': False, 'pid': 0, 'process': '', 'title': '', 'pids': []}
-    first = wins[0]
-    pids = list(dict.fromkeys(w['pid'] for w in wins))
+    pids = list(dict.fromkeys([w['pid'] for w in wins] + [p['pid'] for p in procs]))
+    if wins:
+        first = wins[0]
+        return {
+            'running': True,
+            'pid': first['pid'],
+            'process': first['process'],
+            'title': first['title'] or first['process'],
+            'pids': pids,
+        }
+    first = procs[0]
     return {
         'running': True,
         'pid': first['pid'],
         'process': first['process'],
-        'title': first['title'] or first['process'],
+        'title': first['process'],
         'pids': pids,
     }
 
 
 def stop_game(h=None):
-    """Close any open game windows cleanly, then force-terminate remaining game processes."""
+    """Close any open game windows cleanly, then force-terminate all remaining game processes."""
     wins = _visible_game_windows()
-    if not wins:
+    procs = _running_game_processes()
+    all_pids = list(dict.fromkeys([w['pid'] for w in wins] + [p['pid'] for p in procs] + list(_LAUNCHED_PIDS)))
+    names = list(dict.fromkeys([w['title'] or w['process'] for w in wins] + [p['process'] for p in procs]))
+    if not all_pids:
         return {'stopped': [], 'runningGame': running_game()}
-    pids = list(dict.fromkeys(w['pid'] for w in wins))
-    names = list(dict.fromkeys(w['title'] or w['process'] for w in wins))
     if os.name == 'nt':
-        try:
-            import ctypes
-            WM_CLOSE = 0x0010
-            for w in wins:
-                ctypes.windll.user32.PostMessageW(w['hwnd'], WM_CLOSE, 0, 0)
-        except Exception:
-            pass
-        deadline = time.time() + 0.8
+        if wins:
+            try:
+                import ctypes
+                WM_CLOSE = 0x0010
+                for w in wins:
+                    ctypes.windll.user32.PostMessageW(w['hwnd'], WM_CLOSE, 0, 0)
+            except Exception:
+                pass
+            deadline = time.time() + 0.6
+            while time.time() < deadline:
+                if not _running_game_processes() and not _visible_game_windows():
+                    break
+                time.sleep(0.1)
+        kill_pids = list(dict.fromkeys(
+            [p['pid'] for p in _running_game_processes()]
+            + [w['pid'] for w in _visible_game_windows()]
+            + all_pids
+        ))
+        for pid in kill_pids:
+            _terminate_pid(pid)
+        _LAUNCHED_PIDS.clear()
+        deadline = time.time() + 0.6
         while time.time() < deadline:
-            if not _visible_game_windows():
+            if not _running_game_processes() and not _visible_game_windows():
                 break
             time.sleep(0.1)
-        still_open = _visible_game_windows()
-        kill_pids = list(dict.fromkeys([w['pid'] for w in still_open] + pids)) if still_open else []
-        for pid in kill_pids:
-            try:
-                subprocess.run(
-                    ['taskkill', '/PID', str(pid), '/T', '/F'],
-                    capture_output=True, text=True, timeout=5,
-                    creationflags=NO_WINDOW,
-                )
-            except (OSError, subprocess.SubprocessError):
-                pass
-    if h is not None and names:
+    stopped_names = names or ['Game']
+    if h is not None and stopped_names:
         with h.LOCK:
-            h.event('Stopped ' + ', '.join(names[:2]))
+            h.event('Stopped ' + ', '.join(stopped_names[:2]))
             h.persist()
-    return {'stopped': names, 'runningGame': running_game()}
+    return {'stopped': stopped_names, 'runningGame': running_game()}

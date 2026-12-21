@@ -363,7 +363,7 @@ function syncPlayButtons(){
  if(hpBadge){hpBadge.textContent=isRun?'● RUNNING':'READY TO PLAY';}
 }
 async function stopRunningGame(){
- if(busy||Date.now()-_splashDismissedAt<1200)return;busy=true;hideLaunchSplash();
+ if(busy)return;busy=true;hideLaunchSplash();
  const btns=[$('#sidebarPlay'),$('#homePlayBtn')].filter(Boolean);
  btns.forEach(b=>b.disabled=true);
  try{

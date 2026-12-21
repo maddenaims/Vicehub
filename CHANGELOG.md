@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.2
+
+- **Stop Game Fix**: Fixed **Stop game** not terminating running game processes—removed the post-splash click cooldown that could silently ignore immediate clicks, added Win32 process-level detection (`CreateToolhelp32Snapshot`) and direct-launch PID tracking so games can be stopped even before a window appears or during shader prewarming, and added a `TerminateProcess` fallback alongside `taskkill /T /F`.
+
 ## 2.1.1
 
 - **Launch Splash Hide Fix**: Pressing **Esc** or clicking the launch splash screen now only hides the overlay visually while shader monitoring and **Left Shift** auto-continue keep running in the background—and **Esc** is swallowed while the splash is visible so it never passes through to stop or cancel the game or launcher.
