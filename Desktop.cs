@@ -827,7 +827,7 @@ internal class LaunchSplashForm:Form {
                         ForceFocusWindow(target);
                         SetWindowPos(splashHandle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
                         Thread.Sleep(120);
-                        SendSpaceKey();
+                        SendShiftKey();
                         for(int w=0;w<8;w++){
                             if(fadingOut||closingSelf||gameEnteredLoading)break;
                             Thread.Sleep(200);
@@ -858,22 +858,22 @@ internal class LaunchSplashForm:Form {
         }
     }
 
-    static void SendSpaceKey(){
+    static void SendShiftKey(){
         const uint INPUT_KEYBOARD=1;
         const uint KEYEVENTF_KEYUP=0x0002;
-        // Send both wVk (VK_SPACE) and hardware wScan (0x39) without KEYEVENTF_SCANCODE so Win32,
-        // Raw Input, GameInput, and SDL3 all receive a genuine Spacebar press.
+        // Send both wVk (VK_LSHIFT = 0xA0) and hardware wScan (0x2A) without KEYEVENTF_SCANCODE so Win32,
+        // Raw Input, GameInput, and SDL3 all receive a genuine Left Shift press.
         INPUT[] down=new INPUT[1];
         down[0].type=INPUT_KEYBOARD;
-        down[0].u.ki.wVk=0x20;
-        down[0].u.ki.wScan=0x39;
+        down[0].u.ki.wVk=0xA0;
+        down[0].u.ki.wScan=0x2A;
         down[0].u.ki.dwFlags=0;
         SendInput(1,down,Marshal.SizeOf(typeof(INPUT)));
         Thread.Sleep(100);
         INPUT[] up=new INPUT[1];
         up[0].type=INPUT_KEYBOARD;
-        up[0].u.ki.wVk=0x20;
-        up[0].u.ki.wScan=0x39;
+        up[0].u.ki.wVk=0xA0;
+        up[0].u.ki.wScan=0x2A;
         up[0].u.ki.dwFlags=KEYEVENTF_KEYUP;
         SendInput(1,up,Marshal.SizeOf(typeof(INPUT)));
     }
