@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.0
+
+- **Seamless GTA VI Launch Splash & Auto-Continue**: Clicking **Play** now opens a full-screen borderless splash that randomly cycles **19 HD official Grand Theft Auto VI wallpapers** with smooth crossfades, monitors shader prewarming progress, waits for the continue screen, automatically presses **Left Shift** to enter the game, and fades out seamlessly.
+- **Live Play / Stop Game Toggle**: Both the sidebar and Home hero **Play** buttons automatically toggle to **Stop game** whenever the game window is open.
+- **SixM / FasterMP Compatibility Notice**: Added a clear notice when installing SixM or launching SixM with LarpMoreBetter (LMB) advising players to use **VODKA** for multiplayer on the latest update.
+
 ## 2.0.0
 
 - **Official GTA VI Artwork Theme Picker (Initial Setup & Post-Update)**: First-time users and anyone updating to a new version now get a welcome theme picker featuring six curated themes paired with official Grand Theft Auto VI artwork (*Vice City Glass*, *Vice Neon*, *Leonida Keys*, *Sunset Blvd*, *Grassrivers*, and *Mount Kalaga*), with instant live background preview, one-click apply or keep-current, and an artwork switcher anytime in **Hub settings**.
