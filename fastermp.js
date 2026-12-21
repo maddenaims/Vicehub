@@ -211,6 +211,12 @@
     return (fmp.overview?.profiles || []).some(p => p.installed === 'yes');
   }
 
+  function isLmbProfile(p){
+    if(!p) return false;
+    const hay = `${p.name || ''} ${p.exe || ''} ${p.mods || ''}`.toLowerCase();
+    return hay.includes('larpmorebetter') || hay.includes('larp-launcher') || /\blmb\b/.test(hay);
+  }
+
   function configurableProfiles(){
     return (fmp.overview?.profiles || []).filter(p => Boolean(p.mods || p.exe));
   }
@@ -610,7 +616,6 @@
           </select>
         </div>
       </div>
-      <div class="notice" style="margin:0 0 14px;border-color:#705524;background:#322615;color:#ffe0a3"><strong>Compatibility Notice:</strong> SixM / FasterMP currently does not work with LarpMoreBetter (LMB) on the latest update — use <strong>VODKA</strong> instead for multiplayer.</div>
     `;
   }
 
@@ -1019,11 +1024,18 @@
 
   async function doBoot(payload){
     if(fmp.booting) return;
+    const pid = selectedProfileId();
+    const prof = (fmp.overview?.profiles || []).find(p => p.id === pid);
+    if(isLmbProfile(prof)){
+      if(!confirm(`SixM / FasterMP currently does not work with LarpMoreBetter (LMB) on the latest update. Please use VODKA instead.\n\nTry launching with ${prof.name} anyway?`)){
+        return;
+      }
+    }
     fmp.booting = true;
     drawFasterMP();
     try{
       const res = await fmpPost('fmp-boot', {
-        profileId: selectedProfileId(),
+        profileId: pid,
         mode: payload.mode || selectedMode(),
         join: payload.join,
         fingerprint: payload.fingerprint || '',
@@ -1201,6 +1213,12 @@
     }
     if(b.dataset.fmpInstall){
       const pid = b.dataset.fmpInstall;
+      const prof = (fmp.overview?.profiles || []).find(p => p.id === pid);
+      if(isLmbProfile(prof)){
+        if(!confirm(`SixM / FasterMP currently does not work with LarpMoreBetter (LMB) on the latest update. Please use VODKA instead.\n\nInstall into ${prof.name} anyway?`)){
+          return;
+        }
+      }
       fmp.installingId = pid;
       drawFasterMP();
       try{
