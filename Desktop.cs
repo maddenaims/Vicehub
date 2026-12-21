@@ -124,7 +124,7 @@ internal class HubWindow:Form {
     void ShowLaunchSplash(string launcher,string accentHex,string bgHex,string imageDataUrl){
         try{if(launchSplash!=null&&!launchSplash.IsDisposed)launchSplash.Close();}catch{}
         Screen scr=Screen.FromControl(this);
-        launchSplash=new LaunchSplashForm(scr.Bounds,launcher,accentHex,bgHex,imageDataUrl);
+        launchSplash=new LaunchSplashForm(home,scr.Bounds,launcher,accentHex,bgHex,imageDataUrl);
         launchSplash.FormClosed+=delegate{ if(launchSplash!=null&&launchSplash.IsDisposed)launchSplash=null; };
         launchSplash.Show();
     }
@@ -397,17 +397,32 @@ internal class BadgeForm:OverlayForm {
     }
 }
 
-// Native borderless topmost launch splash that bridges clicking Play -> game window -> first real rendered frame.
+// Native borderless topmost launch splash: cycles 10 static GTA VI posters with smooth crossfades,
+// monitors shader prewarming, auto-presses Spacebar to pass the continue prompt, then fades into the game.
 internal class LaunchSplashForm:Form {
     delegate bool EnumWindowsProc(IntPtr hwnd,IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left,Top,Right,Bottom; }
+    [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
+    [StructLayout(LayoutKind.Explicit)] struct InputUnion {
+        [FieldOffset(0)] public MOUSEINPUT mi;
+        [FieldOffset(0)] public KEYBDINPUT ki;
+        [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx,dy; public uint mouseData,dwFlags,time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk,wScan; public uint dwFlags,time; public IntPtr dwExtraInfo; }
+    [StructLayout(LayoutKind.Sequential)] struct HARDWAREINPUT { public uint uMsg; public ushort wParamL,wParamH; }
+
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc,IntPtr lParam);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd,out uint lpdwProcessId);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd,out RECT lpRect);
     [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd,IntPtr hdcBlt,uint nFlags);
     [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach,uint idAttachTo,bool fAttach);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+    [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint nInputs,INPUT[] pInputs,int cbSize);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageName(IntPtr hProc,int flags,StringBuilder text,ref int size);
     [DllImport("kernel32.dll",SetLastError=true)] static extern bool CloseHandle(IntPtr h);
@@ -417,18 +432,34 @@ internal class LaunchSplashForm:Form {
         "larpmorebetter.exe","larpcity.exe","victorysuspect.exe","victory-suspect.exe"
     };
 
+    const double PosterHoldSec=4.2;
+    const double PosterFadeSec=1.0;
+
     readonly System.Windows.Forms.Timer animTimer=new System.Windows.Forms.Timer();
+    readonly JavaScriptSerializer json=new JavaScriptSerializer();
+    readonly Random rng=new Random(Guid.NewGuid().GetHashCode());
+    readonly List<string> posterPaths=new List<string>();
     readonly string launcherName;
     readonly Color accentColor,bgColor;
-    readonly Bitmap artBmp;
     readonly DateTime startedAt=DateTime.UtcNow;
     readonly float dpi=1f;
     readonly Font eyebrowFont,titleFont,stageFont,hintFont;
 
-    DateTime lastProbe=DateTime.MinValue,gameSeenAt=DateTime.MinValue,readyAt=DateTime.MinValue;
+    Bitmap currentBmp,nextBmp;
+    int posterIndex=0;
+    double posterElapsed=0;
+    bool crossfading=false;
+    float crossfadeAlpha=0f;
+
+    DateTime lastTick=DateTime.UtcNow,lastProbe=DateTime.MinValue,gameSeenAt=DateTime.MinValue;
+    DateTime readyAt=DateTime.MinValue,prewarmDoneAt=DateTime.MinValue,lastPrewarmActivity=DateTime.MinValue;
     IntPtr gameHwnd=IntPtr.Zero;
+    uint gamePid=0;
+    string gameRootDir="",gameExeDir="";
     string stageText;
     double animSec=0;
+    int shaderDone=0,shaderTotal=0;
+    bool sawPrewarm=false,logShadersReady=false,autoContinueStarted=false;
     bool fadingOut=false,closingSelf=false;
 
     static Color ParseHexColor(string hex,Color fallback){
@@ -438,7 +469,26 @@ internal class LaunchSplashForm:Form {
         try{return Color.FromArgb(Convert.ToInt32(hex.Substring(1,2),16),Convert.ToInt32(hex.Substring(3,2),16),Convert.ToInt32(hex.Substring(5,2),16));}
         catch{return fallback;}
     }
-    static Bitmap DecodeDataUrl(string dataUrl){
+    static Bitmap FitToBounds(Image src,int targetW,int targetH){
+        Bitmap dst=new Bitmap(Math.Max(1,targetW),Math.Max(1,targetH),System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        using(Graphics g=Graphics.FromImage(dst)){
+            g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+            g.SmoothingMode=SmoothingMode.HighQuality;
+            g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+            float scale=Math.Max((float)targetW/src.Width,(float)targetH/src.Height);
+            float dw=src.Width*scale,dh=src.Height*scale;
+            g.DrawImage(src,(targetW-dw)/2f,(targetH-dh)/2f,dw,dh);
+        }
+        return dst;
+    }
+    static Bitmap LoadPosterFile(string path,int targetW,int targetH){
+        try{
+            using(FileStream fs=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
+            using(Image img=Image.FromStream(fs))
+                return FitToBounds(img,targetW,targetH);
+        }catch{return null;}
+    }
+    static Bitmap DecodeDataUrl(string dataUrl,int targetW,int targetH){
         if(String.IsNullOrEmpty(dataUrl))return null;
         try{
             int comma=dataUrl.IndexOf(',');
@@ -446,15 +496,23 @@ internal class LaunchSplashForm:Form {
             byte[] bytes=Convert.FromBase64String(b64);
             using(MemoryStream ms=new MemoryStream(bytes))
             using(Image img=Image.FromStream(ms))
-                return new Bitmap(img);
+                return FitToBounds(img,targetW,targetH);
         }catch{return null;}
     }
+    void ShufflePosters(string avoidFirst){
+        for(int i=posterPaths.Count-1;i>0;i--){
+            int j=rng.Next(i+1);
+            string tmp=posterPaths[i];posterPaths[i]=posterPaths[j];posterPaths[j]=tmp;
+        }
+        if(posterPaths.Count>1&&!String.IsNullOrEmpty(avoidFirst)&&posterPaths[0]==avoidFirst){
+            string tmp=posterPaths[0];posterPaths[0]=posterPaths[1];posterPaths[1]=tmp;
+        }
+    }
 
-    public LaunchSplashForm(Rectangle bounds,string launcher,string accentHex,string bgHex,string imageDataUrl){
+    public LaunchSplashForm(string homeDir,Rectangle bounds,string launcher,string accentHex,string bgHex,string imageDataUrl){
         launcherName=String.IsNullOrWhiteSpace(launcher)?"Grand Theft Auto VI":launcher.Trim();
         accentColor=ParseHexColor(accentHex,Color.FromArgb(159,220,255));
         bgColor=ParseHexColor(bgHex,Color.FromArgb(11,15,26));
-        artBmp=DecodeDataUrl(imageDataUrl);
         stageText="Starting "+launcherName+"…";
 
         FormBorderStyle=FormBorderStyle.None;
@@ -473,9 +531,29 @@ internal class LaunchSplashForm:Form {
         stageFont=new Font("Segoe UI",13,FontStyle.Regular);
         hintFont=new Font("Segoe UI",10,FontStyle.Regular);
 
+        // Load and shuffle the 10 GTA VI splash posters from default-art\splash
+        try{
+            string splashDir=Path.Combine(homeDir,"default-art","splash");
+            if(Directory.Exists(splashDir)){
+                foreach(string f in Directory.GetFiles(splashDir)){
+                    string ext=Path.GetExtension(f).ToLowerInvariant();
+                    if(ext==".jpg"||ext==".jpeg"||ext==".png")posterPaths.Add(f);
+                }
+            }
+        }catch{}
+
+        if(posterPaths.Count>0){
+            ShufflePosters(null);
+            currentBmp=LoadPosterFile(posterPaths[0],bounds.Width,bounds.Height);
+        }
+        if(currentBmp==null){
+            currentBmp=DecodeDataUrl(imageDataUrl,bounds.Width,bounds.Height);
+        }
+
         KeyDown+=delegate(object s,KeyEventArgs e){ if(e.KeyCode==Keys.Escape)BeginFadeOut(); };
         MouseClick+=delegate{ BeginFadeOut(); };
 
+        lastTick=DateTime.UtcNow;
         animTimer.Interval=16;
         animTimer.Tick+=OnTick;
         animTimer.Start();
@@ -484,18 +562,21 @@ internal class LaunchSplashForm:Form {
     public void BeginFadeOut(){
         if(fadingOut)return;
         fadingOut=true;
-        if(gameHwnd!=IntPtr.Zero){try{SetForegroundWindow(gameHwnd);}catch{}}
+        if(gameHwnd!=IntPtr.Zero){try{ForceFocusWindow(gameHwnd);}catch{}}
     }
 
     void OnTick(object sender,EventArgs e){
         if(closingSelf)return;
-        animSec=(DateTime.UtcNow-startedAt).TotalSeconds;
+        DateTime now=DateTime.UtcNow;
+        double dt=Math.Min(0.1,Math.Max(0.0,(now-lastTick).TotalSeconds));
+        lastTick=now;
+        animSec=(now-startedAt).TotalSeconds;
 
         if(fadingOut){
             double next=Opacity-0.055;
             if(next<=0.01){
                 closingSelf=true;animTimer.Stop();
-                if(gameHwnd!=IntPtr.Zero){try{SetForegroundWindow(gameHwnd);}catch{}}
+                if(gameHwnd!=IntPtr.Zero){try{ForceFocusWindow(gameHwnd);}catch{}}
                 Close();
                 return;
             }
@@ -506,50 +587,276 @@ internal class LaunchSplashForm:Form {
 
         if(Opacity<1.0)Opacity=Math.Min(1.0,Opacity+0.085);
 
-        if((DateTime.UtcNow-lastProbe).TotalMilliseconds>=250){
-            lastProbe=DateTime.UtcNow;
+        // Advance static poster slideshow with smooth fade-in / fade-out crossfade
+        if(posterPaths.Count>1){
+            posterElapsed+=dt;
+            if(!crossfading&&posterElapsed>=PosterHoldSec){
+                string prevPath=posterPaths[posterIndex];
+                posterIndex++;
+                if(posterIndex>=posterPaths.Count){
+                    posterIndex=0;
+                    ShufflePosters(prevPath);
+                }
+                if(nextBmp!=null){nextBmp.Dispose();nextBmp=null;}
+                nextBmp=LoadPosterFile(posterPaths[posterIndex],Width,Height);
+                if(nextBmp!=null){
+                    crossfading=true;
+                    crossfadeAlpha=0f;
+                }else{
+                    posterElapsed=0;
+                }
+            }
+            if(crossfading){
+                double t=(posterElapsed-PosterHoldSec)/PosterFadeSec;
+                if(t>=1.0){
+                    if(currentBmp!=null)currentBmp.Dispose();
+                    currentBmp=nextBmp;
+                    nextBmp=null;
+                    crossfading=false;
+                    crossfadeAlpha=0f;
+                    posterElapsed=0;
+                }else{
+                    float u=(float)Math.Max(0.0,Math.Min(1.0,t));
+                    crossfadeAlpha=u*u*(3f-2f*u); // smoothstep ease
+                }
+            }
+        }
+
+        if((now-lastProbe).TotalMilliseconds>=250){
+            lastProbe=now;
             ProbeGameState();
         }
         Invalidate();
     }
 
     void ProbeGameState(){
-        // Keep splash above any newly spawned blank white game window until ready.
+        // Keep splash visually above the game window without stealing keyboard focus away from it.
         SetWindowPos(Handle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
 
         if(gameHwnd==IntPtr.Zero){
-            gameHwnd=FindGameWindow();
+            uint pid;string exePath;
+            gameHwnd=FindGameWindow(out pid,out exePath);
             if(gameHwnd!=IntPtr.Zero){
+                gamePid=pid;
                 gameSeenAt=DateTime.UtcNow;
-                stageText="Initializing graphics & loading screen…";
-            }else if(animSec>=25.0){
+                lastPrewarmActivity=DateTime.UtcNow;
+                ResolveLauncherDirs(exePath);
+                stageText="Initializing graphics & shaders…";
+            }else if(animSec>=30.0){
                 BeginFadeOut();
             }
             return;
         }
 
         if(!IsWindowVisible(gameHwnd)){
-            // Game closed early or restarted
-            gameHwnd=FindGameWindow();
-            if(gameHwnd==IntPtr.Zero&&animSec>=4.0){BeginFadeOut();return;}
+            uint pid;string exePath;
+            gameHwnd=FindGameWindow(out pid,out exePath);
+            if(gameHwnd!=IntPtr.Zero){gamePid=pid;ResolveLauncherDirs(exePath);}
+            else if(animSec>=4.0){BeginFadeOut();return;}
         }
 
+        if(autoContinueStarted)return;
+
+        // 1. Check launcher shader prewarm progress & completion log
+        CheckShaderStatus();
+
+        if(logShadersReady){
+            StartAutoContinueSequence(true);
+            return;
+        }
+
+        if(sawPrewarm){
+            if(shaderTotal>0&&shaderDone>=shaderTotal){
+                if(prewarmDoneAt==DateTime.MinValue)prewarmDoneAt=DateTime.UtcNow;
+                stageText="Shaders compiled — preparing game…";
+                if((DateTime.UtcNow-prewarmDoneAt).TotalSeconds>=1.4){
+                    StartAutoContinueSequence(true);
+                }
+                return;
+            }
+            // Still compiling shaders: keep splash visible (with generous safety timeout)
+            if((DateTime.UtcNow-lastPrewarmActivity).TotalSeconds>=45.0||animSec>=240.0){
+                BeginFadeOut();
+            }
+            return;
+        }
+
+        // 2. Fallback for launchers without prewarm-progress.json (e.g., VODKA)
         double sinceGame=(DateTime.UtcNow-gameSeenAt).TotalSeconds;
+        if(sinceGame<3.5)return; // give LMB time to create prewarm-progress.json before falling back
+
         int state=InspectWindowFrame(gameHwnd); // 0=blank white, 1=blank black/unreadable, 2=real rendered frame
         if(state==2){
             if(readyAt==DateTime.MinValue){readyAt=DateTime.UtcNow;stageText="Entering game…";}
-            else if((DateTime.UtcNow-readyAt).TotalMilliseconds>=250)BeginFadeOut();
-        }else if(state==1&&sinceGame>=3.2){
-            // Pure black / exclusive DX12 swapchain not readable via PrintWindow: hand off cleanly
-            stageText="Entering game…";
-            BeginFadeOut();
-        }else if(sinceGame>=18.0){
+            else if((DateTime.UtcNow-readyAt).TotalMilliseconds>=450){
+                StartAutoContinueSequence(true);
+            }
+        }else if(state==1&&sinceGame>=5.5){
+            StartAutoContinueSequence(true);
+        }else if(sinceGame>=22.0){
             BeginFadeOut();
         }
     }
 
-    IntPtr FindGameWindow(){
+    void ResolveLauncherDirs(string exePath){
+        try{
+            if(String.IsNullOrEmpty(exePath))return;
+            gameExeDir=Path.GetDirectoryName(exePath)??"";
+            string dirName=Path.GetFileName(gameExeDir);
+            if(String.Equals(dirName,"bin",StringComparison.OrdinalIgnoreCase)){
+                gameRootDir=Path.GetDirectoryName(gameExeDir)??gameExeDir;
+            }else{
+                gameRootDir=gameExeDir;
+            }
+        }catch{}
+    }
+
+    void CheckShaderStatus(){
+        string[] roots=String.Equals(gameRootDir,gameExeDir,StringComparison.OrdinalIgnoreCase)
+            ?new string[]{gameRootDir}
+            :new string[]{gameRootDir,gameExeDir};
+
+        foreach(string root in roots){
+            if(String.IsNullOrEmpty(root))continue;
+
+            // Check logs\prewarm-progress.json
+            string prewarmPath=Path.Combine(root,"logs","prewarm-progress.json");
+            if(File.Exists(prewarmPath)){
+                try{
+                    DateTime mtime=File.GetLastWriteTimeUtc(prewarmPath);
+                    string raw;
+                    using(FileStream fs=new FileStream(prewarmPath,FileMode.Open,FileAccess.Read,FileShare.ReadWrite))
+                    using(StreamReader sr=new StreamReader(fs,Encoding.UTF8))
+                        raw=sr.ReadToEnd();
+                    Dictionary<string,object> d=json.Deserialize<Dictionary<string,object>>(raw);
+                    if(d!=null){
+                        int pidVal=ReadInt(d,"pid");
+                        bool isCurrent=(pidVal>0&&(uint)pidVal==gamePid)||mtime>=startedAt.AddSeconds(-2);
+                        if(isCurrent){
+                            int done=ReadInt(d,"done"),total=ReadInt(d,"total");
+                            if(total>0){
+                                sawPrewarm=true;
+                                if(done!=shaderDone||total!=shaderTotal)lastPrewarmActivity=DateTime.UtcNow;
+                                shaderDone=done;shaderTotal=total;
+                                if(done<total){
+                                    int pct=(int)Math.Min(99,Math.Round(100.0*done/total));
+                                    stageText=String.Format("Compiling shaders ({0:N0} / {1:N0})  •  {2}%",done,total,pct);
+                                }else if(prewarmDoneAt==DateTime.MinValue){
+                                    prewarmDoneAt=DateTime.UtcNow;
+                                }
+                            }
+                        }
+                    }
+                }catch{}
+            }
+
+            // Check logs\play.log.err for the exact post-prewarm input-unlock line
+            string errLog=Path.Combine(root,"logs","play.log.err");
+            if(File.Exists(errLog)){
+                try{
+                    DateTime mtime=File.GetLastWriteTimeUtc(errLog);
+                    if(mtime>=startedAt.AddSeconds(-2)){
+                        string tail=ReadTail(errLog,65536);
+                        if(tail.IndexOf("every queued one is made",StringComparison.OrdinalIgnoreCase)>=0){
+                            sawPrewarm=true;
+                            if(shaderTotal>0)shaderDone=shaderTotal;
+                            logShadersReady=true;
+                        }else if(!sawPrewarm&&tail.IndexOf("creations in earlier runs are queued",StringComparison.OrdinalIgnoreCase)>=0){
+                            sawPrewarm=true;
+                            lastPrewarmActivity=DateTime.UtcNow;
+                            stageText="Compiling shaders…";
+                        }
+                    }
+                }catch{}
+            }
+        }
+    }
+
+    static int ReadInt(Dictionary<string,object> d,string key){
+        object v;if(!d.TryGetValue(key,out v)||v==null)return 0;
+        try{return Convert.ToInt32(v);}catch{return 0;}
+    }
+
+    static string ReadTail(string path,int maxBytes){
+        using(FileStream fs=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite)){
+            long len=fs.Length;
+            long start=Math.Max(0,len-maxBytes);
+            fs.Seek(start,SeekOrigin.Begin);
+            byte[] buf=new byte[len-start];
+            int read=fs.Read(buf,0,buf.Length);
+            return Encoding.UTF8.GetString(buf,0,read);
+        }
+    }
+
+    void StartAutoContinueSequence(bool sendSpace){
+        if(autoContinueStarted)return;
+        autoContinueStarted=true;
+        stageText="Shaders ready — continuing into game…";
+        IntPtr target=gameHwnd;
+        IntPtr splashHandle=Handle;
+        Task.Run(delegate{
+            try{
+                if(sendSpace&&target!=IntPtr.Zero){
+                    Thread.Sleep(550);
+                    ForceFocusWindow(target);
+                    SetWindowPos(splashHandle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
+                    Thread.Sleep(150);
+                    SendSpaceKey();
+                    Thread.Sleep(950);
+                    if(!fadingOut&&!closingSelf){
+                        ForceFocusWindow(target);
+                        SetWindowPos(splashHandle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
+                        Thread.Sleep(80);
+                        SendSpaceKey();
+                        Thread.Sleep(450);
+                    }
+                }
+            }catch{}
+            try{
+                if(!IsDisposed&&IsHandleCreated)BeginInvoke(new Action(BeginFadeOut));
+            }catch{}
+        });
+    }
+
+    static void ForceFocusWindow(IntPtr hwnd){
+        if(hwnd==IntPtr.Zero)return;
+        IntPtr fg=GetForegroundWindow();
+        if(fg==hwnd)return;
+        uint dummy;
+        uint curTid=GetCurrentThreadId();
+        uint fgTid=fg!=IntPtr.Zero?GetWindowThreadProcessId(fg,out dummy):0;
+        uint tgtTid=GetWindowThreadProcessId(hwnd,out dummy);
+        if(fgTid!=0&&fgTid!=curTid)AttachThreadInput(curTid,fgTid,true);
+        if(tgtTid!=0&&tgtTid!=curTid)AttachThreadInput(curTid,tgtTid,true);
+        try{SetForegroundWindow(hwnd);}
+        finally{
+            if(tgtTid!=0&&tgtTid!=curTid)AttachThreadInput(curTid,tgtTid,false);
+            if(fgTid!=0&&fgTid!=curTid)AttachThreadInput(curTid,fgTid,false);
+        }
+    }
+
+    static void SendSpaceKey(){
+        const uint INPUT_KEYBOARD=1;
+        const uint KEYEVENTF_SCANCODE=0x0008;
+        const uint KEYEVENTF_KEYUP=0x0002;
+        INPUT[] down=new INPUT[1];
+        down[0].type=INPUT_KEYBOARD;
+        down[0].u.ki.wVk=0x20;      // VK_SPACE
+        down[0].u.ki.wScan=0x39;    // Spacebar hardware scan code
+        down[0].u.ki.dwFlags=KEYEVENTF_SCANCODE;
+        SendInput(1,down,Marshal.SizeOf(typeof(INPUT)));
+        Thread.Sleep(80);
+        INPUT[] up=new INPUT[1];
+        up[0].type=INPUT_KEYBOARD;
+        up[0].u.ki.wVk=0x20;
+        up[0].u.ki.wScan=0x39;
+        up[0].u.ki.dwFlags=KEYEVENTF_SCANCODE|KEYEVENTF_KEYUP;
+        SendInput(1,up,Marshal.SizeOf(typeof(INPUT)));
+    }
+
+    IntPtr FindGameWindow(out uint foundPid,out string foundExePath){
         IntPtr found=IntPtr.Zero;
+        uint fPid=0;string fPath="";
         IntPtr self=Handle;
         EnumWindows(delegate(IntPtr hwnd,IntPtr lParam){
             if(hwnd==self||!IsWindowVisible(hwnd))return true;
@@ -557,16 +864,17 @@ internal class LaunchSplashForm:Form {
             if(pid==0)return true;
             IntPtr hp=OpenProcess(0x1000,false,pid);
             if(hp==IntPtr.Zero)return true;
-            string exe="";
+            string fullPath="",exe="";
             try{
                 StringBuilder sb=new StringBuilder(1024);int sz=sb.Capacity;
-                if(QueryFullProcessImageName(hp,0,sb,ref sz))exe=Path.GetFileName(sb.ToString());
+                if(QueryFullProcessImageName(hp,0,sb,ref sz)){fullPath=sb.ToString();exe=Path.GetFileName(fullPath);}
             }finally{CloseHandle(hp);}
             if(!GameExes.Contains(exe))return true;
             RECT r;if(!GetWindowRect(hwnd,out r))return true;
             if((r.Right-r.Left)<300||(r.Bottom-r.Top)<200)return true;
-            found=hwnd;return false;
+            found=hwnd;fPid=pid;fPath=fullPath;return false;
         },IntPtr.Zero);
+        foundPid=fPid;foundExePath=fPath;
         return found;
     }
 
@@ -609,25 +917,29 @@ internal class LaunchSplashForm:Form {
     protected override void OnPaint(PaintEventArgs e){
         Graphics g=e.Graphics;
         g.SmoothingMode=SmoothingMode.AntiAlias;
-        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         int W=Width,H=Height;
 
-        // Background artwork with subtle Ken Burns zoom
-        if(artBmp!=null){
-            float zoom=1.0f+(float)Math.Min(0.05,animSec*0.0032);
-            float scale=Math.Max((float)W/artBmp.Width,(float)H/artBmp.Height)*zoom;
-            float dw=artBmp.Width*scale,dh=artBmp.Height*scale;
-            g.DrawImage(artBmp,(W-dw)/2f,(H-dh)/2f,dw,dh);
+        // Static poster artwork with smooth fade-in / fade-out crossfade
+        if(currentBmp!=null){
+            g.DrawImageUnscaled(currentBmp,0,0);
+            if(crossfading&&nextBmp!=null&&crossfadeAlpha>0.001f){
+                using(System.Drawing.Imaging.ImageAttributes ia=new System.Drawing.Imaging.ImageAttributes()){
+                    System.Drawing.Imaging.ColorMatrix cm=new System.Drawing.Imaging.ColorMatrix();
+                    cm.Matrix33=crossfadeAlpha;
+                    ia.SetColorMatrix(cm,System.Drawing.Imaging.ColorMatrixFlag.Default,System.Drawing.Imaging.ColorAdjustType.Bitmap);
+                    g.DrawImage(nextBmp,new Rectangle(0,0,W,H),0,0,nextBmp.Width,nextBmp.Height,GraphicsUnit.Pixel,ia);
+                }
+            }
         }else{
             using(SolidBrush b=new SolidBrush(bgColor))g.FillRectangle(b,0,0,W,H);
         }
 
-        // Cinematic vertical vignette
-        using(LinearGradientBrush vig=new LinearGradientBrush(new Rectangle(0,0,W,H),Color.FromArgb(115,bgColor),Color.FromArgb(228,bgColor),LinearGradientMode.Vertical)){
+        // Bottom-heavy gradient vignette so poster artwork stays crisp while HUD text stays legible
+        using(LinearGradientBrush vig=new LinearGradientBrush(new Rectangle(0,0,W,H),Color.FromArgb(0,bgColor),Color.FromArgb(232,bgColor),LinearGradientMode.Vertical)){
             ColorBlend cb=new ColorBlend();
-            cb.Colors=new Color[]{Color.FromArgb(105,bgColor),Color.FromArgb(145,bgColor),Color.FromArgb(232,bgColor)};
-            cb.Positions=new float[]{0f,0.52f,1f};
+            cb.Colors=new Color[]{Color.FromArgb(25,bgColor),Color.FromArgb(20,bgColor),Color.FromArgb(145,bgColor),Color.FromArgb(235,bgColor)};
+            cb.Positions=new float[]{0f,0.58f,0.82f,1f};
             vig.InterpolationColors=cb;
             g.FillRectangle(vig,0,0,W,H);
         }
@@ -645,42 +957,56 @@ internal class LaunchSplashForm:Form {
             g.DrawString(launcherName,titleFont,white,padX-(int)(2*s),bottomY-(int)(80*s));
 
         // Stage subtitle
-        using(SolidBrush muted=new SolidBrush(Color.FromArgb(200,214,226)))
+        using(SolidBrush muted=new SolidBrush(Color.FromArgb(212,224,236)))
             g.DrawString(stageText,stageFont,muted,padX,bottomY-(int)(28*s));
 
-        // Animated shimmer progress bar
+        // Progress bar (determinate during shader compilation, shimmer otherwise)
         int barY=bottomY+(int)(8*s);
         using(GraphicsPath track=OverlayForm.RoundPath(new Rectangle(padX,barY,barW,barH),barH/2))
-        using(SolidBrush tr=new SolidBrush(Color.FromArgb(60,255,255,255)))
+        using(SolidBrush tr=new SolidBrush(Color.FromArgb(65,255,255,255)))
             g.FillPath(tr,track);
 
-        double cycle=(animSec*0.85)%1.0;
-        int segW=(int)(barW*0.34);
-        int segX=padX+(int)((barW+segW)*cycle)-segW;
-        int clipL=Math.Max(padX,segX),clipR=Math.Min(padX+barW,segX+segW);
-        if(clipR>clipL){
-            Rectangle segRect=new Rectangle(clipL,barY,clipR-clipL,barH);
-            using(LinearGradientBrush sb=new LinearGradientBrush(new Rectangle(segX,barY,Math.Max(2,segW),barH),Color.FromArgb(20,accentColor),Color.FromArgb(255,accentColor),LinearGradientMode.Horizontal)){
+        if(sawPrewarm&&shaderTotal>0){
+            double frac=Math.Max(0.02,Math.Min(1.0,(double)shaderDone/shaderTotal));
+            int fillW=Math.Max(barH,(int)(barW*frac));
+            using(GraphicsPath fp=OverlayForm.RoundPath(new Rectangle(padX,barY,fillW,barH),barH/2))
+            using(LinearGradientBrush fb=new LinearGradientBrush(new Rectangle(padX,barY,Math.Max(2,fillW),barH),accentColor,Color.FromArgb(255,255,255),LinearGradientMode.Horizontal)){
                 ColorBlend cb=new ColorBlend();
-                cb.Colors=new Color[]{Color.FromArgb(15,accentColor),accentColor,Color.FromArgb(230,255,255,255),accentColor,Color.FromArgb(15,accentColor)};
-                cb.Positions=new float[]{0f,0.35f,0.5f,0.65f,1f};
-                sb.InterpolationColors=cb;
-                using(GraphicsPath sp=OverlayForm.RoundPath(segRect,barH/2))
-                    g.FillPath(sb,sp);
+                cb.Colors=new Color[]{accentColor,accentColor,Color.FromArgb(220,255,255,255)};
+                cb.Positions=new float[]{0f,0.82f,1f};
+                fb.InterpolationColors=cb;
+                g.FillPath(fb,fp);
+            }
+        }else{
+            double cycle=(animSec*0.85)%1.0;
+            int segW=(int)(barW*0.34);
+            int segX=padX+(int)((barW+segW)*cycle)-segW;
+            int clipL=Math.Max(padX,segX),clipR=Math.Min(padX+barW,segX+segW);
+            if(clipR>clipL){
+                Rectangle segRect=new Rectangle(clipL,barY,clipR-clipL,barH);
+                using(LinearGradientBrush sb=new LinearGradientBrush(new Rectangle(segX,barY,Math.Max(2,segW),barH),Color.FromArgb(20,accentColor),Color.FromArgb(255,accentColor),LinearGradientMode.Horizontal)){
+                    ColorBlend cb=new ColorBlend();
+                    cb.Colors=new Color[]{Color.FromArgb(15,accentColor),accentColor,Color.FromArgb(230,255,255,255),accentColor,Color.FromArgb(15,accentColor)};
+                    cb.Positions=new float[]{0f,0.35f,0.5f,0.65f,1f};
+                    sb.InterpolationColors=cb;
+                    using(GraphicsPath sp=OverlayForm.RoundPath(segRect,barH/2))
+                        g.FillPath(sb,sp);
+                }
             }
         }
 
         // Bottom-right Esc hint
         string hint="Press Esc or click anywhere to hide";
         SizeF hs=g.MeasureString(hint,hintFont);
-        using(SolidBrush hb=new SolidBrush(Color.FromArgb(140,220,230,240)))
+        using(SolidBrush hb=new SolidBrush(Color.FromArgb(155,225,235,245)))
             g.DrawString(hint,hintFont,hb,W-padX-hs.Width,barY-(int)(4*s));
     }
 
     protected override void Dispose(bool disposing){
         if(disposing){
             animTimer.Stop();animTimer.Dispose();
-            if(artBmp!=null)artBmp.Dispose();
+            if(currentBmp!=null)currentBmp.Dispose();
+            if(nextBmp!=null)nextBmp.Dispose();
             eyebrowFont.Dispose();titleFont.Dispose();stageFont.Dispose();hintFont.Dispose();
         }
         base.Dispose(disposing);
