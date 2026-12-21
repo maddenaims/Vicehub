@@ -123,7 +123,7 @@ internal class HubWindow:Form {
     }
     void ShowLaunchSplash(string launcher,string accentHex,string bgHex,string imageDataUrl){
         try{if(launchSplash!=null&&!launchSplash.IsDisposed)launchSplash.Close();}catch{}
-        Screen scr=Screen.FromControl(this);
+        Screen scr=Screen.PrimaryScreen??Screen.FromControl(this);
         launchSplash=new LaunchSplashForm(home,scr.Bounds,launcher,accentHex,bgHex,imageDataUrl);
         launchSplash.FormClosed+=delegate{ if(launchSplash!=null&&launchSplash.IsDisposed)launchSplash=null; };
         launchSplash.Show();
@@ -459,7 +459,7 @@ internal class LaunchSplashForm:Form {
     string stageText;
     double animSec=0;
     int shaderDone=0,shaderTotal=0;
-    bool sawPrewarm=false,logShadersReady=false,autoContinueStarted=false;
+    bool sawPrewarm=false,logShadersReady=false,gameEnteredLoading=false,autoContinueStarted=false;
     bool fadingOut=false,closingSelf=false;
 
     static Color ParseHexColor(string hex,Color fallback){
@@ -641,6 +641,11 @@ internal class LaunchSplashForm:Form {
                 gameSeenAt=DateTime.UtcNow;
                 lastPrewarmActivity=DateTime.UtcNow;
                 ResolveLauncherDirs(exePath);
+                // Ensure splash covers the exact monitor the game opened on
+                try{
+                    Rectangle gb=Screen.FromHandle(gameHwnd).Bounds;
+                    if(gb!=Bounds){Bounds=gb;}
+                }catch{}
                 stageText="Initializing graphics & shaders…";
             }else if(animSec>=30.0){
                 BeginFadeOut();
@@ -655,22 +660,28 @@ internal class LaunchSplashForm:Form {
             else if(animSec>=4.0){BeginFadeOut();return;}
         }
 
-        if(autoContinueStarted)return;
-
-        // 1. Check launcher shader prewarm progress & completion log
+        // 1. Always keep polling launcher shader/loading logs (even while waiting to auto-continue)
         CheckShaderStatus();
 
+        if(gameEnteredLoading){
+            stageText="Entering game…";
+            BeginFadeOut();
+            return;
+        }
+
+        if(autoContinueStarted)return;
+
         if(logShadersReady){
-            StartAutoContinueSequence(true);
+            StartAutoContinueSequence(true,true);
             return;
         }
 
         if(sawPrewarm){
             if(shaderTotal>0&&shaderDone>=shaderTotal){
                 if(prewarmDoneAt==DateTime.MinValue)prewarmDoneAt=DateTime.UtcNow;
-                stageText="Shaders compiled — preparing game…";
-                if((DateTime.UtcNow-prewarmDoneAt).TotalSeconds>=1.4){
-                    StartAutoContinueSequence(true);
+                stageText="Shaders compiled — waiting for game…";
+                if((DateTime.UtcNow-prewarmDoneAt).TotalSeconds>=1.5){
+                    StartAutoContinueSequence(true,true);
                 }
                 return;
             }
@@ -689,10 +700,10 @@ internal class LaunchSplashForm:Form {
         if(state==2){
             if(readyAt==DateTime.MinValue){readyAt=DateTime.UtcNow;stageText="Entering game…";}
             else if((DateTime.UtcNow-readyAt).TotalMilliseconds>=450){
-                StartAutoContinueSequence(true);
+                StartAutoContinueSequence(true,false);
             }
         }else if(state==1&&sinceGame>=5.5){
-            StartAutoContinueSequence(true);
+            StartAutoContinueSequence(true,false);
         }else if(sinceGame>=22.0){
             BeginFadeOut();
         }
@@ -750,14 +761,21 @@ internal class LaunchSplashForm:Form {
                 }catch{}
             }
 
-            // Check logs\play.log.err for the exact post-prewarm input-unlock line
+            // Check logs\play.log.err for shader completion & post-continue game loading signals
             string errLog=Path.Combine(root,"logs","play.log.err");
             if(File.Exists(errLog)){
                 try{
                     DateTime mtime=File.GetLastWriteTimeUtc(errLog);
                     if(mtime>=startedAt.AddSeconds(-2)){
-                        string tail=ReadTail(errLog,65536);
-                        if(tail.IndexOf("every queued one is made",StringComparison.OrdinalIgnoreCase)>=0){
+                        string tail=ReadTail(errLog,98304);
+                        if(tail.IndexOf("Opus backend selected",StringComparison.OrdinalIgnoreCase)>=0
+                            ||tail.IndexOf("Bink movie width=",StringComparison.OrdinalIgnoreCase)>=0
+                            ||tail.IndexOf("durable licence asked",StringComparison.OrdinalIgnoreCase)>=0){
+                            sawPrewarm=true;
+                            if(shaderTotal>0)shaderDone=shaderTotal;
+                            logShadersReady=true;
+                            gameEnteredLoading=true;
+                        }else if(tail.IndexOf("every queued one is made",StringComparison.OrdinalIgnoreCase)>=0){
                             sawPrewarm=true;
                             if(shaderTotal>0)shaderDone=shaderTotal;
                             logShadersReady=true;
@@ -788,27 +806,32 @@ internal class LaunchSplashForm:Form {
         }
     }
 
-    void StartAutoContinueSequence(bool sendSpace){
+    void StartAutoContinueSequence(bool sendSpace,bool waitForLogConfirm){
         if(autoContinueStarted)return;
         autoContinueStarted=true;
-        stageText="Shaders ready — continuing into game…";
+        stageText="Shaders compiled — preparing continue…";
         IntPtr target=gameHwnd;
         IntPtr splashHandle=Handle;
         Task.Run(delegate{
             try{
                 if(sendSpace&&target!=IntPtr.Zero){
-                    Thread.Sleep(550);
-                    ForceFocusWindow(target);
-                    SetWindowPos(splashHandle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
-                    Thread.Sleep(150);
-                    SendSpaceKey();
-                    Thread.Sleep(950);
-                    if(!fadingOut&&!closingSelf){
+                    // Wait 5 seconds after shaders finish so the gray continue prompt is ready to accept input
+                    for(int i=0;i<25;i++){
+                        if(fadingOut||closingSelf||gameEnteredLoading)break;
+                        Thread.Sleep(200);
+                    }
+                    int maxTries=waitForLogConfirm?6:2;
+                    for(int attempt=0;attempt<maxTries;attempt++){
+                        if(fadingOut||closingSelf||gameEnteredLoading)break;
+                        stageText="Continuing into game…";
                         ForceFocusWindow(target);
                         SetWindowPos(splashHandle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
-                        Thread.Sleep(80);
+                        Thread.Sleep(120);
                         SendSpaceKey();
-                        Thread.Sleep(450);
+                        for(int w=0;w<8;w++){
+                            if(fadingOut||closingSelf||gameEnteredLoading)break;
+                            Thread.Sleep(200);
+                        }
                     }
                 }
             }catch{}
@@ -837,20 +860,21 @@ internal class LaunchSplashForm:Form {
 
     static void SendSpaceKey(){
         const uint INPUT_KEYBOARD=1;
-        const uint KEYEVENTF_SCANCODE=0x0008;
         const uint KEYEVENTF_KEYUP=0x0002;
+        // Send both wVk (VK_SPACE) and hardware wScan (0x39) without KEYEVENTF_SCANCODE so Win32,
+        // Raw Input, GameInput, and SDL3 all receive a genuine Spacebar press.
         INPUT[] down=new INPUT[1];
         down[0].type=INPUT_KEYBOARD;
-        down[0].u.ki.wVk=0x20;      // VK_SPACE
-        down[0].u.ki.wScan=0x39;    // Spacebar hardware scan code
-        down[0].u.ki.dwFlags=KEYEVENTF_SCANCODE;
+        down[0].u.ki.wVk=0x20;
+        down[0].u.ki.wScan=0x39;
+        down[0].u.ki.dwFlags=0;
         SendInput(1,down,Marshal.SizeOf(typeof(INPUT)));
-        Thread.Sleep(80);
+        Thread.Sleep(100);
         INPUT[] up=new INPUT[1];
         up[0].type=INPUT_KEYBOARD;
         up[0].u.ki.wVk=0x20;
         up[0].u.ki.wScan=0x39;
-        up[0].u.ki.dwFlags=KEYEVENTF_SCANCODE|KEYEVENTF_KEYUP;
+        up[0].u.ki.dwFlags=KEYEVENTF_KEYUP;
         SendInput(1,up,Marshal.SizeOf(typeof(INPUT)));
     }
 
