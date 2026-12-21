@@ -226,7 +226,7 @@ def restore(p, sid):
 def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), saves=sorted(saves,key=lambda s:s['id'],reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]))
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:s['id'],reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -303,6 +303,8 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     _,_,_,entries=mod_manager.plan(sys.modules[__name__],query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0])
                     return self.respond({'files':entries})
+            if self.path=='/api/game-status':
+                return self.respond(save_manager.running_game())
             if self.path=='/api/state':
                 with LOCK: return self.respond(view())
             if self.path.startswith('/api/settings/'):
@@ -343,6 +345,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond({'path':pick_path(args.get('kind','folder'),args.get('title',''),args.get('initial',''),args.get('filter',''))})
             if action=='app-update-dismiss': app_update.dismiss(sys.modules[__name__]); return self.respond({'ok':True})
             if action=='app-update-install': return self.respond({'version':app_update.install(sys.modules[__name__])})
+            if action=='stop-game':
+                res=save_manager.stop_game(sys.modules[__name__])
+                with LOCK: return self.respond(dict(view(),stopped=res['stopped']))
             if action.startswith('rec-'):
                 # Outside LOCK: recording actions take the index lock first, then LOCK.
                 hub=sys.modules[__name__]

@@ -688,3 +688,114 @@ def direct_play(h, p):
             _open_launcher(exe)
     threading.Thread(target=watch, daemon=True).start()
     return True
+
+
+GAME_WINDOW_EXES = {
+    'vodka.exe', 'larp.exe', 'americas.exe', 'gta6.exe',
+    'game_scarlett_master.exe', 'larpmorebetter.exe', 'larpcity.exe',
+    'victorysuspect.exe', 'victory-suspect.exe',
+}
+
+
+def _visible_game_windows():
+    """Return visible top-level Windows belonging to known GTA/runner game executables."""
+    if os.name != 'nt':
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        windows = []
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def enum_cb(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if not pid.value:
+                return True
+            hproc = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
+            if not hproc:
+                return True
+            try:
+                buf = ctypes.create_unicode_buffer(1024)
+                size = wintypes.DWORD(len(buf))
+                if not kernel32.QueryFullProcessImageNameW(hproc, 0, buf, ctypes.byref(size)):
+                    return True
+                exe_name = Path(buf.value).name
+            finally:
+                kernel32.CloseHandle(hproc)
+            if exe_name.lower() not in GAME_WINDOW_EXES:
+                return True
+            tlen = user32.GetWindowTextLengthW(hwnd)
+            tbuf = ctypes.create_unicode_buffer(tlen + 1)
+            if tlen > 0:
+                user32.GetWindowTextW(hwnd, tbuf, tlen + 1)
+            rect = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            if (rect.right - rect.left) <= 0 or (rect.bottom - rect.top) <= 0:
+                return True
+            windows.append({'hwnd': int(hwnd), 'pid': int(pid.value), 'process': exe_name, 'title': tbuf.value.strip()})
+            return True
+
+        user32.EnumWindows(enum_cb, 0)
+        return windows
+    except Exception:
+        return []
+
+
+def running_game():
+    """Return status dict describing whether a game window is currently open."""
+    wins = _visible_game_windows()
+    if not wins:
+        return {'running': False, 'pid': 0, 'process': '', 'title': '', 'pids': []}
+    first = wins[0]
+    pids = list(dict.fromkeys(w['pid'] for w in wins))
+    return {
+        'running': True,
+        'pid': first['pid'],
+        'process': first['process'],
+        'title': first['title'] or first['process'],
+        'pids': pids,
+    }
+
+
+def stop_game(h=None):
+    """Close any open game windows cleanly, then force-terminate remaining game processes."""
+    wins = _visible_game_windows()
+    if not wins:
+        return {'stopped': [], 'runningGame': running_game()}
+    pids = list(dict.fromkeys(w['pid'] for w in wins))
+    names = list(dict.fromkeys(w['title'] or w['process'] for w in wins))
+    if os.name == 'nt':
+        try:
+            import ctypes
+            WM_CLOSE = 0x0010
+            for w in wins:
+                ctypes.windll.user32.PostMessageW(w['hwnd'], WM_CLOSE, 0, 0)
+        except Exception:
+            pass
+        deadline = time.time() + 0.8
+        while time.time() < deadline:
+            if not _visible_game_windows():
+                break
+            time.sleep(0.1)
+        still_open = _visible_game_windows()
+        kill_pids = list(dict.fromkeys([w['pid'] for w in still_open] + pids)) if still_open else []
+        for pid in kill_pids:
+            try:
+                subprocess.run(
+                    ['taskkill', '/PID', str(pid), '/T', '/F'],
+                    capture_output=True, text=True, timeout=5,
+                    creationflags=NO_WINDOW,
+                )
+            except (OSError, subprocess.SubprocessError):
+                pass
+    if h is not None and names:
+        with h.LOCK:
+            h.event('Stopped ' + ', '.join(names[:2]))
+            h.persist()
+    return {'stopped': names, 'runningGame': running_game()}
