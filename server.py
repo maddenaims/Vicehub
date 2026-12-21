@@ -12,6 +12,8 @@ import recordings
 import projects
 import customize
 import discovery
+import fastermp
+import launcher_updates
 import re
 import tempfile
 from urllib.parse import urlsplit, parse_qs
@@ -19,10 +21,17 @@ from urllib.parse import urlsplit, parse_qs
 HOME = Path(__file__).resolve().parent
 ROOT = HOME.parent
 DATA = HOME / 'data'
-DATA.mkdir(exist_ok=True)
 LOCK = threading.RLock()
 TOKEN = secrets.token_urlsafe(32)
 CONFIG = DATA / 'workspace-v2.json'
+
+def ensure_hub_folders():
+    """Create the hub's own data, mods, saves, packages, backups, presets and staging folders."""
+    DATA.mkdir(parents=True, exist_ok=True)
+    for sub in ('mods', 'saves', 'packages', 'backups', 'presets', 'staging'):
+        (DATA / sub).mkdir(parents=True, exist_ok=True)
+
+ensure_hub_folders()
 if not CONFIG.exists() and (DATA/'state.json').exists():
     shutil.copy2(DATA/'state.json',CONFIG)
 
@@ -49,9 +58,24 @@ def add_found(paths):
     for exe in paths:
         if os.path.normcase(str(Path(exe).resolve())) in known: continue
         p=new_profile(name=discovery.display_name(exe,{p['name'] for p in state['profiles']}),exe=str(exe))
-        discovery.complete(p); state['profiles'].append(p); added+=1
+        discovery.complete(p, create_missing=True); state['profiles'].append(p); added+=1
         event('Added '+p['name'])
     return added
+
+def auto_discover():
+    """Auto-detect launchers once on a fresh install (when no launchers are configured yet)."""
+    with LOCK:
+        if state['profiles'] or state.get('autoDiscovered'):
+            return 0
+        state['autoDiscovered'] = True
+        persist()
+    paths = discovery.discover(HOME)
+    with LOCK:
+        added = add_found(paths)
+        if added:
+            event(f'Auto-detected {added} launcher' + ('' if added == 1 else 's'))
+        persist()
+        return added
 
 def remove_profile(p):
     """Forget a launcher. Its own files, saves and mods stay where they are."""
@@ -62,14 +86,19 @@ def remove_profile(p):
     state['conflicts']=[c for c in state['conflicts'] if c['profile']!=p['id']]
     event('Removed '+p['name']+' from the hub; its files were not changed')
 
-def directory(value):
+def directory(value, create=False):
     if not value or not Path(value).is_absolute():
         raise ValueError('Enter an absolute folder path first.')
-    p = Path(value).resolve()
-    if not p.is_dir():
-        raise ValueError('Folder does not exist: ' + str(p))
+    raw = Path(value)
+    if any(a.exists() and (a.is_symlink() or a.is_junction()) for a in [raw, *raw.parents]):
+        raise ValueError('Linked folder paths are not supported.')
+    p = raw.resolve()
     if p == p.parent or p == ROOT or p == HOME or p.is_relative_to(DATA) or DATA.is_relative_to(p):
         raise ValueError('Choose a dedicated saves or mods folder, not the drive or hub folder.')
+    if create and not p.exists():
+        p.mkdir(parents=True, exist_ok=True)
+    if not p.is_dir():
+        raise ValueError('Folder does not exist: ' + str(p))
     return p
 
 def pick_path(kind='folder', title='', initial='', file_filter=''):
@@ -248,7 +277,7 @@ def restore(p, sid):
 
 def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
-    return dict(profiles=state['profiles'], events=state['events'], conflicts=state['conflicts'], saves=sorted(saves,key=lambda s:s['id'],reverse=True), mods=[{'file':r,'bytes':p.stat().st_size} for r,p in files(LIB).items()], library=str(LIB), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]))
+    return dict(profiles=state['profiles'], events=state['events'], conflicts=state['conflicts'], saves=sorted(saves,key=lambda s:s['id'],reverse=True), mods=[{'file':r,'bytes':p.stat().st_size} for r,p in files(LIB).items()], library=str(LIB), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -289,6 +318,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/timeline.js': return self.respond((HOME/'timeline.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/image_editor.js': return self.respond((HOME/'image_editor.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/customize.js': return self.respond((HOME/'customize.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/fastermp.js': return self.respond((HOME/'fastermp.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/launcher_updates.js': return self.respond((HOME/'launcher_updates.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/api/hub-custom': return self.respond(customize.view(sys.modules[__name__]))
             if self.path.startswith('/hub-art/'): return customize.serve_art(self,sys.modules[__name__])
             if self.path=='/api/capture-status': return self.respond(recordings.live_status(sys.modules[__name__]) or {})
@@ -298,7 +329,12 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.startswith('/thumb/'):
                 tp = recordings.thumbnail_for(sys.modules[__name__], urlsplit(self.path).path.split('/')[-1])
                 return self.respond(tp.read_bytes(), mime='image/jpeg')
+            if self.path.startswith('/strip/'):
+                sp = recordings.filmstrip_for(sys.modules[__name__], urlsplit(self.path).path.split('/')[-1])
+                return self.respond(sp.read_bytes(), mime='image/jpeg')
             route=urlsplit(self.path);query=parse_qs(route.query)
+            if route.path=='/api/fmp-servers': return self.respond(fastermp.fetch_servers(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
+            if route.path=='/api/fmp-overview': return self.respond(fastermp.overview(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
             if route.path=='/api/browse': return self.respond(mod_manager.browse(query.get('q',[''])[0],query.get('url',[''])[0]))
             if route.path=='/api/mod-detail': return self.respond(mod_manager.mod_detail(query['url'][0]))
             if route.path=='/api/app-update': return self.respond(app_update.view(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
@@ -306,6 +342,8 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/mod-comments': return self.respond(mod_manager.comments(query['url'][0],query.get('refresh',[''])[0]=='1'))
             if route.path=='/api/mod-discover':
                 with LOCK:return self.respond({'mods':mod_manager.discovered(sys.modules[__name__])})
+            if route.path=='/api/mod-installer-status':
+                with LOCK:return self.respond({'sessions':mod_manager.installer_status(sys.modules[__name__])})
             if route.path=='/api/preset-preview':
                 with LOCK:return self.respond(settings_manager.preview(sys.modules[__name__],query['id'][0]))
             if route.path=='/api/mod-downloads': return self.respond(mod_manager.downloads(query['url'][0]))
@@ -327,9 +365,9 @@ class Handler(BaseHTTPRequestHandler):
             length=int(self.headers.get('Content-Length',0))
             if self.path.startswith('/api/hub-'): return customize.handle_post(self,sys.modules[__name__],length)
             if self.path.startswith('/api/mod-upload?'):
-                if length<=0 or length>mod_manager.MAX_ZIP:raise ValueError('Choose a mod ZIP smaller than 16 GB.')
+                if length<=0 or length>mod_manager.MAX_ZIP:raise ValueError('Choose a mod ZIP or EXE smaller than 16 GB.')
                 query=parse_qs(urlsplit(self.path).query)
-                fd,tmp=tempfile.mkstemp(suffix='.zip.partial',dir=mod_manager.library(sys.modules[__name__]));tmp=Path(tmp)
+                fd,tmp=tempfile.mkstemp(suffix='.upload.partial',dir=mod_manager.library(sys.modules[__name__]));tmp=Path(tmp)
                 try:
                     with os.fdopen(fd,'wb') as out:  # stream to disk so large mods never sit in memory
                         left=length
@@ -338,7 +376,7 @@ class Handler(BaseHTTPRequestHandler):
                             if not chunk:raise ValueError('The upload stopped early. Try again.')
                             out.write(chunk);left-=len(chunk)
                     with LOCK:
-                        mod_manager.import_zip(sys.modules[__name__],tmp,query.get('name',['Imported mod'])[0],query.get('source',[''])[0]);persist();return self.respond(view())
+                        mod_manager.import_package(sys.modules[__name__],tmp,query.get('name',['Imported mod'])[0],query.get('filename',[''])[0],query.get('source',[''])[0]);persist();return self.respond(view())
                 finally:tmp.unlink(missing_ok=True)
             if self.path=='/api/import-zip':
                 if length<=0 or length>64*1024*1024: raise ValueError('Choose a ZIP smaller than 64 MB.')
@@ -364,6 +402,36 @@ class Handler(BaseHTTPRequestHandler):
                 res=projects.listing(hub)
                 if created_id: res['createdId']=created_id
                 return self.respond(res)
+            if action.startswith('fmp-'):
+                hub=sys.modules[__name__]
+                if action=='fmp-install':
+                    return self.respond(fastermp.action(hub,action,args))
+                with LOCK:
+                    return self.respond(fastermp.action(hub,action,args))
+            if action=='launcher-check-updates':
+                hub=sys.modules[__name__]
+                launcher_updates.check_all(hub,args.get('id',''))
+                with LOCK: return self.respond(view())
+            if action=='launcher-update':
+                hub=sys.modules[__name__]
+                res=launcher_updates.apply_update(hub,args['id'],args.get('asset',''))
+                with LOCK: return self.respond(dict(view(),launcherUpdate=res))
+            if action=='launcher-mark-current':
+                hub=sys.modules[__name__]
+                launcher_updates.mark_current(hub,args['id'],args.get('tag',''))
+                with LOCK: return self.respond(view())
+            if action=='launcher-clear-cache':
+                hub=sys.modules[__name__]
+                res=launcher_updates.clear_shader_cache(hub,args['id'])
+                with LOCK: return self.respond(dict(view(),launcherOption=res))
+            if action=='launcher-clear-logs':
+                hub=sys.modules[__name__]
+                res=launcher_updates.clear_logs(hub,args['id'])
+                with LOCK: return self.respond(dict(view(),launcherOption=res))
+            if action=='launcher-open-folder':
+                hub=sys.modules[__name__]
+                res=launcher_updates.open_launcher_folder(hub,args['id'],args.get('kind','root'))
+                return self.respond(res)
             if action in ('mod-github-add','mod-github-check','mod-github-update','mod-check','mod-update'):
                 # These take the lock themselves, only while changing files.
                 hub=sys.modules[__name__];report=[];added=''
@@ -375,15 +443,24 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK: return self.respond(dict(view(),report=report,added=added))
             if action=='mod-download':
                 # Download outside LOCK so the rest of the hub keeps working during a big download.
-                hub=sys.modules[__name__];tmp=mod_manager.download(args['url'],mod_manager.library(hub))
+                hub=sys.modules[__name__];tmp=mod_manager.download(args['url'],mod_manager.library(hub),allow_exe=True)
                 try:
-                    with LOCK:mod_manager.import_zip(hub,tmp,args.get('name','Downloaded mod'),args.get('source',args['url']));persist();return self.respond(view())
+                    fname=Path(urlsplit(args['url']).path).name
+                    with LOCK:mod_manager.import_package(hub,tmp,args.get('name','Downloaded mod'),fname,args.get('source',args['url']));persist();return self.respond(view())
                 finally:tmp.unlink(missing_ok=True)
+            if action=='mod-run-installer':
+                with LOCK:
+                    session=mod_manager.run_installer(sys.modules[__name__],args);persist()
+                    return self.respond(dict(view(),session=session))
+            if action=='mod-finish-installer':
+                with LOCK:
+                    res=mod_manager.finish_installer(sys.modules[__name__],args);persist()
+                    return self.respond(dict(view(),installerResult=res))
             if action=='find-launchers':
                 # Search outside LOCK: walking folders can take a while.
                 raw=str(args.get('folder','')).strip().strip('"')
                 if raw and (not Path(raw).is_absolute() or not Path(raw).is_dir()): raise ValueError('That folder does not exist. Enter a full folder path.')
-                paths=discovery.scan([Path(raw)] if raw else discovery.default_folders(HOME))
+                paths=discovery.discover(HOME, folder=raw or None)
                 with LOCK:
                     added=add_found(paths); persist(); return self.respond(dict(view(),found=len(paths),added=added))
             with LOCK:
@@ -399,10 +476,20 @@ class Handler(BaseHTTPRequestHandler):
                 elif action=='profile':
                     if not p:
                         p=new_profile(); state['profiles'].append(p)
+                    for key in ('saves','mods'):
+                        val=str(args.get(key,'')).strip()
+                        if val:
+                            args[key]=str(directory(val, create=True))
                     if p.get('mods') != args['mods']: p['baseline']={}
                     if p['exe'] != args['exe']: p['settingsFiles']=[]
+                    rel_url=str(args.get('releaseUrl','') or '').strip()
+                    if rel_url: launcher_updates.parse_release_url(rel_url)
+                    if p.get('releaseUrl','') != rel_url: p.pop('releaseStatus',None)
+                    p['releaseUrl']=rel_url
+                    p['installedVersion']=str(args.get('installedVersion','') or '').strip()
+                    p['includePrerelease']=bool(args.get('includePrerelease',False))
                     p.update({k:args[k] for k in ['name','exe','saves','mods','sync']})
-                    discovery.complete(p)
+                    discovery.complete(p, create_missing=True)
                     event('Configured '+p['name'])
                 elif action=='profile-remove': remove_profile(p)
                 elif action=='scan': scan_mods()
@@ -450,8 +537,11 @@ if __name__=='__main__':
             print('Vicehub is running at '+info['url'],flush=True)
             if '--no-browser' not in sys.argv:webbrowser.open(info['url'])
             sys.exit(0)
-    for p in state['profiles']: discovery.complete(p)  # pick up settings files added since last time
+    ensure_hub_folders()
+    for p in state['profiles']: discovery.complete(p, create_missing=True)  # pick up settings files and ensure folders
     persist()
+    if not state['profiles'] and not state.get('autoDiscovered'):
+        threading.Thread(target=auto_discover, daemon=True).start()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     threading.Thread(target=watch,daemon=True).start()
     recordings.start_monitor(sys.modules[__name__])

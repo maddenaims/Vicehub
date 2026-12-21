@@ -694,6 +694,47 @@ def thumbnail_for(h, ident):
     raise ValueError('Could not generate thumbnail.')
 
 
+def filmstrip_for(h, ident, frames=16):
+    """Return path to a cached horizontal filmstrip JPEG (frames x 200x112) evenly sampled across a video."""
+    src = path_for(h, ident)
+    if src.suffix.lower() not in VIDEO_EXT:
+        raise ValueError('Not a video file.')
+    st = src.stat()
+    thumbs_dir = h.DATA / 'thumbs'
+    thumbs_dir.mkdir(parents=True, exist_ok=True)
+    safe_id = re.sub(r'[^A-Za-z0-9_-]', '', str(ident))[:40] or 'vid'
+    dest = thumbs_dir / f'{safe_id}_strip{frames}_{int(st.st_mtime)}_{st.st_size}.jpg'
+    if dest.is_file() and dest.stat().st_size > 0:
+        return dest
+    import clips as C
+    ff = C.ffmpeg(h)
+    if not ff:
+        raise ValueError('ffmpeg not available for filmstrips.')
+    dur = C.duration(ff, src) or 0.0
+    if dur <= 0.2:
+        return thumbnail_for(h, ident)
+    tmp = thumbs_dir / f'{safe_id}_strip_{os.getpid()}_{threading.get_ident()}.tmp.jpg'
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    with _thumb_sem:
+        if dest.is_file() and dest.stat().st_size > 0:
+            return dest
+        try:
+            times = [max(0.0, min(max(0.0, dur - 0.1), dur * (i + 0.5) / frames)) for i in range(frames)]
+            cmd = [ff, '-hide_banner', '-loglevel', 'error', '-y']
+            for t in times:
+                cmd += ['-ss', f'{t:.2f}', '-i', str(src)]
+            scales = ''.join(f'[{i}:v]scale=200:112:force_original_aspect_ratio=increase,crop=200:112[f{i}];' for i in range(frames))
+            hstack = ''.join(f'[f{i}]' for i in range(frames)) + f'hstack=inputs={frames}[out]'
+            cmd += ['-filter_complex', scales + hstack, '-map', '[out]', '-frames:v', '1', '-q:v', '5', str(tmp)]
+            subprocess.run(cmd, check=False, capture_output=True, timeout=30, creationflags=flags)
+            if tmp.is_file() and tmp.stat().st_size > 0:
+                os.replace(tmp, dest)
+                return dest
+        finally:
+            tmp.unlink(missing_ok=True)
+    return thumbnail_for(h, ident)
+
+
 # ---------------------------------------------------------------- moving
 def unique(target):
     target = Path(target); stem, n, candidate = target.stem, 2, target

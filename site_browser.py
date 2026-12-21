@@ -163,8 +163,8 @@ def detail(raw,url):
         href=https(n.attrs.get('href',''),url)
         if not href or href in seen:continue
         label=n.text()
-        if 'gta6_external_download=' in href or re.search(r'\.zip(?:[?#]|$)',href,re.I) or '/download/' in href or '/telechargement/' in href:
-            links.append(dict(name=label or 'Download',url=href,external='gta6_external_download=' in href,page='/telechargement/' in href or '/download/' in href));seen.add(href)
+        if 'gta6_external_download=' in href or re.search(r'\.(?:zip|exe)(?:[?#]|$)',href,re.I) or '/download/' in href or '/telechargement/' in href:
+            links.append(dict(name=label or 'Download',url=href,external='gta6_external_download=' in href,page='/telechargement/' in href or '/download/' in href,exe=bool(re.search(r'\.exe(?:[?#]|$)',href,re.I))));seen.add(href)
     author=first(root,lambda n:n.tag=='a' and '/en/profile/' in n.attrs.get('href','') and n.text())
     date=first(root,lambda n:n.tag=='time' and n.attrs.get('datetime'))
     version=text(first(root,lambda n:n.has('mod-version')))

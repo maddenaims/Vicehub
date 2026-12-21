@@ -14,7 +14,7 @@ function ghOpen(mod=null,presetUrl='',presetName='',presetSource=''){
 async function ghFind(){const box=$('#ghResult');ghInfo=null;$('#ghAdd').disabled=true;box.innerHTML='<p>Reading GitHub…</p>';
  try{const r=await fetch('/api/mod-github?'+new URLSearchParams({url:$('#ghUrl').value.trim()}));const d=await r.json();if(!r.ok)throw Error(d.error);ghInfo=d;
   const size=c=>c.bytes?' · '+(c.bytes/1048576).toFixed(1)+' MB':'';
-  box.innerHTML=`<label for="ghChoice">File</label><select id="ghChoice">${d.choices.map(c=>`<option value="${esc(c.id)}" ${c.id===d.selected?'selected':''}>${esc(c.tag)} · ${esc(c.file)}${size(c)} · ${esc(ghDate(c.published))}${c.prerelease?' · pre-release':''}${ghMod?.github?.id===c.id?' · in hub':''}</option>`).join('')}</select>${d.choices[0].kind==='source'?'<p class="small">This repository has no release with a ZIP or ASI file, so the hub will use its current source files.</p>':''}${ghMod?`<p class="small">${ghMod.installations.length?'Also updates it in: '+ghMod.installations.map(i=>esc(i.launcher)).join(', ')+'. Close the game and launcher first. Settings files you edited are kept.':'Replaces the copy in your library.'}</p>`:`<label for="ghName">Mod name</label><input id="ghName" maxlength="150" value="${esc(ghPresetName||d.name)}">`}`;$('#ghAdd').disabled=false}
+  box.innerHTML=`<label for="ghChoice">File</label><select id="ghChoice">${d.choices.map(c=>`<option value="${esc(c.id)}" ${c.id===d.selected?'selected':''}>${esc(c.tag)} · ${esc(c.file)}${c.installer?' · EXE installer':''}${size(c)} · ${esc(ghDate(c.published))}${c.prerelease?' · pre-release':''}${ghMod?.github?.id===c.id?' · in hub':''}</option>`).join('')}</select>${d.choices[0].kind==='source'?'<p class="small">This repository has no release with a ZIP, ASI or EXE file, so the hub will use its current source files.</p>':''}${ghMod?`<p class="small">${ghMod.kind==='installer'?'Downloads the selected EXE into your library without running it automatically.':ghMod.installations.length?'Also updates it in: '+ghMod.installations.map(i=>esc(i.launcher)).join(', ')+'. Close the game and launcher first. Settings files you edited are kept.':'Replaces the copy in your library.'}</p>`:`<label for="ghName">Mod name</label><input id="ghName" maxlength="150" value="${esc(ghPresetName||d.name)}">`}`;$('#ghAdd').disabled=false}
  catch(e){box.innerHTML=`<div class="notice">${esc(e.message)}</div>`}}
 $('#ghFind').onsubmit=e=>{e.preventDefault();ghFind()};
 $('#ghUrl').oninput=()=>{ghInfo=null;$('#ghAdd').disabled=true};
@@ -26,33 +26,49 @@ $('#ghAdd').onclick=async()=>{if(!ghInfo)return;const adding=!ghMod,args={url:gh
  if(!ok){$('#ghError')?.remove();$('#ghResult').insertAdjacentHTML('beforeend',`<div class="notice" id="ghError">${esc($('#toast').textContent)}</div>`)}
  if(ok){ghDialog.close();page='mods';if(adding)librarySelected=state.added||null;render()}};
 
-const ghMods=()=>(state.packages||[]).filter(m=>m.github);
-const checkableMods=()=>(state.packages||[]).filter(m=>m.github||(m.source||'').includes('gta6-mods.fr/'));
+const ghMods=()=>(state.packages||[]).filter(m=>m.github||m.detectedRepo);
+const checkableMods=()=>(state.packages||[]).filter(m=>m.github||m.detectedRepo||(m.source||'').includes('gta6-mods.fr/')||!m.latest?.checked);
 const allModUpdates=()=>(state.packages||[]).filter(m=>m.latest?.available);
+function ghCurrentRelease(m){return m.github?.tag||m.version||m.latest?.currentTag||''}
+function ghLatestRelease(m){return m.latest?.tag||(m.github&&m.latest?.checked&&!m.latest?.available?m.github.tag:'')}
+function ghReleaseLine(m){
+ const cur=ghCurrentRelease(m),lat=ghLatestRelease(m),avail=!!m.latest?.available;
+ if(cur&&lat){
+  return avail
+   ?`<p class="small" style="margin:4px 0">Current release: <strong>${esc(cur)}</strong> — Latest release: <strong style="color:var(--accent)">${esc(lat)}</strong></p>`
+   :`<p class="small" style="margin:4px 0">Current release: <strong>${esc(cur)}</strong> — Latest release: ${esc(lat)} (Up to date)</p>`;
+ }
+ if(lat){
+  return `<p class="small" style="margin:4px 0">Current release: <strong>${esc(cur||'Unknown')}</strong> — Latest release: <strong${avail?' style="color:var(--accent)"':''}>${esc(lat)}</strong></p>`;
+ }
+ if(cur)return `<p class="small" style="margin:4px 0">Current release: <strong>${esc(cur)}</strong></p>`;
+ return '';
+}
 function ghLibraryBar(){
  const all=state.packages||[];if(!all.length)return '';
  const ready=allModUpdates(),trackable=checkableMods();
  const last=all.map(m=>m.latest?.checked||'').sort().at(-1);
  if(ready.length){
-  return `<div class="row"><div><strong>${ready.length} mod update${ready.length===1?'':'s'} available</strong><span class="small">${ready.map(m=>esc(m.name)+(m.latest.tag?' ('+esc(m.latest.tag)+')':'')).join(' · ')}</span><span class="small" style="display:block;margin-top:4px">Or update individual mods using the Update button on any mod below.</span></div><div class="actions"><button data-modcheck>Check for updates</button><button class="primary" data-modupdateall>Update all</button></div></div>`;
+  return `<div class="row"><div><strong>${ready.length} mod update${ready.length===1?'':'s'} available</strong><span class="small">${ready.map(m=>esc(m.name)+(ghCurrentRelease(m)?' ('+esc(ghCurrentRelease(m))+' → '+esc(m.latest.tag||'latest')+')':m.latest.tag?' ('+esc(m.latest.tag)+')':'')).join(' · ')}</span><span class="small" style="display:block;margin-top:4px">Or update individual mods using the Update button on any mod below.</span></div><div class="actions"><button data-modcheck>Check for updates</button><button class="primary" data-modupdateall>Update all</button></div></div>`;
  }
- return `<div class="row"><div><strong>Mod updates</strong><span class="small">${last?'Last checked '+esc(new Date(last).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})):trackable.length?'Check Browse Mods and GitHub mods for newer versions.':'Connect a mod to GitHub or Browse Mods to check for updates.'}</span></div><div class="actions"><button data-modcheck>Check for updates</button></div></div>`;
+ return `<div class="row"><div><strong>Mod updates</strong><span class="small">${last?'Last checked '+esc(new Date(last).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})):trackable.length?'Identify installed mods and check GitHub / Browse Mods for newer releases.':'Connect a mod to GitHub or Browse Mods to check for updates.'}</span></div><div class="actions"><button data-modcheck>Check for updates</button></div></div>`;
 }
 function ghBadge(m){return m.latest?.available?` · <span style="color:var(--text)">Update ${esc(m.latest.tag||'available')}</span>`:''}
 function ghCardUpdateBtn(m){return m.latest?.available?`<button class="primary" data-modupdate="${m.id}">Update</button>`:''}
 function ghDetail(m){
- const g=m.github,l=m.latest,hasSite=(m.source||'').includes('gta6-mods.fr/');
- if(g){
-  return `<div class="row"><div><strong>${l?.available?'Update available · '+esc(l.tag):'Version '+esc(g.tag)}</strong><span class="small">${l?.available?'You have '+esc(g.tag)+' · ':''}<a href="${GH_ORIGIN+esc(g.repo)}" target="_blank" rel="noopener noreferrer">${esc(g.repo)} ↗</a> · ${esc(g.file)}${l?'<br>'+(l.note?esc(l.note):l.available?'Settings files you edited are kept.':'Up to date'):''}</span></div><div class="actions"><button data-ghchoose="${m.id}">Choose version</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">Update${m.installations.length?' everywhere':''}</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
+ const g=m.github,l=m.latest,repo=g?.repo||m.detectedRepo||l?.repo||'',hasSite=(m.source||'').includes('gta6-mods.fr/'),isExe=m.kind==='installer';
+ const cur=ghCurrentRelease(m),lat=ghLatestRelease(m);
+ const relHeading=(cur||lat)?`Current release: ${esc(cur||'Unknown')}${lat?' — Latest release: '+esc(lat):''}`:(l?.available?'Update available':'Mod updates');
+ if(g||repo){
+  const repoLink=`<a href="${GH_ORIGIN+esc(repo)}" target="_blank" rel="noopener noreferrer">${esc(repo)} ↗</a>`;
+  const sub=`${repoLink}${g?.file?' · '+esc(g.file):l?.via==='github-detected'?' · Auto-identified':l?.via==='site-github'?' · Linked on Browse Mods':''}${l?'<br>'+(l.note?esc(l.note):l.available?(isExe?'Downloads the new EXE without running it automatically.':'Settings files you edited are kept.'):'Up to date'):''}`;
+  return `<div class="row"><div><strong>${relHeading}</strong><span class="small">${sub}</span></div><div class="actions"><button data-ghchoose="${m.id}">Choose version</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">${isExe?'Download update':'Update'+(m.installations.length?' everywhere':'')}</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
  }
  if(hasSite){
-  const viaGh=l?.via==='site-github'&&l?.repo;
-  const heading=l?.available?'Update available'+(l.tag?' · '+esc(l.tag):''):'Browse Mods updates';
-  const sub=viaGh?`<a href="${GH_ORIGIN+esc(l.repo)}" target="_blank" rel="noopener noreferrer">${esc(l.repo)} ↗</a> (linked on Browse Mods)${l.note?'<br>'+esc(l.note):l.available?'<br>Settings files you edited are kept.':'<br>Up to date'}`
-   :(l?.checked?(l.note?esc(l.note):l.available?'A newer version is available on Browse Mods.':'Up to date · Last checked '+esc(new Date(l.checked).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))):'Checks the Browse Mods page and any GitHub link in its description.');
-  return `<div class="row"><div><strong>${heading}</strong><span class="small">${sub}</span></div><div class="actions"><button data-ghconnect="${m.id}" data-ghurl="${esc(l?.url||'')}">${viaGh?'Choose version':'Connect to GitHub'}</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">Update</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
+  const sub=l?.checked?(l.note?esc(l.note):l.available?'A newer release is available on Browse Mods.':'Up to date · Last checked '+esc(new Date(l.checked).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))):'Checks the Browse Mods page and any GitHub link in its description.';
+  return `<div class="row"><div><strong>${relHeading}</strong><span class="small">${sub}</span></div><div class="actions"><button data-ghconnect="${m.id}" data-ghurl="${esc(l?.url||'')}">Connect to GitHub</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">Update</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
  }
- return `<div class="row"><div><strong>Mod updates</strong><span class="small">Connect this mod to its GitHub repository to check for and install updates automatically.</span></div><button data-ghchoose="${m.id}">Connect to GitHub</button></div>`;
+ return `<div class="row"><div><strong>${cur?'Current release: '+esc(cur):'Mod updates'}</strong><span class="small">Check for updates to auto-identify known mods, or connect this mod to its GitHub repository.</span></div><div class="actions"><button data-modcheck="${m.id}">Identify & check</button><button data-ghchoose="${m.id}">Connect to GitHub</button></div></div>`;
 }
 // Opening the library checks for updates at most every 6 hours. Nothing is installed until you press Update.
 async function ghAutoCheck(){const mods=checkableMods();if(ghChecking||busy||!mods.length||mods.every(m=>Date.now()-Date.parse(m.latest?.checked||0)<6*3600e3))return;ghChecking=true;
@@ -75,7 +91,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  }
  if('modupdateall' in b.dataset){
   const ready=allModUpdates();
-  const hasInstalled=ready.some(m=>m.installations.length&&m.latest?.autoUpdate!==false);
+  const hasInstalled=ready.some(m=>m.kind!=='installer'&&m.installations.length&&m.latest?.autoUpdate!==false);
   if(!hasInstalled||confirm('Close the game and launcher first. Update these mods in every launcher where they are installed?')){
    await ghPost('mod-update',{},'Updating mods…');
   }
@@ -86,8 +102,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
    if(m.latest?.via==='site-github'&&m.latest?.url){ghOpen(m,m.latest.url);return}
    if(m.latest?.sourceUrl){openModPage(m.latest.sourceUrl);return}
   }
-  if(!m.installations.length||confirm('Close the game and launcher first. Update '+m.name+' in every launcher where it is installed?')){
-   await ghPost('mod-update',{mod:m.id},'Updating '+m.name+'…');
+  if(m.kind==='installer'||!m.installations.length||confirm('Close the game and launcher first. Update '+m.name+' in every launcher where it is installed?')){
+   await ghPost('mod-update',{mod:m.id},m.kind==='installer'?'Downloading '+m.name+' installer…':'Updating '+m.name+'…');
   }
  }
  if('ghcheck' in b.dataset)await ghPost('mod-check',{},'Checking for updates…');

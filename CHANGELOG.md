@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+
+- **FasterMP Multiplayer Hub**: Dedicated **FasterMP** tab with a live server browser (`fastermp.app`), 1-click direct boot into servers, an **RP Character Notes** tab (create, edit, pin, and search character bios/facts), one-click FasterMP DLL install/update/remove, stray DLL scanner & mover, host log diagnostics, and live client settings (display name, UI scale, favorites, and history).
+- **Per-Launcher Release Updater & Markdown Patch Notes**: Configure a GitHub or Gitea/gtahub release link (such as VODKA or Larp More Better) on any launcher to check for new releases, read cleanly formatted Markdown patch notes, and extract updated release ZIPs directly over the launcher folder—with an info tooltip explaining ZIP-over-folder updates, smart launcher-matching ZIP selection, and pre-extract executable verification.
+- **Direct Play (`Play ▶`) & Per-Launcher Options Menu (`Options ▾`)**: Launch games directly from launcher cards without opening the runner GUI first, plus a per-launcher **Options ▾** dropdown for **Open launcher UI**, **Clear shader cache**, **Clear runner logs**, quick folder shortcuts (launcher, shader cache, mods, saves), and **Check for updates**.
+- **EXE Mod Installer Tracking & Smarter Discovery**: Support importing and running `.exe` mod installers with before/after mods-folder snapshots, automatic mod identification and local version detection, and improved launcher/mod discovery.
+- **Timeline Hover Scrubbing**: Hover-scrub video clips directly on the timeline with live preview monitor seeking.
+
 ## 1.3.0
 
 - **NLE Timeline Workspace & Resizable Panels**: Reorganized the Projects & Timeline editor into a 2-column upper split (**Project Bin** | **Timeline Preview**), a dedicated middle toolbar strip (**Overlay Options / Editing Tools / Export**), and a full-width **Editing Timeline** below—with draggable horizontal and vertical panel splitters (double-click to reset, saved across reloads) and container-scaled video preview.

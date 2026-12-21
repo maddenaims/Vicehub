@@ -1,0 +1,495 @@
+/* Launcher release checker, patch notes viewer, ZIP-over-folder updater, and Options menu for Vicehub */
+(function(){
+  const css = `
+    .launcher-grid .card{overflow:visible!important}
+    .launcher-grid .card.lu-menu-open{z-index:30}
+    .lu-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;padding:9px 12px;border-radius:9px;border:1px solid rgba(189,237,148,.38);background:#202b1e;font-size:12px}
+    .lu-bar.ok{border-color:var(--line);background:#151a20;color:var(--muted)}
+    .lu-bar.err{border-color:#6d3a3a;background:#291a1c;color:#f2a6a6}
+    .lu-bar strong{color:var(--accent);font-weight:650}
+    .lu-bar.ok strong{color:var(--text)}
+    .lu-bar .lu-spacer{flex:1}
+    .lu-btn{padding:5px 10px;font-size:12px;border-radius:7px}
+    .lu-upd-wrap{display:inline-flex;align-items:center;gap:6px}
+    .lu-info{position:relative;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;border:1px solid var(--muted);color:var(--muted);font:600 12px/1 'Segoe UI',sans-serif;cursor:help;user-select:none;flex-shrink:0;transition:border-color .15s ease,color .15s ease,background-color .15s ease}
+    .lu-info:hover,.lu-info:focus{border-color:var(--accent);color:var(--accent);background:rgba(189,237,148,.1);outline:none}
+    .lu-tip{position:absolute;bottom:calc(100% + 9px);right:-8px;width:275px;padding:10px 12px;border-radius:9px;background:#10141a;border:1px solid rgba(189,237,148,.42);color:var(--text);font:400 12px/1.45 'Segoe UI',sans-serif;box-shadow:0 12px 28px rgba(0,0,0,.55);opacity:0;visibility:hidden;transform:translateY(4px);transition:opacity .16s ease,transform .16s ease,visibility .16s ease;pointer-events:none;z-index:50;text-align:left}
+    .lu-tip::after{content:'';position:absolute;top:100%;right:13px;border:6px solid transparent;border-top-color:rgba(189,237,148,.42)}
+    .lu-info:hover .lu-tip,.lu-info:focus .lu-tip{opacity:1;visibility:visible;transform:none}
+    .lu-notes-box{background:#10141a;border:1px solid var(--line);border-radius:10px;padding:16px 20px;max-height:420px;overflow:auto;font-size:13.5px;line-height:1.6;color:var(--text);margin:12px 0;word-break:break-word}
+    .lu-notes-box > :first-child{margin-top:0}
+    .lu-notes-box > :last-child{margin-bottom:0}
+    .lu-notes-box h1,.lu-notes-box h2,.lu-notes-box h3,.lu-notes-box h4{margin:16px 0 8px;color:#fff;font-weight:650;line-height:1.3}
+    .lu-notes-box h1{font-size:17px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+    .lu-notes-box h2{font-size:15.5px;padding-bottom:4px;border-bottom:1px solid rgba(255,255,255,.08);color:var(--accent)}
+    .lu-notes-box h3{font-size:14px;color:var(--accent)}
+    .lu-notes-box h4{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em}
+    .lu-notes-box p{margin:8px 0}
+    .lu-notes-box ul,.lu-notes-box ol{margin:8px 0;padding-left:22px}
+    .lu-notes-box li{margin:4px 0}
+    .lu-notes-box li > ul,.lu-notes-box li > ol{margin:4px 0}
+    .lu-notes-box code{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.09);padding:1px 5px;border-radius:5px;font-family:Consolas,'Cascadia Code',monospace;font-size:12px;color:#d9f7be}
+    .lu-notes-box pre{background:#0b0e13;border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow-x:auto;margin:10px 0}
+    .lu-notes-box pre code{background:none;border:0;padding:0;color:var(--text);font-size:12px;line-height:1.5}
+    .lu-notes-box blockquote{margin:10px 0;padding:6px 12px;border-left:3px solid var(--accent);background:rgba(189,237,148,.06);border-radius:0 6px 6px 0;color:var(--muted)}
+    .lu-notes-box hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+    .lu-notes-box a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+    .lu-notes-box a:hover{opacity:.85}
+    .lu-notes-box strong{color:#fff;font-weight:650}
+    .lu-notes-box del{color:var(--muted)}
+    .lu-chk{display:inline-block;margin-right:6px;font-weight:700;color:var(--accent)}
+    .lu-chk.off{color:var(--muted)}
+    .lu-meta{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-size:12px;color:var(--muted);margin-bottom:10px}
+    .lu-pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;background:#22311f;color:var(--accent);border:1px solid #44613b}
+    .lu-pill.pre{background:#3a2d18;color:#ffd073;border-color:#705524}
+    .launcher-grid .body .lu-bar{grid-column:1}
+    .lu-menu-wrap{position:relative;display:inline-flex}
+    .lu-menu{position:absolute;top:calc(100% + 6px);right:0;min-width:228px;padding:6px;border-radius:10px;background:#13171e;border:1px solid var(--line);box-shadow:0 14px 34px rgba(0,0,0,.62);display:none;flex-direction:column;gap:2px;z-index:60}
+    .lu-menu.open{display:flex}
+    .lu-menu button{width:100%;text-align:left;background:transparent;border:0;border-radius:7px;padding:8px 10px;font-size:12.5px;color:var(--text);display:flex;align-items:center;justify-content:space-between;gap:10px;cursor:pointer;font-weight:500}
+    .lu-menu button:hover:not(:disabled){background:rgba(189,237,148,.12);color:var(--accent)}
+    .lu-menu button.warn:hover:not(:disabled){background:rgba(255,208,115,.12);color:#ffd073}
+    .lu-menu .lu-sep{height:1px;background:var(--line);margin:4px 6px}
+    .lu-menu .lu-k{color:var(--muted);font-size:11px}
+  `;
+  const st = document.createElement('style');
+  st.textContent = css;
+  document.head.appendChild(st);
+
+  const INFO_TEXT = 'Clicking Update will simply extract the updated ZIP over the current launcher folder. Some updates may need to be updated by other means, so check patch notes.';
+
+  const modalWrap = document.createElement('div');
+  modalWrap.innerHTML = `<dialog id="luPatchModal" style="width:min(720px,92vw)"><div id="luPatchModalBody"></div></dialog>`;
+  document.body.appendChild(modalWrap);
+
+  const lu = {
+    checking: false,
+    updatingId: '',
+    autoChecked: false,
+    busyOpt: '',
+  };
+
+  function infoCircleHtml(){
+    return `<span class="lu-info" tabindex="0" aria-label="${esc(INFO_TEXT)}">i<span class="lu-tip">${esc(INFO_TEXT)}</span></span>`;
+  }
+
+  function closeMenus(){
+    document.querySelectorAll('.lu-menu.open').forEach(m => m.classList.remove('open'));
+    document.querySelectorAll('.launcher-grid .card.lu-menu-open').forEach(c => c.classList.remove('lu-menu-open'));
+  }
+
+  async function luPost(action, body={}){
+    const r = await fetch('/api/' + action, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json', 'X-Hub-Token': state.token},
+      body: JSON.stringify(body),
+    });
+    const d = await r.json();
+    if(!r.ok) throw Error(d.error || 'Request failed');
+    return d;
+  }
+
+  async function checkUpdates(profileId=''){
+    if(lu.checking) return;
+    lu.checking = true;
+    render();
+    try{
+      const data = await luPost('launcher-check-updates', profileId ? {id: profileId} : {});
+      state = data;
+      render();
+      const count = (state.profiles || []).filter(p => p.releaseStatus && p.releaseStatus.hasUpdate).length;
+      if(profileId){
+        const p = (state.profiles || []).find(x => x.id === profileId);
+        const st = p?.releaseStatus;
+        if(st?.error) toast(st.error);
+        else if(st?.hasUpdate) toast(`New release available for ${p.name}: ${st.latestTag}`);
+        else toast(`${p?.name || 'Launcher'} is up to date.`);
+      }else{
+        toast(count ? `${count} launcher update${count===1?'':'s'} available.` : 'All tracked launchers are up to date.');
+      }
+    }catch(e){
+      toast(e.message);
+    }finally{
+      lu.checking = false;
+      render();
+    }
+  }
+
+  async function runUpdate(profileId, assetName=''){
+    if(lu.updatingId) return;
+    lu.updatingId = profileId;
+    render();
+    const dlg = $('#luPatchModal');
+    if(dlg?.open) dlg.close();
+    try{
+      const data = await luPost('launcher-update', {id: profileId, asset: assetName});
+      const res = data.launcherUpdate || {};
+      state = data;
+      render();
+      toast(`Updated ${res.profile || 'launcher'} to ${res.tag || 'latest'} (${res.extracted || 0} files extracted).`);
+    }catch(e){
+      toast(e.message);
+    }finally{
+      lu.updatingId = '';
+      render();
+    }
+  }
+
+  async function runOption(profileId, opt){
+    closeMenus();
+    if(lu.busyOpt) return;
+    if(opt === 'check-update'){
+      await checkUpdates(profileId);
+      return;
+    }
+    if(opt === 'launch-ui'){
+      try{
+        await api('launch', {id: profileId});
+      }catch(e){ toast(e.message); }
+      return;
+    }
+    if(opt === 'clear-cache' || opt === 'clear-logs'){
+      lu.busyOpt = opt + ':' + profileId;
+      try{
+        const endpoint = opt === 'clear-cache' ? 'launcher-clear-cache' : 'launcher-clear-logs';
+        const data = await luPost(endpoint, {id: profileId});
+        const info = data.launcherOption || {};
+        state = data;
+        render();
+        toast(info.message || 'Done.');
+      }catch(e){
+        toast(e.message);
+      }finally{
+        lu.busyOpt = '';
+      }
+      return;
+    }
+    if(opt.startsWith('open-')){
+      const kind = opt.slice(5);
+      try{
+        await luPost('launcher-open-folder', {id: profileId, kind});
+      }catch(e){
+        toast(e.message);
+      }
+    }
+  }
+
+  function safeLink(url){
+    const u = String(url || '').trim();
+    return /^https?:\/\//i.test(u) ? u : '';
+  }
+
+  function renderInlineMd(raw){
+    const codeSlots = [];
+    let s = esc(raw).replace(/`([^`]+)`/g, (_, code) => {
+      const idx = codeSlots.length;
+      codeSlots.push('<code>' + code + '</code>');
+      return '\x00C' + idx + '\x00';
+    });
+    const linkSlots = [];
+    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+      const href = safeLink(url);
+      if(!href) return label;
+      const idx = linkSlots.length;
+      linkSlots.push(`<a href="${href}" target="_blank" rel="noopener">${label}</a>`);
+      return '\x00L' + idx + '\x00';
+    });
+    s = s.replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, (_, pre, url) => {
+      const clean = url.replace(/[.,;:!?]+$/, '');
+      const trail = url.slice(clean.length);
+      const idx = linkSlots.length;
+      linkSlots.push(`<a href="${clean}" target="_blank" rel="noopener">${clean}</a>`);
+      return pre + '\x00L' + idx + '\x00' + trail;
+    });
+    s = s.replace(/\*\*\*([^*]+)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+    s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+    s = s.replace(/(^|[^*])\*([^\s*][^*]*?[^\s*]|[^\s*])\*(?!\*)/g, '$1<em>$2</em>');
+    s = s.replace(/\x00L(\d+)\x00/g, (_, i) => linkSlots[Number(i)]);
+    s = s.replace(/\x00C(\d+)\x00/g, (_, i) => codeSlots[Number(i)]);
+    return s;
+  }
+
+  function renderMarkdown(md){
+    const src = String(md || '').replace(/\r\n?/g, '\n').trim();
+    if(!src) return '<p>No patch notes were included with this release.</p>';
+    const lines = src.split('\n');
+    const out = [];
+    let i = 0;
+    while(i < lines.length){
+      const line = lines[i];
+      const trimmed = line.trim();
+      if(!trimmed){ i++; continue; }
+      if(/^```/.test(trimmed)){
+        i++;
+        const code = [];
+        while(i < lines.length && !/^```/.test(lines[i].trim())){
+          code.push(lines[i]);
+          i++;
+        }
+        if(i < lines.length) i++;
+        out.push('<pre><code>' + esc(code.join('\n')) + '</code></pre>');
+        continue;
+      }
+      if(/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)){
+        out.push('<hr>');
+        i++;
+        continue;
+      }
+      const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+      if(hMatch){
+        const lvl = hMatch[1].length;
+        out.push(`<h${lvl}>${renderInlineMd(hMatch[2].replace(/\s+#+$/, ''))}</h${lvl}>`);
+        i++;
+        continue;
+      }
+      if(/^>\s?/.test(trimmed)){
+        const q = [];
+        while(i < lines.length && /^>\s?/.test(lines[i].trim())){
+          q.push(lines[i].trim().replace(/^>\s?/, ''));
+          i++;
+        }
+        out.push('<blockquote>' + q.map(renderInlineMd).join('<br>') + '</blockquote>');
+        continue;
+      }
+      if(/^\s*[-*+]\s+/.test(line)){
+        const items = [];
+        while(i < lines.length && /^\s*[-*+]\s+/.test(lines[i])){
+          let txt = lines[i].replace(/^\s*[-*+]\s+/, '');
+          const chk = txt.match(/^\[([ xX])\]\s+(.*)$/);
+          if(chk){
+            const done = chk[1].toLowerCase() === 'x';
+            txt = `<span class="lu-chk ${done?'':'off'}">${done?'☑':'☐'}</span>` + renderInlineMd(chk[2]);
+          }else{
+            txt = renderInlineMd(txt);
+          }
+          items.push('<li>' + txt + '</li>');
+          i++;
+        }
+        out.push('<ul>' + items.join('') + '</ul>');
+        continue;
+      }
+      if(/^\s*\d+\.\s+/.test(line)){
+        const items = [];
+        while(i < lines.length && /^\s*\d+\.\s+/.test(lines[i])){
+          items.push('<li>' + renderInlineMd(lines[i].replace(/^\s*\d+\.\s+/, '')) + '</li>');
+          i++;
+        }
+        out.push('<ol>' + items.join('') + '</ol>');
+        continue;
+      }
+      const para = [];
+      while(i < lines.length){
+        const t = lines[i].trim();
+        if(!t || /^```/.test(t) || /^(#{1,4})\s+/.test(t) || /^(-{3,}|\*{3,}|_{3,})$/.test(t) || /^>\s?/.test(t) || /^\s*[-*+]\s+/.test(lines[i]) || /^\s*\d+\.\s+/.test(lines[i])) break;
+        para.push(renderInlineMd(lines[i]));
+        i++;
+      }
+      out.push('<p>' + para.join('<br>') + '</p>');
+    }
+    return out.join('');
+  }
+
+  function openPatchNotes(profileId){
+    const p = (state.profiles || []).find(x => x.id === profileId);
+    if(!p || !p.releaseStatus) return;
+    const rs = p.releaseStatus;
+    const zips = rs.zipAssets || [];
+    const defName = rs.defaultZip?.name || (zips[0]?.name || '');
+    const assetPicker = zips.length > 1
+      ? `<label style="margin:10px 0 5px">Release ZIP to extract</label><select id="luModalAsset">${zips.map(z => `<option value="${esc(z.name)}" ${z.name===defName?'selected':''}>${esc(z.name)} (${(z.size/1024/1024).toFixed(1)} MB)</option>`).join('')}</select>`
+      : (defName ? `<div class="small" style="margin-bottom:8px">ZIP asset: <code>${esc(defName)}</code>${rs.defaultZip?.size ? ' (' + (rs.defaultZip.size/1024/1024).toFixed(1) + ' MB)' : ''}</div>` : '<div class="notice" style="margin:8px 0">This release has no .zip asset. Follow the patch notes or open the release page to update manually.</div>');
+
+    const body = $('#luPatchModalBody');
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+        <div>
+          <h2 style="margin:0 0 6px">${esc(p.name)} · ${esc(rs.latestName || rs.latestTag || 'Release')}</h2>
+          <div class="lu-meta">
+            <span class="lu-pill ${rs.prerelease?'pre':''}">${esc(rs.latestTag || '')}${rs.prerelease?' (pre-release)':''}</span>
+            ${rs.installedVersion ? `<span>Installed: ${esc(rs.installedVersion)}</span>` : '<span>Installed version not set</span>'}
+            ${rs.publishedAt ? `<span>Published ${esc(rs.publishedAt.slice(0,10))}</span>` : ''}
+          </div>
+        </div>
+        ${rs.htmlUrl ? `<a href="${esc(rs.htmlUrl)}" target="_blank" rel="noopener"><button type="button" class="lu-btn">Open release ↗</button></a>` : ''}
+      </div>
+      <div class="lu-notes-box">${renderMarkdown(rs.body)}</div>
+      ${assetPicker}
+      <div class="actions" style="align-items:center">
+        ${rs.hasUpdate ? `<button type="button" data-lu-mark="${esc(p.id)}">Mark as current</button>` : ''}
+        <button type="button" onclick="document.getElementById('luPatchModal').close()">Close</button>
+        ${defName ? `<span class="lu-upd-wrap"><button type="button" class="primary" data-lu-modal-update="${esc(p.id)}" ${lu.updatingId===p.id?'disabled':''}>${lu.updatingId===p.id?'Updating…':'Update'}</button>${infoCircleHtml()}</span>` : ''}
+      </div>
+    `;
+    $('#luPatchModal').showModal();
+  }
+
+  function buildOptionsMenu(p){
+    const wrap = document.createElement('span');
+    wrap.className = 'lu-menu-wrap';
+    wrap.innerHTML = `
+      <button type="button" data-lu-menu-toggle="${esc(p.id)}" aria-haspopup="menu" aria-expanded="false">Options ▾</button>
+      <div class="lu-menu" role="menu" data-lu-menu="${esc(p.id)}">
+        <button type="button" role="menuitem" data-lu-opt="launch-ui" data-id="${esc(p.id)}"><span>Open launcher UI</span><span class="lu-k">↗</span></button>
+        <div class="lu-sep"></div>
+        <button type="button" role="menuitem" class="warn" data-lu-opt="clear-cache" data-id="${esc(p.id)}"><span>Clear shader cache</span><span class="lu-k">🧹</span></button>
+        <button type="button" role="menuitem" class="warn" data-lu-opt="clear-logs" data-id="${esc(p.id)}"><span>Clear runner logs</span><span class="lu-k">🧹</span></button>
+        <div class="lu-sep"></div>
+        <button type="button" role="menuitem" data-lu-opt="open-root" data-id="${esc(p.id)}"><span>Open launcher folder</span><span class="lu-k">↗</span></button>
+        <button type="button" role="menuitem" data-lu-opt="open-cache" data-id="${esc(p.id)}"><span>Open shader cache folder</span><span class="lu-k">↗</span></button>
+        ${p.mods ? `<button type="button" role="menuitem" data-lu-opt="open-mods" data-id="${esc(p.id)}"><span>Open mods folder</span><span class="lu-k">↗</span></button>` : ''}
+        ${p.saves ? `<button type="button" role="menuitem" data-lu-opt="open-saves" data-id="${esc(p.id)}"><span>Open saves folder</span><span class="lu-k">↗</span></button>` : ''}
+        ${p.releaseUrl ? `<div class="lu-sep"></div><button type="button" role="menuitem" data-lu-opt="check-update" data-id="${esc(p.id)}"><span>Check for updates</span><span class="lu-k">↻</span></button>` : ''}
+      </div>
+    `;
+    return wrap;
+  }
+
+  window.renderLauncherUpdates = function(){
+    if(page !== 'launchers' || !state) return;
+    const profiles = state.profiles || [];
+    const tracked = profiles.filter(p => p.releaseUrl);
+
+    // Add "Check for updates" button next to Find launchers
+    const findBtn = $('#findLaunchers');
+    if(findBtn && tracked.length && !$('#luCheckAll')){
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'display:flex;gap:8px;align-items:center';
+      findBtn.parentNode.insertBefore(wrap, findBtn);
+      const chk = document.createElement('button');
+      chk.id = 'luCheckAll';
+      chk.textContent = lu.checking ? 'Checking updates…' : 'Check for updates ↻';
+      chk.disabled = lu.checking;
+      wrap.appendChild(chk);
+      wrap.appendChild(findBtn);
+    }
+
+    // Enhance every launcher card with Options menu + optional release update bar
+    const cards = document.querySelectorAll('.launcher-grid .card');
+    cards.forEach((card, idx) => {
+      const p = profiles[idx];
+      if(!p) return;
+
+      // Inject Options ▾ menu right after Play ▶
+      const actions = card.querySelector('.actions');
+      if(actions && !actions.querySelector('.lu-menu-wrap')){
+        const playBtn = actions.querySelector('[data-action="launch"]');
+        const menuWrap = buildOptionsMenu(p);
+        if(playBtn && playBtn.nextSibling){
+          actions.insertBefore(menuWrap, playBtn.nextSibling);
+        }else{
+          actions.appendChild(menuWrap);
+        }
+      }
+
+      if(!p.releaseUrl) return;
+      const body = card.querySelector('.body');
+      if(!body) return;
+      const rs = p.releaseStatus;
+      const bar = document.createElement('div');
+      const isUpdating = lu.updatingId === p.id;
+
+      if(!rs){
+        bar.className = 'lu-bar ok';
+        bar.innerHTML = `<span>Release link configured</span><span class="lu-spacer"></span><button type="button" class="lu-btn" data-lu-check="${esc(p.id)}" ${lu.checking?'disabled':''}>Check now</button>`;
+      }else if(rs.error){
+        bar.className = 'lu-bar err';
+        bar.innerHTML = `<span>Update check failed: ${esc(rs.error)}</span><span class="lu-spacer"></span><button type="button" class="lu-btn" data-lu-check="${esc(p.id)}" ${lu.checking?'disabled':''}>Retry</button>`;
+      }else if(rs.hasUpdate){
+        bar.className = 'lu-bar';
+        const verStr = rs.installedVersion ? `${esc(rs.installedVersion)} → ${esc(rs.latestTag)}` : esc(rs.latestTag);
+        const hasZip = Boolean(rs.defaultZip && rs.defaultZip.url);
+        bar.innerHTML = `
+          <strong>✦ New release: ${verStr}</strong>
+          <span class="lu-spacer"></span>
+          <button type="button" class="lu-btn" data-lu-notes="${esc(p.id)}">Patch notes</button>
+          ${hasZip ? `<span class="lu-upd-wrap"><button type="button" class="primary lu-btn" data-lu-update="${esc(p.id)}" ${isUpdating?'disabled':''}>${isUpdating?'Updating…':'Update'}</button>${infoCircleHtml()}</span>` : ''}
+        `;
+      }else{
+        bar.className = 'lu-bar ok';
+        bar.innerHTML = `
+          <span>✓ Up to date · <strong>${esc(rs.latestTag || rs.installedVersion || '')}</strong></span>
+          <span class="lu-spacer"></span>
+          <button type="button" class="lu-btn" data-lu-notes="${esc(p.id)}">Patch notes</button>
+          <button type="button" class="lu-btn" data-lu-check="${esc(p.id)}" ${lu.checking?'disabled':''}>↻</button>
+        `;
+      }
+      body.appendChild(bar);
+    });
+
+    // Quiet initial auto-check once per session if any tracked launcher hasn't been checked yet
+    if(!lu.autoChecked && tracked.some(p => !p.releaseStatus)){
+      lu.autoChecked = true;
+      checkUpdates('');
+    }
+  };
+
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape') closeMenus();
+  });
+
+  document.addEventListener('click', async e => {
+    const toggle = e.target.closest('[data-lu-menu-toggle]');
+    if(toggle){
+      e.stopPropagation();
+      const id = toggle.dataset.luMenuToggle;
+      const wrap = toggle.closest('.lu-menu-wrap');
+      const menu = wrap?.querySelector('.lu-menu');
+      const card = toggle.closest('.card');
+      const wasOpen = menu?.classList.contains('open');
+      closeMenus();
+      if(!wasOpen && menu){
+        menu.classList.add('open');
+        toggle.setAttribute('aria-expanded', 'true');
+        if(card) card.classList.add('lu-menu-open');
+      }
+      return;
+    }
+
+    const optBtn = e.target.closest('[data-lu-opt]');
+    if(optBtn){
+      e.stopPropagation();
+      await runOption(optBtn.dataset.id, optBtn.dataset.luOpt);
+      return;
+    }
+
+    if(!e.target.closest('.lu-menu-wrap')){
+      closeMenus();
+    }
+
+    const b = e.target.closest('button');
+    if(!b) return;
+    if(b.id === 'luCheckAll'){
+      await checkUpdates('');
+      return;
+    }
+    if(b.dataset.luCheck){
+      await checkUpdates(b.dataset.luCheck);
+      return;
+    }
+    if(b.dataset.luNotes){
+      openPatchNotes(b.dataset.luNotes);
+      return;
+    }
+    if(b.dataset.luUpdate){
+      await runUpdate(b.dataset.luUpdate, '');
+      return;
+    }
+    if(b.dataset.luModalUpdate){
+      const assetSel = $('#luModalAsset');
+      await runUpdate(b.dataset.luModalUpdate, assetSel ? assetSel.value : '');
+      return;
+    }
+    if(b.dataset.luMark){
+      try{
+        const data = await luPost('launcher-mark-current', {id: b.dataset.luMark});
+        state = data;
+        $('#luPatchModal')?.close();
+        render();
+        toast('Marked as current version.');
+      }catch(err){ toast(err.message); }
+      return;
+    }
+  });
+})();

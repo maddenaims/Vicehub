@@ -240,8 +240,29 @@ body.has-export-dock #toast{bottom:auto;top:24px;z-index:70}
 .tl-stage-ov img{display:block;width:100%;height:auto;pointer-events:none}
 .tl-stage-ov-resize{position:absolute;right:-5px;bottom:-5px;width:12px;height:12px;border-radius:3px;background:#d8bfff;border:2px solid #16131c;cursor:nwse-resize;opacity:0;transition:opacity .12s}
 .tl-stage-ov:hover .tl-stage-ov-resize,.tl-stage-ov.sel .tl-stage-ov-resize{opacity:1}
-.tl-block-top{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
-.tl-fx-btn{padding:1px 6px!important;font-size:10px!important;line-height:1.4;border-radius:4px!important;background:rgba(15,20,16,.72)!important;border:1px solid rgba(189,237,148,.35)!important;color:#d6f2be!important;white-space:nowrap;flex-shrink:0}
+.tl-block-top{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.tl-block-title,.tl-block-sub{position:relative;z-index:2;text-shadow:0 1px 3px rgba(0,0,0,.92)}
+.tl-block-strip{position:absolute;inset:0;z-index:0;background-size:auto 100%;background-repeat:repeat-x;background-position:left center;opacity:.52;pointer-events:none;transition:opacity .2s ease}
+.tl-block-strip:after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(12,16,13,.76) 0%,rgba(12,16,13,.38) 48%,rgba(12,16,13,.82) 100%)}
+.tl-block:hover .tl-block-strip{opacity:.76}
+.tl-block.sel .tl-block-strip{opacity:.72}
+.tl-bin-thumb{position:relative;aspect-ratio:16/9;border-radius:7px;overflow:hidden;background:linear-gradient(135deg,#171c24,#0d1016);border:1px solid rgba(255,255,255,.10);display:flex;align-items:center;justify-content:center;user-select:none}
+.tl-bin-thumb img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none;transition:transform .25s ease}
+.tl-clip-card:hover .tl-bin-thumb img{transform:scale(1.03)}
+.tl-bin-thumb-ph{position:absolute;font-size:20px;opacity:.22;pointer-events:none}
+.tl-bin-thumb-dur{position:absolute;right:5px;bottom:5px;z-index:3;padding:1px 5px;border-radius:4px;background:rgba(8,10,14,.84);color:#f3f6f8;font:600 10px Consolas,monospace;pointer-events:none}
+.strip-preview{position:absolute;inset:0;z-index:2;background-size:1600% 100%;background-repeat:no-repeat;background-position:0% 0%;opacity:0;transition:opacity .12s ease;pointer-events:none}
+.scrubbing .strip-preview{opacity:1}
+.strip-cursor{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;z-index:4;background:rgba(189,237,148,.92);box-shadow:0 0 6px rgba(189,237,148,.85);opacity:0;pointer-events:none;transition:opacity .12s ease}
+.scrubbing .strip-cursor{opacity:1}
+.strip-time{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);z-index:5;padding:1px 6px;border-radius:4px;background:rgba(8,10,14,.9);border:1px solid rgba(189,237,148,.45);color:#e9fad8;font:600 10px Consolas,monospace;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .12s ease}
+.scrubbing .strip-time.show{opacity:1}
+.strip-bar{position:absolute;left:0;right:0;bottom:0;height:3px;z-index:4;background:rgba(0,0,0,.5);opacity:0;transition:opacity .12s ease;pointer-events:none}
+.scrubbing .strip-bar{opacity:1}
+.strip-bar>span{display:block;height:100%;width:0%;background:var(--accent,#bded94);box-shadow:0 0 8px rgba(189,237,148,.75)}
+.tl-hover-scrub{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:rgba(123,216,255,.95);box-shadow:0 0 8px rgba(123,216,255,.85);pointer-events:none;z-index:6;display:none}
+.tl-hover-scrub-tag{position:absolute;top:-20px;left:50%;transform:translateX(-50%);padding:1px 6px;border-radius:4px;background:rgba(11,16,22,.94);border:1px solid rgba(123,216,255,.55);color:#d8f4ff;font:600 10px Consolas,monospace;white-space:nowrap;pointer-events:none}
+.tl-fx-btn{padding:1px 6px!important;font-size:10px!important;line-height:1.4;border-radius:4px!important;background:rgba(15,20,16,.78)!important;border:1px solid rgba(189,237,148,.38)!important;color:#d6f2be!important;white-space:nowrap;flex-shrink:0}
 .tl-fx-btn:hover,.tl-fx-btn.has-fx{background:rgba(189,237,148,.24)!important;border-color:var(--accent)!important;color:#fff!important}
 .tl-fx-drawer{padding:10px 12px;border-radius:8px;border:1px solid var(--tl-glass-border);background:rgba(0,0,0,.22);display:grid;gap:9px}
 .tl-fx-slider-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
@@ -698,11 +719,20 @@ function renderProjectsView(){
         <div class="tl-bin-scroll">
           ${proj.clips.length?proj.clips.map(c=>`
             <div class="tl-clip-card" draggable="true" data-binclip="${c.id}">
+              <div class="tl-bin-thumb" data-strip="/strip/${c.id}" data-dur="${(c.duration||0).toFixed(2)}" title="Move mouse across thumbnail to scrub frames">
+                <span class="tl-bin-thumb-ph">🎬</span>
+                <img loading="lazy" draggable="false" src="/thumb/${c.id}" alt="" onerror="this.style.display='none'">
+                <div class="strip-preview"></div>
+                <div class="strip-cursor"></div>
+                <div class="strip-time"></div>
+                <div class="strip-bar"><span></span></div>
+                <span class="tl-bin-thumb-dur">${recClock(c.duration)}</span>
+              </div>
               <div class="tl-clip-head">
                 <div class="tl-clip-name">${esc(c.name)}</div>
                 <span class="tl-fps-pill ${c.fpsAvg==null?'none':''}">${c.fpsAvg!=null?`${c.fpsAvg} FPS${c.fpsP1!=null?' · 1% '+c.fpsP1:''}`:'No FPS'}</span>
               </div>
-              <div class="small">${recClock(c.duration)} · ${recSize(c.size)}${c.base?` · Base ${c.base.avg} FPS`:''}</div>
+              <div class="small">${recSize(c.size)}${c.base?` · Base ${c.base.avg} FPS`:''}</div>
               ${c.fpsSeries&&c.fpsSeries.length>=2?`<div style="height:24px">${recSpark(c.fpsSeries)}</div>`:''}
               <div class="tl-clip-actions">
                 <button class="primary" data-tladdclip="${c.id}">+ Timeline</button>
@@ -856,6 +886,7 @@ function renderProjectsView(){
                 const transBadge=(idx>0&&it.transition&&it.transition!=='none')?`<span class="tl-trans-tag">${esc(TL_TRANS_LABELS[it.transition]||it.transition)} ${it.transitionDuration}s</span>`:'';
                 const hasFx=(it.volume!=null&&Math.abs(it.volume-1)>0.01)||(it.fadeIn||0)>0||(it.fadeOut||0)>0;
                 return `<div class="tl-block ${tlSelTrack==='v1'&&tlSelItemId===it.id?'sel':''}" draggable="true" data-tlitem="${it.id}" data-tlidx="${idx}" style="left:${leftPct.toFixed(4)}%;width:calc(${wPct.toFixed(4)}% - 2px)" title="${esc(cl?.name||'Clip')} (${recClock(it.duration)}) · ${fpsTag}">
+                  <div class="tl-block-strip" style="background-image:url('/strip/${it.clipId}')"></div>
                   <div class="tl-block-top">
                     <div class="tl-block-title">${transBadge}${idx+1}. ${esc(cl?.name||'Clip')}</div>
                     <button type="button" class="tl-fx-btn ${hasFx?'has-fx':''}" data-tlclipfx="${it.id}" title="Volume &amp; audio fade in/out">✦ Clip effects</button>
@@ -2211,3 +2242,182 @@ document.addEventListener('drop',async e=>{
   }
   tlDrag={kind:null,itemIdx:-1,clipId:null,mediaId:null,audioId:null};
 });
+
+// Interactive 16-frame mouse hover-scrubbing for Project Bin & Recordings thumbnails ([data-strip])
+(function(){
+  const FRAMES=16;
+  const loadedStrips=new Set();
+  let activeEl=null,lastClientX=0;
+  function stopPreview(el){
+    const target=el||activeEl;
+    if(target){
+      target.classList.remove('scrubbing');
+      const tm=target.querySelector('.strip-time');
+      if(tm)tm.classList.remove('show');
+    }
+    if(!el||el===activeEl)activeEl=null;
+  }
+  function scrubAt(el,clientX){
+    const prev=el.querySelector('.strip-preview');
+    if(!prev)return;
+    const r=el.getBoundingClientRect();
+    if(r.width<=0)return;
+    const frac=Math.max(0,Math.min(1,(clientX-r.left)/r.width));
+    const idx=Math.min(FRAMES-1,Math.floor(frac*FRAMES));
+    const posPct=(idx/(FRAMES-1))*100;
+    prev.style.backgroundPosition=posPct.toFixed(3)+'% 0%';
+    const bar=el.querySelector('.strip-bar>span');
+    if(bar)bar.style.width=(frac*100).toFixed(2)+'%';
+    const cur=el.querySelector('.strip-cursor');
+    if(cur)cur.style.left=(frac*100).toFixed(2)+'%';
+    const tm=el.querySelector('.strip-time');
+    const dur=parseFloat(el.dataset.dur||'0');
+    if(tm&&dur>0){
+      const sec=frac*dur;
+      tm.textContent=(typeof recClock==='function'?recClock(sec):Math.round(sec)+'s');
+      tm.style.left=Math.max(18,Math.min(82,frac*100)).toFixed(1)+'%';
+      tm.classList.add('show');
+    }
+  }
+  function startPreview(el,clientX){
+    const url=el.dataset.strip;
+    if(!url)return;
+    stopPreview();
+    activeEl=el;
+    lastClientX=clientX;
+    const activate=()=>{
+      if(activeEl!==el||!el.isConnected)return;
+      const prev=el.querySelector('.strip-preview');
+      if(!prev)return;
+      prev.style.backgroundImage=`url("${url}")`;
+      el.classList.add('scrubbing');
+      scrubAt(el,lastClientX);
+    };
+    if(loadedStrips.has(url)){activate();return;}
+    const img=new Image();
+    img.onload=()=>{loadedStrips.add(url);activate();};
+    img.src=url;
+  }
+  document.addEventListener('mouseover',e=>{
+    const el=e.target.closest('[data-strip]');
+    if(!el||el===activeEl)return;
+    startPreview(el,e.clientX);
+  });
+  document.addEventListener('mousemove',e=>{
+    if(!activeEl)return;
+    const el=e.target.closest('[data-strip]');
+    if(el!==activeEl){stopPreview(activeEl);if(el)startPreview(el,e.clientX);return;}
+    lastClientX=e.clientX;
+    if(activeEl.classList.contains('scrubbing'))scrubAt(activeEl,e.clientX);
+  });
+  document.addEventListener('mouseout',e=>{
+    if(!activeEl)return;
+    const to=e.relatedTarget;
+    if(to&&activeEl.contains(to))return;
+    stopPreview(activeEl);
+  });
+  document.addEventListener('dragstart',()=>stopPreview());
+})();
+
+// Timeline Track V1 live hover-scrubbing: moving across any V1 clip previews that exact frame in the monitor
+(function(){
+  let hovering=false,hoverClipId=null,lastSeekAt=0,pendingSeek=null,seekTimer=0;
+  function getScrubLine(lane){
+    let line=lane.querySelector('.tl-hover-scrub');
+    if(!line){
+      line=document.createElement('div');
+      line.className='tl-hover-scrub';
+      line.innerHTML='<span class="tl-hover-scrub-tag"></span>';
+      lane.appendChild(line);
+    }
+    return line;
+  }
+  function applyMonitorSeek(clipId,localTime){
+    const v=$('#tlVideo');
+    if(!v||tlPlay.playing)return;
+    const src='/media/'+clipId;
+    const currentSrc=v.getAttribute('src')||'';
+    if(hoverClipId!==clipId||!currentSrc.endsWith(src)){
+      hoverClipId=clipId;
+      v.src=src;
+      v.addEventListener('loadedmetadata',function onMeta(){
+        v.removeEventListener('loadedmetadata',onMeta);
+        if(!hovering||tlPlay.playing||hoverClipId!==clipId)return;
+        try{v.currentTime=localTime}catch(err){}
+      });
+    }else if(v.readyState>=1){
+      try{v.currentTime=localTime}catch(err){}
+    }
+  }
+  function scheduleSeek(clipId,localTime){
+    pendingSeek={clipId,localTime};
+    const now=performance.now();
+    const elapsed=now-lastSeekAt;
+    if(elapsed>=55){
+      lastSeekAt=now;
+      const p=pendingSeek;pendingSeek=null;
+      applyMonitorSeek(p.clipId,p.localTime);
+    }else if(!seekTimer){
+      seekTimer=setTimeout(()=>{
+        seekTimer=0;
+        if(!hovering||!pendingSeek)return;
+        lastSeekAt=performance.now();
+        const p=pendingSeek;pendingSeek=null;
+        applyMonitorSeek(p.clipId,p.localTime);
+      },55-elapsed);
+    }
+  }
+  function endTimelineHover(restoreMonitor){
+    if(!hovering)return;
+    hovering=false;
+    hoverClipId=null;
+    pendingSeek=null;
+    if(seekTimer){clearTimeout(seekTimer);seekTimer=0;}
+    document.querySelectorAll('.tl-hover-scrub').forEach(el=>{el.style.display='none'});
+    if(restoreMonitor&&!tlPlay.playing){
+      const proj=activeProject();
+      if(proj){
+        tlPlay.clipId=null;
+        tlLoadPlayhead(proj,tlPlay.time,false);
+      }
+    }
+  }
+  document.addEventListener('mousemove',e=>{
+    if(page!=='recordings'||typeof recSubTab==='undefined'||recSubTab!=='projects')return;
+    if(tlDrag&&tlDrag.kind){endTimelineHover(false);return;}
+    const block=e.target.closest('.tl-block[data-tlitem]');
+    const lane=$('#tlVideoLane');
+    if(!block||!lane||!lane.contains(block)){
+      if(hovering)endTimelineHover(true);
+      return;
+    }
+    const proj=activeProject();
+    if(!proj)return;
+    const it=tlItems(proj).find(x=>x.id===block.dataset.tlitem);
+    if(!it)return;
+    const br=block.getBoundingClientRect();
+    const lr=lane.getBoundingClientRect();
+    if(br.width<=0)return;
+    const frac=Math.max(0,Math.min(1,(e.clientX-br.left)/br.width));
+    const localT=Math.max(it.in,Math.min(it.out,it.in+frac*it.duration));
+    const timelineT=it.offset+frac*it.duration;
+    hovering=true;
+    const line=getScrubLine(lane);
+    line.style.display='block';
+    line.style.left=Math.max(0,Math.min(lr.width,e.clientX-lr.left))+'px';
+    const tag=line.querySelector('.tl-hover-scrub-tag');
+    if(tag)tag.textContent=recClock(timelineT);
+    if(!tlPlay.playing)scheduleSeek(it.clipId,localT);
+  });
+  document.addEventListener('mouseout',e=>{
+    if(!hovering)return;
+    const lane=$('#tlVideoLane');
+    if(!lane||!e.relatedTarget||!lane.contains(e.relatedTarget)){
+      endTimelineHover(true);
+    }
+  });
+  document.addEventListener('mousedown',e=>{
+    if(hovering&&e.target.closest('.tl-block[data-tlitem]'))endTimelineHover(false);
+  });
+  document.addEventListener('dragstart',()=>endTimelineHover(false));
+})();

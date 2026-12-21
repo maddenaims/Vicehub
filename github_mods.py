@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 import mod_manager as mm
 
 API = 'https://api.github.com/repos/'
-FILES = ('.zip', '.asi')  # release files the hub can install
+FILES = ('.zip', '.asi', '.exe')  # release files the hub can install or retain as installers
 CONFIG = {'.ini', '.json', '.toml', '.xml', '.cfg', '.txt'}  # edited copies of these survive an update
 NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$')
 
@@ -49,7 +49,7 @@ def choices(repo):
         for a in r.get('assets') or []:
             if a['name'].lower().endswith(FILES) and a.get('state', 'uploaded') == 'uploaded':
                 out.append(dict(kind='release', id='asset-%d' % a['id'], tag=r['tag_name'], file=a['name'], bytes=a.get('size') or 0, published=r.get('published_at') or '',
-                                prerelease=bool(r.get('prerelease')), url=a['browser_download_url'], digest=a.get('digest') or ''))
+                                prerelease=bool(r.get('prerelease')), url=a['browser_download_url'], digest=a.get('digest') or '', installer=a['name'].lower().endswith('.exe')))
     if not out:
         branch = api(repo)['default_branch']
         commit = api(repo + '/commits/' + mm.urllib.parse.quote(branch, safe=''))
@@ -95,7 +95,7 @@ def newest(current, found):
 
 def status(current, found):
     pick, note = newest(current, found)
-    result = dict(checked=datetime.now(timezone.utc).isoformat(timespec='seconds'), available=False, tag='', id='', note=note)
+    result = dict(checked=datetime.now(timezone.utc).isoformat(timespec='seconds'), available=False, tag='', currentTag=current.get('tag', ''), id='', note=note)
     if pick:
         # Same version with a new ID means the author replaced the file.
         result.update(tag=pick['tag'], id=pick['id'], available=pick['id'] != current['id'] and pick['published'] >= current['published'])
@@ -121,16 +121,25 @@ def check(h, only=None):
 
 
 # ---------------------------------------------------------------- downloading
+def _is_exe_choice(c):
+    return bool(c and str(c.get('file') or '').lower().endswith('.exe'))
+
+
 def get(h, c):
-    """Download one choice as a ZIP in the library folder. The caller deletes it."""
-    path = mm.download(c['url'], mm.library(h), zip_only=not c['file'].lower().endswith('.asi'))
+    """Download one choice as a ZIP or EXE in the library folder. The caller deletes it."""
+    is_exe = _is_exe_choice(c)
+    is_asi = str(c.get('file') or '').lower().endswith('.asi')
+    path = mm.download(c['url'], mm.library(h), zip_only=not (is_asi or is_exe))
     try:
         if c['digest'].startswith('sha256:'):
             digest = hashlib.sha256()
             with path.open('rb') as f:
                 for chunk in iter(lambda: f.read(1024 * 1024), b''): digest.update(chunk)
             if digest.hexdigest() != c['digest'][7:].lower(): raise ValueError('The download does not match the file on GitHub. Try again.')
-        if c['file'].lower().endswith('.asi'):  # a bare plugin: keep it as a one-file ZIP like every other package
+        if is_exe:
+            if not mm.is_pe_exe(path): raise ValueError('The downloaded file is not a valid Windows EXE installer.')
+            return path
+        if is_asi:  # a bare plugin: keep it as a one-file ZIP like every other package
             packed = path.with_name(path.name + '.packed')
             try:
                 with zipfile.ZipFile(packed, 'w', zipfile.ZIP_DEFLATED) as z: z.write(path, mm.safe_name(c['file']))
@@ -163,13 +172,21 @@ def add(h, args):
     try:
         with h.LOCK:
             if args.get('mod'):
-                message = apply(h, args['mod'], path, repo, pick, latest)
+                if _is_exe_choice(pick):
+                    message = apply_exe(h, args['mod'], path, repo, pick, latest)
+                else:
+                    message = apply(h, args['mod'], path, repo, pick, latest)
                 h.persist(); return [message], args['mod']
             source = (args.get('source') or '').strip() or ('https://' + 'github.com/' + repo)
-            data = mm.import_zip(h, path, args.get('name') or repo.split('/')[1], source)
+            if _is_exe_choice(pick):
+                data = mm.import_exe(h, path, args.get('name') or repo.split('/')[1], pick['file'], source)
+                msg = 'Added installer ' + data['name'] + ' ' + pick['tag'] + '. Open it in Mod library and click Run installer.'
+            else:
+                data = mm.import_zip(h, path, args.get('name') or repo.split('/')[1], source)
+                msg = 'Added ' + data['name'] + ' ' + pick['tag'] + '. Choose a launcher to install it.'
             root, data = mm.package(h, data['id'])
             data.update(github=record(repo, pick), latest=latest); mm.save(root, data); h.persist()
-            return ['Added ' + data['name'] + ' ' + pick['tag'] + '. Choose a launcher to install it.'], data['id']
+            return [msg], data['id']
     finally: path.unlink(missing_ok=True)
 
 
@@ -209,6 +226,58 @@ def _site_changed(prev, curr):
     return False
 
 
+def _norm_ver(v):
+    return re.sub(r'^[vV]', '', str(v or '').strip()).lower()
+
+
+def _installed_dt(pkg):
+    """UTC timestamp of when this mod version was built/imported."""
+    if not pkg.get('adopted'):
+        return _pkg_dt(pkg)
+    best = None
+    for ins in pkg.get('installations') or []:
+        for f in ins.get('files') or []:
+            t = Path(f.get('target') or '')
+            if t.suffix.lower() in ('.asi', '.dll', '.exe') and t.is_file():
+                try:
+                    dt = datetime.fromtimestamp(t.stat().st_mtime, tz=timezone.utc)
+                    if best is None or dt > best: best = dt
+                except OSError:
+                    pass
+    return best or _pkg_dt(pkg)
+
+
+def detect_github_version(root, pkg, found, local_ver=''):
+    """Identify which GitHub release a retained/adopted package corresponds to.
+    Returns (current_tag, exact_choice_or_None, is_newer, top_choices)."""
+    pool = [c for c in found if not c['prerelease']] or found
+    top = [c for c in pool if c['tag'] == pool[0]['tag']]
+    arch = root / 'archive.zip'
+    if arch.is_file():
+        try:
+            arch_sha = 'sha256:' + mm._sha256_of(arch)
+            hit = next((c for c in found if (c.get('digest') or '').lower() == arch_sha.lower()), None)
+            if hit:
+                st = status(record('', hit), found)
+                return hit['tag'], hit, bool(st['available']), top
+        except OSError:
+            pass
+    if local_ver:
+        nv = _norm_ver(local_ver)
+        hit = next((c for c in found if _norm_ver(c['tag']) == nv), None)
+        if hit:
+            st = status(record('', hit), found)
+            return hit['tag'], hit, bool(st['available']), top
+    top_dt = _iso_dt(top[0]['published'])
+    inst_dt = _installed_dt(pkg)
+    if top_dt and inst_dt and top_dt > inst_dt:
+        earlier = [c for c in pool if (_iso_dt(c['published']) or top_dt) <= inst_dt]
+        cur_tag = local_ver or (earlier[0]['tag'] if earlier else ('Pre-' + pool[-1]['tag']))
+        return cur_tag, None, True, top
+    cur_tag = local_ver or top[0]['tag']
+    return cur_tag, None, False, top
+
+
 def check_all(h, only=None):
     """Check every mod against its GitHub repo and/or Browse Mods page. Returns {package id: pick_info}."""
     import site_browser
@@ -218,21 +287,55 @@ def check_all(h, only=None):
     now = datetime.now(timezone.utc).isoformat(timespec='seconds')
     for m in mods:
         pid = m['id']
+        pkg_root = mm.library(h) / pid
         gh = m.get('github')
         source = m.get('source') or ''
+        local_ver = m.get('version') or mm.detect_local_version(package_files=m.get('files'), content_dir=pkg_root / 'content')
+        identified = None
+        if not gh and not source.startswith(site_browser.BASE.rsplit('/en/', 1)[0] + '/'):
+            identified = mm.identify_package(m)
+        detected_repo = m.get('detectedRepo') or (identified.get('repo') if identified else '')
+        if not source and identified and identified.get('source'):
+            source = identified['source']
         site_snap = None
         latest = None
+        matched_gh = None
+        detected_ver = local_ver
         if gh:
             try:
                 if gh['repo'] not in gh_cache: gh_cache[gh['repo']] = choices(gh['repo'])
                 latest = status(gh, gh_cache[gh['repo']])
                 latest['via'] = 'github'
+                latest['currentTag'] = gh['tag']
                 latest['autoUpdate'] = bool(latest['available'])
+                detected_ver = gh['tag']
                 if latest['available']:
                     pick = next(c for c in gh_cache[gh['repo']] if c['id'] == latest['id'])
                     picks[pid] = dict(kind='github', repo=gh['repo'], choice=pick)
             except (ValueError, KeyError, OSError) as e:
-                latest = dict(checked=now, available=False, tag='', id='', via='github', autoUpdate=False, note='Check failed: ' + str(e))
+                latest = dict(checked=now, available=False, tag='', currentTag=gh['tag'], id='', via='github', autoUpdate=False, note='Check failed: ' + str(e))
+        elif detected_repo:
+            try:
+                if detected_repo not in gh_cache: gh_cache[detected_repo] = choices(detected_repo)
+                found = gh_cache[detected_repo]
+                cur_tag, exact, is_newer, top = detect_github_version(pkg_root, m, found, local_ver)
+                detected_ver = cur_tag
+                if exact:
+                    matched_gh = record(detected_repo, exact)
+                variant = _pick_variant(top, m) if is_newer else None
+                note = ''
+                if is_newer and not variant:
+                    note = top[0]['tag'] + ' is out on GitHub (' + detected_repo + '). Use Choose version to pick the right file.'
+                latest = dict(checked=now, available=is_newer, tag=top[0]['tag'], currentTag=cur_tag,
+                              id=variant['id'] if variant else '', via='github-detected', repo=detected_repo,
+                              url='https://github.com/' + detected_repo, autoUpdate=bool(is_newer and variant), note=note)
+                if is_newer and variant:
+                    picks[pid] = dict(kind='github', repo=detected_repo, choice=variant)
+                elif is_newer:
+                    picks[pid] = dict(kind='manual-github', repo=detected_repo, url='https://github.com/' + detected_repo, name=m['name'])
+            except (ValueError, KeyError, OSError) as e:
+                latest = dict(checked=now, available=False, tag='', currentTag=local_ver, id='', via='github-detected', repo=detected_repo,
+                              url='https://github.com/' + detected_repo, autoUpdate=False, note='Check failed: ' + str(e))
         elif source.startswith(site_browser.BASE.rsplit('/en/', 1)[0] + '/'):
             try:
                 if source not in site_cache:
@@ -246,16 +349,14 @@ def check_all(h, only=None):
                     repo = primary['repo']
                     if repo not in gh_cache: gh_cache[repo] = choices(repo)
                     found = gh_cache[repo]
-                    pool = [c for c in found if not c['prerelease']] or found
-                    top = [c for c in pool if c['tag'] == pool[0]['tag']]
-                    pick_dt = _iso_dt(top[0]['published'])
-                    pkg_dt = _pkg_dt(m)
-                    is_newer = bool((pick_dt and pkg_dt and pick_dt > pkg_dt) or _site_changed(prev_site, site_snap))
+                    cur_tag, exact, is_newer_gh, top = detect_github_version(pkg_root, m, found, local_ver)
+                    detected_ver = cur_tag
+                    is_newer = bool(is_newer_gh or _site_changed(prev_site, site_snap))
                     variant = _pick_variant(top, m) if is_newer else None
                     note = ''
                     if is_newer and not variant:
                         note = top[0]['tag'] + ' is out on GitHub (' + repo + '). Use Choose version to pick the right file.'
-                    latest = dict(checked=now, available=is_newer, tag=top[0]['tag'], id=variant['id'] if variant else '',
+                    latest = dict(checked=now, available=is_newer, tag=top[0]['tag'], currentTag=cur_tag, id=variant['id'] if variant else '',
                                   via='site-github', repo=repo, url=primary['url'], sourceUrl=source,
                                   autoUpdate=bool(is_newer and variant), note=note)
                     if is_newer and variant:
@@ -264,30 +365,42 @@ def check_all(h, only=None):
                         picks[pid] = dict(kind='manual-github', repo=repo, url=primary['url'], name=m['name'])
                 else:
                     direct = next((d for d in det.get('downloads') or [] if not d.get('external') and not d.get('page')), None)
-                    if prev_site:
+                    site_ver = site_snap['version'] or ''
+                    if local_ver and site_ver:
+                        is_newer = _norm_ver(local_ver) != _norm_ver(site_ver)
+                    elif prev_site:
                         is_newer = _site_changed(prev_site, site_snap)
                     else:
                         pkg_date = (m.get('updated') or m.get('created') or '')[:10]
                         is_newer = bool(site_snap['published'] and pkg_date and site_snap['published'][:10] > pkg_date)
-                    tag = site_snap['version'] or site_snap['published'] or 'New version'
+                    tag = site_ver or site_snap['published'] or 'New version'
                     note = '' if not is_newer else ('' if direct else 'Newer version on Browse Mods. Open the mod page to download.')
-                    latest = dict(checked=now, available=is_newer, tag=tag if is_newer else '', id='',
-                                  via='site', sourceUrl=source, downloadUrl=direct['url'] if direct else '',
+                    latest = dict(checked=now, available=is_newer, tag=tag if (is_newer or site_ver) else '', currentTag=local_ver,
+                                  id='', via='site', sourceUrl=source, downloadUrl=direct['url'] if direct else '',
                                   autoUpdate=bool(is_newer and direct), note=note)
                     if is_newer and direct:
-                        picks[pid] = dict(kind='site-zip', url=direct['url'], site=site_snap, tag=tag)
+                        picks[pid] = dict(kind='site-exe' if direct.get('exe') else 'site-zip', url=direct['url'], site=site_snap, tag=tag)
                     elif is_newer:
                         picks[pid] = dict(kind='manual-site', url=source, name=m['name'])
             except (ValueError, KeyError, OSError) as e:
-                latest = dict(checked=now, available=False, tag='', id='', via='site', sourceUrl=source, autoUpdate=False, note='Check failed: ' + str(e))
-        if latest is None:
+                latest = dict(checked=now, available=False, tag='', currentTag=local_ver, id='', via='site', sourceUrl=source, autoUpdate=False, note='Check failed: ' + str(e))
+        if latest is None and not detected_ver:
             continue
         with h.LOCK:
             try: root, data = mm.package(h, pid)
             except ValueError: continue
             if gh and data.get('github', {}).get('id') != gh['id']: continue
-            data['latest'] = latest
-            if site_snap and not latest['available'] and not data.get('site'):
+            if latest is not None:
+                data['latest'] = latest
+            if detected_ver and not data.get('github'):
+                data['version'] = detected_ver
+            if detected_repo and not data.get('detectedRepo'):
+                data['detectedRepo'] = detected_repo
+            if matched_gh and not data.get('github'):
+                data['github'] = matched_gh
+            if source and not data.get('source'):
+                data['source'] = source
+            if site_snap and latest and not latest['available'] and not data.get('site'):
                 data['site'] = site_snap
             mm.save(root, data)
     return picks
@@ -302,7 +415,13 @@ def update(h, args):
         try:
             with h.LOCK: _, data = mm.package(h, pid)
             path = get(h, pick)
-            with h.LOCK: messages.append(apply(h, pid, path, data['github']['repo'], pick, status(record(data['github']['repo'], pick), [pick]))); h.persist()
+            done_latest = status(record(data['github']['repo'], pick), [pick])
+            with h.LOCK:
+                if _is_exe_choice(pick):
+                    messages.append(apply_exe(h, pid, path, data['github']['repo'], pick, done_latest))
+                else:
+                    messages.append(apply(h, pid, path, data['github']['repo'], pick, done_latest))
+                h.persist()
         except (ValueError, OSError, zipfile.BadZipFile) as e:
             if args.get('mod'): raise ValueError(str(e))
             messages.append(data['name'] + ' was not updated: ' + str(e))
@@ -335,15 +454,22 @@ def update_all(h, args):
                 done_latest = status(record(repo, pick), [pick])
                 done_latest.update(via='github', autoUpdate=False)
                 with h.LOCK:
-                    messages.append(apply(h, pid, path, repo, pick, done_latest, site=info_pick.get('site')))
+                    if _is_exe_choice(pick):
+                        messages.append(apply_exe(h, pid, path, repo, pick, done_latest, site=info_pick.get('site')))
+                    else:
+                        messages.append(apply(h, pid, path, repo, pick, done_latest, site=info_pick.get('site')))
                     h.persist()
-            elif kind == 'site-zip':
-                path = mm.download(info_pick['url'], mm.library(h))
+            elif kind in ('site-zip', 'site-exe'):
+                path = mm.download(info_pick['url'], mm.library(h), zip_only=(kind == 'site-zip'))
                 done_latest = dict(checked=datetime.now(timezone.utc).isoformat(timespec='seconds'), available=False,
                                    tag=info_pick.get('tag', ''), id='', via='site', sourceUrl=data.get('source', ''),
                                    autoUpdate=False, note='')
                 with h.LOCK:
-                    messages.append(apply(h, pid, path, None, None, done_latest, site=info_pick.get('site'), label=info_pick.get('tag', 'latest')))
+                    if kind == 'site-exe' or (not zipfile.is_zipfile(path) and mm.is_pe_exe(path)):
+                        fname = Path(mm.urllib.parse.urlsplit(info_pick['url']).path).name
+                        messages.append(apply_exe(h, pid, path, None, None, done_latest, site=info_pick.get('site'), label=info_pick.get('tag', 'latest'), filename=fname))
+                    else:
+                        messages.append(apply(h, pid, path, None, None, done_latest, site=info_pick.get('site'), label=info_pick.get('tag', 'latest')))
                     h.persist()
         except (ValueError, OSError, zipfile.BadZipFile) as e:
             if args.get('mod'): raise ValueError(str(e))
@@ -351,6 +477,44 @@ def update_all(h, args):
         finally:
             if path: path.unlink(missing_ok=True)
     return messages or ['No newer version was found.']
+
+
+def apply_exe(h, pid, exe_path, repo, pick, latest, site=None, label='', filename=''):
+    """Replace the retained EXE installer in package `pid` without auto-running it."""
+    if not mm.is_pe_exe(exe_path): raise ValueError('The downloaded file is not a valid Windows EXE installer.')
+    root, data = mm.package(h, pid)
+    exe_name = mm.safe_exe_name((pick or {}).get('file') or filename or data.get('installer') or 'installer.exe')
+    staged = root / ('update-' + uuid.uuid4().hex); staged.mkdir()
+    try:
+        inst_staged = staged / 'installer'; inst_staged.mkdir()
+        dest = inst_staged / exe_name
+        shutil.copyfile(exe_path, dest)
+        was = (data.get('github') or {}).get('tag', '')
+        tag_out = pick['tag'] if pick else (label or 'latest')
+        new = dict(data, kind='installer', installer=exe_name, files=[exe_name], bytes=dest.stat().st_size,
+                   sha256=mm._sha256_of(dest), version=tag_out, latest=latest, updated=h.time.strftime('%Y-%m-%d %H:%M:%S'),
+                   pendingRun=bool(data.get('installations')))
+        if repo and pick:
+            new['github'] = record(repo, pick)
+            if data.get('github') or not data.get('source'):
+                new['source'] = 'https://' + 'github.com/' + repo
+        if site is not None:
+            new['site'] = site
+        retired = staged / 'retired'; retired.mkdir()
+        old_inst = root / 'installer'
+        try:
+            if old_inst.exists(): old_inst.rename(retired / 'installer')
+            inst_staged.rename(old_inst)
+            mm.save(root, new)
+        except Exception:
+            if old_inst.exists(): old_inst.rename(inst_staged)
+            if (retired / 'installer').exists(): (retired / 'installer').rename(old_inst)
+            mm.save(root, data); raise
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+    message = new['name'] + ' installer: ' + (was + ' → ' if was and was != tag_out else '') + tag_out + ' downloaded. Run the installer to apply it.'
+    h.event('Updated ' + message)
+    return 'Updated ' + message
 
 
 # ---------------------------------------------------------------- updating installed copies
@@ -455,9 +619,9 @@ def apply(h, pid, zip_path, repo, pick, latest, site=None, label=''):
                 if rec['previous']: h.backup_copy(Path(rec['previous']), dest)
                 else: dest.unlink(missing_ok=True)
             installs.append((profile, dict(ins, files=records, mode=mode, prefix=prefix), [*records, *old.values()]))
-        was = (data.get('github') or {}).get('tag', '')
+        was = (data.get('github') or {}).get('tag', '') or data.get('version', '')
         tag_out = pick['tag'] if pick else (label or 'latest')
-        updates = dict(installations=[i for _, i, _ in installs], latest=latest, updated=h.time.strftime('%Y-%m-%d %H:%M:%S'))
+        updates = dict(installations=[i for _, i, _ in installs], version=tag_out, latest=latest, updated=h.time.strftime('%Y-%m-%d %H:%M:%S'))
         if repo and pick:
             updates['github'] = record(repo, pick)
             if data.get('github') or not data.get('source'):
