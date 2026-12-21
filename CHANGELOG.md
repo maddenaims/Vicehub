@@ -2,34 +2,34 @@
 
 ## 2.1.2
 
-- **Stop Game Fix**: Fixed **Stop game** not terminating running game processes—removed the post-splash click cooldown that could silently ignore immediate clicks, added Win32 process-level detection (`CreateToolhelp32Snapshot`) and direct-launch PID tracking so games can be stopped even before a window appears or during shader prewarming, and added a `TerminateProcess` fallback alongside `taskkill /T /F`.
+- **Stop Game Fix**: Fixed **Stop game** not terminating running processes—removed the post-splash click cooldown that could silently ignore immediate clicks, added Win32 process-level detection (`CreateToolhelp32Snapshot`) and direct-launch PID tracking so sessions can be stopped even before a window appears or during shader prewarming, and added a `TerminateProcess` fallback alongside `taskkill /T /F`.
 
 ## 2.1.1
 
-- **Launch Splash Hide Fix**: Pressing **Esc** or clicking the launch splash screen now only hides the overlay visually while shader monitoring and **Left Shift** auto-continue keep running in the background—and **Esc** is swallowed while the splash is visible so it never passes through to stop or cancel the game or launcher.
-- **Accidental Stop-Button Guard**: Added a short cooldown after dismissing the splash screen so an extra click over the Play/Stop button underneath won't accidentally stop the game.
-- **FasterMP (SixM) Direct Launch & Splash**: **Boot & Join** on the FasterMP tab now launches straight into the game engine (bypassing the VODKA launcher UI) with the full-screen GTA VI launch splash and live running-game status sync.
-- **Artwork Themes Update**: Updated the built-in GTA VI artwork themes to use the clean landscape loading screen images from the launch splash collection.
+- **Launch Splash Hide Fix**: Pressing **Esc** or clicking the launch splash screen now only hides the overlay visually while shader monitoring and **Left Shift** auto-continue keep running in the background—and **Esc** is swallowed while the splash is visible so it never passes through to stop or cancel the session or launcher.
+- **Accidental Stop-Button Guard**: Added a short cooldown after dismissing the splash screen so an extra click over the Play/Stop button underneath won't accidentally stop the session.
+- **FasterMP (SixM) Direct Launch & Splash**: **Boot & Join** on the FasterMP tab now launches straight into the engine (bypassing the VODKA launcher UI) with the full-screen launch splash and live running status sync.
+- **Artwork Themes Update**: Updated the built-in artwork themes to use the clean landscape loading screen images from the launch splash collection.
 
 ## 2.1.0
 
-- **Seamless GTA VI Launch Splash & Auto-Continue**: Clicking **Play** now opens a full-screen borderless splash that randomly cycles **19 HD official Grand Theft Auto VI wallpapers** with smooth crossfades, monitors shader prewarming progress, waits for the continue screen, automatically presses **Left Shift** to enter the game, and fades out seamlessly.
-- **Live Play / Stop Game Toggle**: Both the sidebar and Home hero **Play** buttons automatically toggle to **Stop game** whenever the game window is open.
-- **SixM / FasterMP Compatibility Notice**: Added a clear notice when installing SixM or launching SixM with LarpMoreBetter (LMB) advising players to use **VODKA** for multiplayer on the latest update.
+- **Seamless Launch Splash & Auto-Continue**: Clicking **Play** now opens a full-screen borderless splash that randomly cycles **19 HD wallpapers** with smooth crossfades, monitors shader prewarming progress, waits for the continue screen, automatically presses **Left Shift** to enter the session, and fades out seamlessly.
+- **Live Play / Stop Game Toggle**: Both the sidebar and Home hero **Play** buttons automatically toggle to **Stop game** whenever the window is open.
+- **SixM / FasterMP Compatibility Notice**: Added a clear notice when installing SixM or launching SixM with LarpMoreBetter (LMB) advising users to use **VODKA** for multiplayer on the latest update.
 
 ## 2.0.0
 
-- **Official GTA VI Artwork Theme Picker (Initial Setup & Post-Update)**: First-time users and anyone updating to a new version now get a welcome theme picker featuring six curated themes paired with official Grand Theft Auto VI artwork (*Vice City Glass*, *Vice Neon*, *Leonida Keys*, *Sunset Blvd*, *Grassrivers*, and *Mount Kalaga*), with instant live background preview, one-click apply or keep-current, and an artwork switcher anytime in **Hub settings**.
+- **Artwork Theme Picker (Initial Setup & Post-Update)**: First-time users and anyone updating to a new version now get a welcome theme picker featuring six curated themes paired with widescreen artwork (*Vice City Glass*, *Vice Neon*, *Leonida Keys*, *Sunset Blvd*, *Grassrivers*, and *Mount Kalaga*), with instant live background preview, one-click apply or keep-current, and an artwork switcher anytime in **Hub settings**.
 - **Sidebar Play Button Alignment & Layout Fix**: Fixed the off-axis **Play** button in the sidebar with balanced vertical spacing, a flex-column sidebar layout that prevents nav/footer collisions, and an optically centered SVG play icon.
-- **Home Dashboard & Active Launcher Workflow**: Streamlined **Home** around your active launcher with one-click **Play ▶** in both the sidebar and hero card, quick shortcuts to FasterMP, Saves, Browse Mods, and Recordings, recent activity feed, and launcher reordering/deletion with Recycle Bin support in **Settings**.
-- **Cross-Launcher Session Sync (`session_sync.py`)**: Automatic pre-launch check when switching launchers to optionally import saves, game settings, and mods from your last played setup—with automatic backups before overwriting.
+- **Home Dashboard & Active Launcher Workflow**: Streamlined **Home** around your active compatibility layer with one-click **Play ▶** in both the sidebar and hero card, quick shortcuts to FasterMP, Saves, Browse Mods, and Recordings, recent activity feed, and launcher reordering/deletion with Recycle Bin support in **Settings**.
+- **Cross-Launcher Session Sync (`session_sync.py`)**: Automatic pre-launch check when switching compatibility layers to optionally import saves, settings, and mods from your last played setup—with automatic backups before overwriting.
 - **FasterMP Improvements & VODKA Launch Reliability**: Expanded FasterMP server browsing, live status, and management tools, plus automatic `vodka.exe` CLI flag detection (`--prepare-mode` and console validation) for cleaner direct launches.
 
 ## 1.4.0
 
 - **FasterMP Multiplayer Hub**: Dedicated **FasterMP** tab with a live server browser (`fastermp.app`), 1-click direct boot into servers, an **RP Character Notes** tab (create, edit, pin, and search character bios/facts), one-click FasterMP DLL install/update/remove, stray DLL scanner & mover, host log diagnostics, and live client settings (display name, UI scale, favorites, and history).
-- **Per-Launcher Release Updater & Markdown Patch Notes**: Configure a GitHub or Gitea/gtahub release link (such as VODKA or Larp More Better) on any launcher to check for new releases, read cleanly formatted Markdown patch notes, and extract updated release ZIPs directly over the launcher folder—with an info tooltip explaining ZIP-over-folder updates, smart launcher-matching ZIP selection, and pre-extract executable verification.
-- **Direct Play (`Play ▶`) & Per-Launcher Options Menu (`Options ▾`)**: Launch games directly from launcher cards without opening the runner GUI first, plus a per-launcher **Options ▾** dropdown for **Open launcher UI**, **Clear shader cache**, **Clear runner logs**, quick folder shortcuts (launcher, shader cache, mods, saves), and **Check for updates**.
+- **Per-Launcher Release Updater & Markdown Patch Notes**: Configure a GitHub or Gitea/Forgejo release link (such as VODKA or Larp More Better) on any compatibility layer to check for new releases, read cleanly formatted Markdown patch notes, and extract updated release ZIPs directly over the launcher folder—with an info tooltip explaining ZIP-over-folder updates, smart launcher-matching ZIP selection, and pre-extract executable verification.
+- **Direct Play (`Play ▶`) & Per-Launcher Options Menu (`Options ▾`)**: Launch directly from launcher cards without opening the runner GUI first, plus a per-launcher **Options ▾** dropdown for **Open launcher UI**, **Clear shader cache**, **Clear runner logs**, quick folder shortcuts (launcher, shader cache, mods, saves), and **Check for updates**.
 - **EXE Mod Installer Tracking & Smarter Discovery**: Support importing and running `.exe` mod installers with before/after mods-folder snapshots, automatic mod identification and local version detection, and improved launcher/mod discovery.
 - **Timeline Hover Scrubbing**: Hover-scrub video clips directly on the timeline with live preview monitor seeking.
 
@@ -50,14 +50,14 @@
 
 - **Standalone installation (no Python required)**: `Install.cmd` / `install.ps1` now automatically bundles an embedded Python runtime when Python 3.12+ is not installed, and `Build Standalone.ps1` + `Vicehub.iss` build self-contained portable ZIP and Inno Setup installers.
 - **Native folder & file browse buttons**: Pick launcher executables, save folders, mod folders, search folders, recordings library folders, and timeline audio files with native Windows dialogs instead of pasting paths.
-- **Default Glass theme & artwork**: Fresh installations now start with the Glass theme (100% clarity) and bundled Vice City wallpaper artwork.
+- **Default Glass theme & artwork**: Fresh installations now start with the Glass theme (100% clarity) and bundled wallpaper artwork.
 - **Timeline Editor v2**: Added `A1` audio track support (import audio clips, offset, trim, volume, mute, synced playback & ffmpeg audio mix), clip transitions (`Crossfade`, `Dip to black`, `Wipe left`, `Wipe right`), `Split / Razor` tool (`S` shortcut), and optional burned-in FPS HUD overlays on MP4 export.
-- **Mod Library & Named Project Folders**: Installed mods now appear above Existing ASI installations, unified Check for updates + Update all covers both GitHub and Browse Mods (`gta6-mods.fr`) links, 1-click Install from GitHub on Browse Mods detail pages, and named project folders with sliced CapFrameX FPS telemetry.
+- **Mod Library & Named Project Folders**: Installed mods now appear above Existing ASI installations, unified Check for updates + Update all covers both GitHub and Browse Mods links, 1-click Install from GitHub on Browse Mods detail pages, and named project folders with sliced CapFrameX FPS telemetry.
 
 ## 1.1.0
 
 - Vicehub can update itself. It checks for a new version when you open it, and you choose when to install it.
-- Add mods from GitHub, check them for newer releases, and update them in every launcher.
+- Add mods from GitHub, check them for newer releases, and update them in every compatibility layer.
 
 ## 1.0.0
 
