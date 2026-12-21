@@ -344,6 +344,7 @@
       <p style="margin:10px 0 4px;color:var(--muted);line-height:1.5">
         You need the FasterMP mod (<code>sixm.dll</code> and <code>sixm_host.dll</code>) installed before using the FasterMP tab. Vicehub can automatically create any missing mods/data folders, install required dependencies, and install FasterMP for you now.
       </p>
+      <div class="fmp-gate-err" style="background:#322615;border-color:#705524;color:#ffe0a3"><strong>Compatibility Notice:</strong> SixM / FasterMP currently does not work with LarpMoreBetter (LMB) on the latest update. Please use <strong>VODKA</strong> instead for multiplayer.</div>
       ${runningWarn}
       ${targetHtml}
       <div class="actions">
@@ -609,6 +610,7 @@
           </select>
         </div>
       </div>
+      <div class="notice" style="margin:0 0 14px;border-color:#705524;background:#322615;color:#ffe0a3"><strong>Compatibility Notice:</strong> SixM / FasterMP currently does not work with LarpMoreBetter (LMB) on the latest update — use <strong>VODKA</strong> instead for multiplayer.</div>
     `;
   }
 
