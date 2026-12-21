@@ -155,6 +155,50 @@ function getActiveProfile(){const profiles=state?.profiles||[];if(!profiles.leng
 function setActiveProfile(id,silent=false){try{if(id)localStorage.setItem('vh_active_profile',id);else localStorage.removeItem('vh_active_profile')}catch(_){}if(!silent)render()}
 window.getActiveProfile=getActiveProfile;window.setActiveProfile=setActiveProfile;
 window.openSettingsLaunchers=function(){if(typeof settingsCategory!=='undefined')settingsCategory='Launchers';page='settings';render()};
+async function renderSplashArtJpeg(){
+ try{
+  const ph=JSON.parse(localStorage.getItem('hubPhotos')||'{}');
+  const url=ph.wallpaper;
+  if(!url)return '';
+  return await new Promise(resolve=>{
+   const img=new Image();
+   const timer=setTimeout(()=>resolve(''),220);
+   img.onload=()=>{
+    clearTimeout(timer);
+    try{
+     const w=1280,h=720,cv=document.createElement('canvas');
+     cv.width=w;cv.height=h;
+     const ctx=cv.getContext('2d');
+     const s=Math.max(w/img.width,h/img.height);
+     const dw=img.width*s,dh=img.height*s;
+     ctx.drawImage(img,(w-dw)/2,(h-dh)/2,dw,dh);
+     resolve(cv.toDataURL('image/jpeg',0.86));
+    }catch(e){resolve('')}
+   };
+   img.onerror=()=>{clearTimeout(timer);resolve('')};
+   img.src=url;
+  });
+ }catch(e){return ''}
+}
+async function showLaunchSplash(profileId){
+ if(!window.chrome?.webview)return;
+ const prof=(state?.profiles||[]).find(p=>p.id===profileId);
+ const cs=getComputedStyle(document.documentElement);
+ const accent=(cs.getPropertyValue('--accent')||'').trim()||'#9fdcff';
+ const bg=(cs.getPropertyValue('--bg')||'').trim()||'#0b0f1a';
+ const image=await renderSplashArtJpeg();
+ try{window.chrome.webview.postMessage({type:'hub-launch-splash',launcher:prof?.name||'Grand Theft Auto VI',accent,bg,image})}catch(e){}
+}
+function hideLaunchSplash(){
+ try{window.chrome?.webview?.postMessage({type:'hub-launch-splash-hide'})}catch(e){}
+}
+async function executeLaunch(args){
+ if(args.direct)await showLaunchSplash(args.id);
+ const ok=await api('launch',args);
+ if(!ok&&args.direct)hideLaunchSplash();
+ if(ok){setTimeout(pollGameStatus,1500);setTimeout(pollGameStatus,4000);}
+ return ok;
+}
 async function launchWithCheck(profileId,opts={}){
  if(busy)return false;
  const direct=Boolean(opts.direct);
@@ -168,7 +212,7 @@ async function launchWithCheck(profileId,opts={}){
   const info=await r.json();
   if(!r.ok)throw Error(info.error||'Could not check last session.');
   if(!info.needsPrompt){
-   return await api('launch',{id:profileId,...(direct?{direct:true}:{})});
+   return await executeLaunch({id:profileId,...(direct?{direct:true}:{})});
   }
   _pendingLaunch={id:profileId,direct,fromId:info.fromProfile.id,fromName:info.fromProfile.name,toName:info.toProfile.name};
   $('#liTitle').textContent='Import from '+info.fromProfile.name+'?';
@@ -210,7 +254,7 @@ async function launchWithCheck(profileId,opts={}){
 }
 window.launchWithCheck=launchWithCheck;
 $('#liCancel').onclick=()=>{$('#launchImportDialog').close();_pendingLaunch=null};
-$('#liSkip').onclick=async()=>{const p=_pendingLaunch;$('#launchImportDialog').close();_pendingLaunch=null;if(p)await api('launch',{id:p.id,...(p.direct?{direct:true}:{})})};
+$('#liSkip').onclick=async()=>{const p=_pendingLaunch;$('#launchImportDialog').close();_pendingLaunch=null;if(p)await executeLaunch({id:p.id,...(p.direct?{direct:true}:{})})};
 $('#launchImportForm').onsubmit=async e=>{
  e.preventDefault();
  const p=_pendingLaunch;
@@ -226,7 +270,7 @@ $('#launchImportForm').onsubmit=async e=>{
  if(importSaves||importSettings||importMods){
   Object.assign(args,{importFrom:p.fromId,importSaves,importSettings,importMods,removeExtraMods});
  }
- await api('launch',args);
+ await executeLaunch(args);
 };
 function updateDeleteConfirmLabel(){
  const f=$('#deleteLauncherForm');
@@ -318,7 +362,7 @@ function syncPlayButtons(){
  if(hpBadge){hpBadge.textContent=isRun?'● RUNNING':'READY TO PLAY';}
 }
 async function stopRunningGame(){
- if(busy)return;busy=true;
+ if(busy)return;busy=true;hideLaunchSplash();
  const btns=[$('#sidebarPlay'),$('#homePlayBtn')].filter(Boolean);
  btns.forEach(b=>b.disabled=true);
  try{

@@ -42,6 +42,7 @@ internal class HubWindow:Form {
     readonly Label loading=new Label();
     Process worker;
     CaptureOverlay overlay;
+    LaunchSplashForm launchSplash;
     string hubUrl="";
     bool closing=false;
     // Hub settings: title bar and border follow the hub theme (Windows 11; Windows 10 gets dark mode only).
@@ -94,6 +95,17 @@ internal class HubWindow:Form {
             object type;if(m==null||!m.TryGetValue("type",out type))return;
             string kind=type as string;
             if(kind=="hub-close"){BeginInvoke(new Action(Close));return;}  // an update is waiting for the app to close
+            if(kind=="hub-launch-splash"){
+                object ol,oa,ob,oi;
+                m.TryGetValue("launcher",out ol);m.TryGetValue("accent",out oa);m.TryGetValue("bg",out ob);m.TryGetValue("image",out oi);
+                string sl=ol as string??"Grand Theft Auto VI",sa=oa as string??"#9fdcff",sb=ob as string??"#0b0f1a",si=oi as string??"";
+                BeginInvoke(new Action(delegate{ ShowLaunchSplash(sl,sa,sb,si); }));
+                return;
+            }
+            if(kind=="hub-launch-splash-hide"){
+                BeginInvoke(new Action(delegate{ if(launchSplash!=null)launchSplash.BeginFadeOut(); }));
+                return;
+            }
             if(kind=="hub-pick-path"){
                 object oid,okind,otitle,oinit,ofilter;
                 m.TryGetValue("id",out oid);m.TryGetValue("kind",out okind);m.TryGetValue("title",out otitle);m.TryGetValue("initial",out oinit);m.TryGetValue("filter",out ofilter);
@@ -109,6 +121,13 @@ internal class HubWindow:Form {
             try{File.WriteAllText(Path.Combine(home,"data","window-frame.txt"),(string)c+","+(string)t+","+(string)b);}catch{}
         }catch{}
     }
+    void ShowLaunchSplash(string launcher,string accentHex,string bgHex,string imageDataUrl){
+        try{if(launchSplash!=null&&!launchSplash.IsDisposed)launchSplash.Close();}catch{}
+        Screen scr=Screen.FromControl(this);
+        launchSplash=new LaunchSplashForm(scr.Bounds,launcher,accentHex,bgHex,imageDataUrl);
+        launchSplash.FormClosed+=delegate{ if(launchSplash!=null&&launchSplash.IsDisposed)launchSplash=null; };
+        launchSplash.Show();
+    }
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);ApplyFrame();}
     public HubWindow() {
         Text="Vicehub";BackColor=Color.FromArgb(16,19,24);StartPosition=FormStartPosition.CenterScreen;
@@ -119,7 +138,7 @@ internal class HubWindow:Form {
         view.CreationProperties=new CoreWebView2CreationProperties { UserDataFolder=Path.Combine(home,"data","desktop-webview") };
         Controls.Add(view);Controls.Add(loading);
         Shown+=async delegate { await InitializeHub(); };
-        FormClosed+=delegate { if(overlay!=null)overlay.Stop(); StopWorker(); };
+        FormClosed+=delegate { if(launchSplash!=null)try{launchSplash.Close();}catch{} if(overlay!=null)overlay.Stop(); StopWorker(); };
         LoadFrame();view.DefaultBackgroundColor=BackColor;
     }
     async Task InitializeHub() {
@@ -375,5 +394,295 @@ internal class BadgeForm:OverlayForm {
         Color c=healthy?Color.FromArgb(229,72,77):Color.FromArgb(245,165,36);
         using(SolidBrush dot=new SolidBrush(c))g.FillEllipse(dot,11*s,10*s,10*s,10*s);
         using(SolidBrush white=new SolidBrush(Color.FromArgb(237,240,237)))g.DrawString(text,font,white,26*s,5*s);
+    }
+}
+
+// Native borderless topmost launch splash that bridges clicking Play -> game window -> first real rendered frame.
+internal class LaunchSplashForm:Form {
+    delegate bool EnumWindowsProc(IntPtr hwnd,IntPtr lParam);
+    [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc lpEnumFunc,IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd,out uint lpdwProcessId);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd,out RECT lpRect);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd,IntPtr hdcBlt,uint nFlags);
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageName(IntPtr hProc,int flags,StringBuilder text,ref int size);
+    [DllImport("kernel32.dll",SetLastError=true)] static extern bool CloseHandle(IntPtr h);
+
+    static readonly HashSet<string> GameExes=new HashSet<string>(StringComparer.OrdinalIgnoreCase){
+        "vodka.exe","larp.exe","americas.exe","gta6.exe","game_scarlett_master.exe",
+        "larpmorebetter.exe","larpcity.exe","victorysuspect.exe","victory-suspect.exe"
+    };
+
+    readonly System.Windows.Forms.Timer animTimer=new System.Windows.Forms.Timer();
+    readonly string launcherName;
+    readonly Color accentColor,bgColor;
+    readonly Bitmap artBmp;
+    readonly DateTime startedAt=DateTime.UtcNow;
+    readonly float dpi=1f;
+    readonly Font eyebrowFont,titleFont,stageFont,hintFont;
+
+    DateTime lastProbe=DateTime.MinValue,gameSeenAt=DateTime.MinValue,readyAt=DateTime.MinValue;
+    IntPtr gameHwnd=IntPtr.Zero;
+    string stageText;
+    double animSec=0;
+    bool fadingOut=false,closingSelf=false;
+
+    static Color ParseHexColor(string hex,Color fallback){
+        if(String.IsNullOrEmpty(hex))return fallback;
+        hex=hex.Trim();
+        if(!Regex.IsMatch(hex,"^#[0-9a-fA-F]{6}$"))return fallback;
+        try{return Color.FromArgb(Convert.ToInt32(hex.Substring(1,2),16),Convert.ToInt32(hex.Substring(3,2),16),Convert.ToInt32(hex.Substring(5,2),16));}
+        catch{return fallback;}
+    }
+    static Bitmap DecodeDataUrl(string dataUrl){
+        if(String.IsNullOrEmpty(dataUrl))return null;
+        try{
+            int comma=dataUrl.IndexOf(',');
+            string b64=comma>=0?dataUrl.Substring(comma+1):dataUrl;
+            byte[] bytes=Convert.FromBase64String(b64);
+            using(MemoryStream ms=new MemoryStream(bytes))
+            using(Image img=Image.FromStream(ms))
+                return new Bitmap(img);
+        }catch{return null;}
+    }
+
+    public LaunchSplashForm(Rectangle bounds,string launcher,string accentHex,string bgHex,string imageDataUrl){
+        launcherName=String.IsNullOrWhiteSpace(launcher)?"Grand Theft Auto VI":launcher.Trim();
+        accentColor=ParseHexColor(accentHex,Color.FromArgb(159,220,255));
+        bgColor=ParseHexColor(bgHex,Color.FromArgb(11,15,26));
+        artBmp=DecodeDataUrl(imageDataUrl);
+        stageText="Starting "+launcherName+"…";
+
+        FormBorderStyle=FormBorderStyle.None;
+        ShowInTaskbar=false;
+        TopMost=true;
+        StartPosition=FormStartPosition.Manual;
+        Bounds=bounds;
+        DoubleBuffered=true;
+        BackColor=bgColor;
+        Opacity=0.0;
+        KeyPreview=true;
+
+        using(Graphics g=CreateGraphics())dpi=g.DpiX/96f;
+        eyebrowFont=new Font("Segoe UI",11,FontStyle.Bold);
+        titleFont=new Font("Segoe UI",30,FontStyle.Bold);
+        stageFont=new Font("Segoe UI",13,FontStyle.Regular);
+        hintFont=new Font("Segoe UI",10,FontStyle.Regular);
+
+        KeyDown+=delegate(object s,KeyEventArgs e){ if(e.KeyCode==Keys.Escape)BeginFadeOut(); };
+        MouseClick+=delegate{ BeginFadeOut(); };
+
+        animTimer.Interval=16;
+        animTimer.Tick+=OnTick;
+        animTimer.Start();
+    }
+
+    public void BeginFadeOut(){
+        if(fadingOut)return;
+        fadingOut=true;
+        if(gameHwnd!=IntPtr.Zero){try{SetForegroundWindow(gameHwnd);}catch{}}
+    }
+
+    void OnTick(object sender,EventArgs e){
+        if(closingSelf)return;
+        animSec=(DateTime.UtcNow-startedAt).TotalSeconds;
+
+        if(fadingOut){
+            double next=Opacity-0.055;
+            if(next<=0.01){
+                closingSelf=true;animTimer.Stop();
+                if(gameHwnd!=IntPtr.Zero){try{SetForegroundWindow(gameHwnd);}catch{}}
+                Close();
+                return;
+            }
+            Opacity=next;
+            Invalidate();
+            return;
+        }
+
+        if(Opacity<1.0)Opacity=Math.Min(1.0,Opacity+0.085);
+
+        if((DateTime.UtcNow-lastProbe).TotalMilliseconds>=250){
+            lastProbe=DateTime.UtcNow;
+            ProbeGameState();
+        }
+        Invalidate();
+    }
+
+    void ProbeGameState(){
+        // Keep splash above any newly spawned blank white game window until ready.
+        SetWindowPos(Handle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
+
+        if(gameHwnd==IntPtr.Zero){
+            gameHwnd=FindGameWindow();
+            if(gameHwnd!=IntPtr.Zero){
+                gameSeenAt=DateTime.UtcNow;
+                stageText="Initializing graphics & loading screen…";
+            }else if(animSec>=25.0){
+                BeginFadeOut();
+            }
+            return;
+        }
+
+        if(!IsWindowVisible(gameHwnd)){
+            // Game closed early or restarted
+            gameHwnd=FindGameWindow();
+            if(gameHwnd==IntPtr.Zero&&animSec>=4.0){BeginFadeOut();return;}
+        }
+
+        double sinceGame=(DateTime.UtcNow-gameSeenAt).TotalSeconds;
+        int state=InspectWindowFrame(gameHwnd); // 0=blank white, 1=blank black/unreadable, 2=real rendered frame
+        if(state==2){
+            if(readyAt==DateTime.MinValue){readyAt=DateTime.UtcNow;stageText="Entering game…";}
+            else if((DateTime.UtcNow-readyAt).TotalMilliseconds>=250)BeginFadeOut();
+        }else if(state==1&&sinceGame>=3.2){
+            // Pure black / exclusive DX12 swapchain not readable via PrintWindow: hand off cleanly
+            stageText="Entering game…";
+            BeginFadeOut();
+        }else if(sinceGame>=18.0){
+            BeginFadeOut();
+        }
+    }
+
+    IntPtr FindGameWindow(){
+        IntPtr found=IntPtr.Zero;
+        IntPtr self=Handle;
+        EnumWindows(delegate(IntPtr hwnd,IntPtr lParam){
+            if(hwnd==self||!IsWindowVisible(hwnd))return true;
+            uint pid;GetWindowThreadProcessId(hwnd,out pid);
+            if(pid==0)return true;
+            IntPtr hp=OpenProcess(0x1000,false,pid);
+            if(hp==IntPtr.Zero)return true;
+            string exe="";
+            try{
+                StringBuilder sb=new StringBuilder(1024);int sz=sb.Capacity;
+                if(QueryFullProcessImageName(hp,0,sb,ref sz))exe=Path.GetFileName(sb.ToString());
+            }finally{CloseHandle(hp);}
+            if(!GameExes.Contains(exe))return true;
+            RECT r;if(!GetWindowRect(hwnd,out r))return true;
+            if((r.Right-r.Left)<300||(r.Bottom-r.Top)<200)return true;
+            found=hwnd;return false;
+        },IntPtr.Zero);
+        return found;
+    }
+
+    // Returns: 0 = uniform blank white window, 1 = uniform pure black / unreadable, 2 = real rendered content.
+    static int InspectWindowFrame(IntPtr hwnd){
+        try{
+            RECT r;if(!GetWindowRect(hwnd,out r))return 1;
+            int w=r.Right-r.Left,h=r.Bottom-r.Top;
+            if(w<100||h<100)return 1;
+            using(Bitmap full=new Bitmap(w,h,System.Drawing.Imaging.PixelFormat.Format24bppRgb)){
+                bool ok=false;
+                using(Graphics g=Graphics.FromImage(full)){
+                    IntPtr hdc=g.GetHdc();
+                    try{ok=PrintWindow(hwnd,hdc,2);}
+                    finally{g.ReleaseHdc(hdc);}
+                }
+                if(!ok)return 1;
+                double sum=0;int minL=255,maxL=0,count=0;
+                for(int gy=1;gy<=4;gy++){
+                    int py=(int)(h*(0.15+gy*0.15));
+                    if(py>=h)py=h-1;
+                    for(int gx=1;gx<=6;gx++){
+                        int px=(int)(w*(0.10+gx*0.13));
+                        if(px>=w)px=w-1;
+                        Color c=full.GetPixel(px,py);
+                        int luma=(int)(0.299*c.R+0.587*c.G+0.114*c.B);
+                        sum+=luma;if(luma<minL)minL=luma;if(luma>maxL)maxL=luma;count++;
+                    }
+                }
+                if(count==0)return 1;
+                double avg=sum/count;
+                int spread=maxL-minL;
+                if(avg>235&&spread<18)return 0; // blank white Win32 window
+                if(maxL<12&&spread<10)return 1; // pure black DX12/uninitialized
+                return 2;
+            }
+        }catch{return 1;}
+    }
+
+    protected override void OnPaint(PaintEventArgs e){
+        Graphics g=e.Graphics;
+        g.SmoothingMode=SmoothingMode.AntiAlias;
+        g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+        g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+        int W=Width,H=Height;
+
+        // Background artwork with subtle Ken Burns zoom
+        if(artBmp!=null){
+            float zoom=1.0f+(float)Math.Min(0.05,animSec*0.0032);
+            float scale=Math.Max((float)W/artBmp.Width,(float)H/artBmp.Height)*zoom;
+            float dw=artBmp.Width*scale,dh=artBmp.Height*scale;
+            g.DrawImage(artBmp,(W-dw)/2f,(H-dh)/2f,dw,dh);
+        }else{
+            using(SolidBrush b=new SolidBrush(bgColor))g.FillRectangle(b,0,0,W,H);
+        }
+
+        // Cinematic vertical vignette
+        using(LinearGradientBrush vig=new LinearGradientBrush(new Rectangle(0,0,W,H),Color.FromArgb(115,bgColor),Color.FromArgb(228,bgColor),LinearGradientMode.Vertical)){
+            ColorBlend cb=new ColorBlend();
+            cb.Colors=new Color[]{Color.FromArgb(105,bgColor),Color.FromArgb(145,bgColor),Color.FromArgb(232,bgColor)};
+            cb.Positions=new float[]{0f,0.52f,1f};
+            vig.InterpolationColors=cb;
+            g.FillRectangle(vig,0,0,W,H);
+        }
+
+        float s=dpi;
+        int padX=(int)(72*s),bottomY=H-(int)(92*s);
+        int barW=Math.Min((int)(460*s),W-padX*2),barH=Math.Max(4,(int)(5*s));
+
+        // Brand eyebrow
+        using(SolidBrush acc=new SolidBrush(accentColor))
+            g.DrawString("VICEHUB  •  LAUNCHING",eyebrowFont,acc,padX,bottomY-(int)(104*s));
+
+        // Main title
+        using(SolidBrush white=new SolidBrush(Color.FromArgb(245,248,252)))
+            g.DrawString(launcherName,titleFont,white,padX-(int)(2*s),bottomY-(int)(80*s));
+
+        // Stage subtitle
+        using(SolidBrush muted=new SolidBrush(Color.FromArgb(200,214,226)))
+            g.DrawString(stageText,stageFont,muted,padX,bottomY-(int)(28*s));
+
+        // Animated shimmer progress bar
+        int barY=bottomY+(int)(8*s);
+        using(GraphicsPath track=OverlayForm.RoundPath(new Rectangle(padX,barY,barW,barH),barH/2))
+        using(SolidBrush tr=new SolidBrush(Color.FromArgb(60,255,255,255)))
+            g.FillPath(tr,track);
+
+        double cycle=(animSec*0.85)%1.0;
+        int segW=(int)(barW*0.34);
+        int segX=padX+(int)((barW+segW)*cycle)-segW;
+        int clipL=Math.Max(padX,segX),clipR=Math.Min(padX+barW,segX+segW);
+        if(clipR>clipL){
+            Rectangle segRect=new Rectangle(clipL,barY,clipR-clipL,barH);
+            using(LinearGradientBrush sb=new LinearGradientBrush(new Rectangle(segX,barY,Math.Max(2,segW),barH),Color.FromArgb(20,accentColor),Color.FromArgb(255,accentColor),LinearGradientMode.Horizontal)){
+                ColorBlend cb=new ColorBlend();
+                cb.Colors=new Color[]{Color.FromArgb(15,accentColor),accentColor,Color.FromArgb(230,255,255,255),accentColor,Color.FromArgb(15,accentColor)};
+                cb.Positions=new float[]{0f,0.35f,0.5f,0.65f,1f};
+                sb.InterpolationColors=cb;
+                using(GraphicsPath sp=OverlayForm.RoundPath(segRect,barH/2))
+                    g.FillPath(sb,sp);
+            }
+        }
+
+        // Bottom-right Esc hint
+        string hint="Press Esc or click anywhere to hide";
+        SizeF hs=g.MeasureString(hint,hintFont);
+        using(SolidBrush hb=new SolidBrush(Color.FromArgb(140,220,230,240)))
+            g.DrawString(hint,hintFont,hb,W-padX-hs.Width,barY-(int)(4*s));
+    }
+
+    protected override void Dispose(bool disposing){
+        if(disposing){
+            animTimer.Stop();animTimer.Dispose();
+            if(artBmp!=null)artBmp.Dispose();
+            eyebrowFont.Dispose();titleFont.Dispose();stageFont.Dispose();hintFont.Dispose();
+        }
+        base.Dispose(disposing);
     }
 }
