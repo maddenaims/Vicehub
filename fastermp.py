@@ -463,19 +463,20 @@ def boot_server(hub, args):
     used_launch_join = write_launch_join(join, fp, mode)
     record_history(name, join, fp, skey)
 
-    env = dict(os.environ)
-    env['SIXM_LAUNCH_JOIN'] = '1'
+    sixm_env = {'SIXM_LAUNCH_JOIN': '1', 'SIXM_HOST_LOG': str(sixm_logs_dir() / 'sixm-host.log')}
     if profile.get('mods'):
-        env['LARP_MODS_DIR'] = str(profile['mods'])
+        sixm_env['LARP_MODS_DIR'] = str(profile['mods'])
         client_dll = Path(profile['mods']) / 'sixm.dll'
         if client_dll.is_file():
-            env['SIXM_CLIENT_DLL'] = str(client_dll)
-    env['SIXM_HOST_LOG'] = str(sixm_logs_dir() / 'sixm-host.log')
+            sixm_env['SIXM_CLIENT_DLL'] = str(client_dll)
 
-    if exe.suffix.lower() == '.exe':
-        subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
-    else:
-        subprocess.Popen(['cmd.exe', '/c', str(exe)], cwd=exe.parent, env=env)
+    started_direct = hasattr(hub, 'save_manager') and hub.save_manager.direct_play(hub, profile, extra_env=sixm_env)
+    if not started_direct:
+        env = dict(os.environ, **sixm_env)
+        if exe.suffix.lower() == '.exe':
+            subprocess.Popen([str(exe)], cwd=exe.parent, env=env)
+        else:
+            subprocess.Popen(['cmd.exe', '/c', str(exe)], cwd=exe.parent, env=env)
 
     if hasattr(hub, 'session_sync'):
         hub.session_sync.record_launch(hub, profile)

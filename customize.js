@@ -11,12 +11,19 @@ const THEMES={
  jungle:{label:'Jungle',accent:'#4fd18b',bg:'#0c1511',panel:'#14211a',side:'#0f1a14',text:'#e8f4ec',muted:'#98b3a3',line:'#2a3f33'},
  mono:{label:'Mono',accent:'#e6e6e6',bg:'#111111',panel:'#1b1b1b',side:'#151515',text:'#f0f0f0',muted:'#a0a0a0',line:'#333333'}};
 const ART_THEMES=[
- {id:'vice-glass',label:'Vice City Glass',subtitle:'Frosted liquid glass over Vice City',theme:'glass',artPreset:'default',wallDim:68,wallBlur:0,clarity:95},
- {id:'vice-neon',label:'Vice Neon',subtitle:'Neon-soaked Vice City night strip',theme:'vice',artPreset:'vice-neon',wallDim:62,wallBlur:0},
- {id:'leonida-keys',label:'Leonida Keys',subtitle:'Tropical turquoise coast of the Keys',theme:'ocean',artPreset:'leonida-keys',wallDim:62,wallBlur:0},
- {id:'sunset-skyline',label:'Sunset Blvd',subtitle:'Golden hour over the Vice City skyline',theme:'sunset',artPreset:'sunset-skyline',wallDim:62,wallBlur:0},
- {id:'grassrivers',label:'Grassrivers',subtitle:'Emerald wetlands of southern Leonida',theme:'jungle',artPreset:'grassrivers',wallDim:64,wallBlur:0},
- {id:'mount-kalaga',label:'Mount Kalaga',subtitle:'Misty peaks & midnight indigo tones',theme:'midnight',artPreset:'mount-kalaga',wallDim:64,wallBlur:0}];
+ {id:'jason-lucia-01',label:'Jason & Lucia',subtitle:'Liquid glass over the Vice City key art',theme:'glass',artPreset:'default',wallDim:66,wallBlur:0,clarity:95},
+ {id:'jason-lucia-02',label:'Vice Nights',subtitle:'Jason & Lucia in neon Vice City tones',theme:'vice',artPreset:'jason-lucia-02',wallDim:62,wallBlur:0},
+ {id:'jason-lucia-beach',label:'Vice Beach',subtitle:'Coastal turquoise along the shoreline',theme:'ocean',artPreset:'jason-lucia-beach',wallDim:62,wallBlur:0},
+ {id:'jason-lucia-motel',label:'Motel Sunset',subtitle:'Warm golden hour outside the motel',theme:'sunset',artPreset:'jason-lucia-motel',wallDim:64,wallBlur:0},
+ {id:'jason-lucia-robbery',label:'Heist Night',subtitle:'High-stakes neon robbery in motion',theme:'vice',artPreset:'jason-lucia-robbery',wallDim:64,wallBlur:0},
+ {id:'jason-lucia-lock-and-load',label:'Lock & Load',subtitle:'Crisp monochrome over heavy firepower',theme:'mono',artPreset:'jason-lucia-lock-and-load',wallDim:66,wallBlur:0},
+ {id:'jason-lucia-rooftop',label:'Rooftop View',subtitle:'Frosted glass over the Vice City skyline',theme:'glass',artPreset:'jason-lucia-rooftop',wallDim:66,wallBlur:0,clarity:92},
+ {id:'boobie-ike',label:'Boobie Ike',subtitle:'Vice City nightlife & magenta club glow',theme:'vice',artPreset:'boobie-ike',wallDim:64,wallBlur:0},
+ {id:'brian-heder',label:'Brian Heder',subtitle:'Deep ocean blue from the Keys boatyard',theme:'ocean',artPreset:'brian-heder',wallDim:64,wallBlur:0},
+ {id:'cal-hampton',label:'Cal Hampton',subtitle:'Emerald coastal greens of Leonida',theme:'jungle',artPreset:'cal-hampton',wallDim:64,wallBlur:0},
+ {id:'drequan-priest',label:"Dre'Quan Priest",subtitle:'Midnight indigo from Only Raw Records',theme:'midnight',artPreset:'drequan-priest',wallDim:64,wallBlur:0},
+ {id:'raul-bautista',label:'Raul Bautista',subtitle:'Warm amber tones for the veteran heist',theme:'sunset',artPreset:'raul-bautista',wallDim:64,wallBlur:0},
+ {id:'real-dimez',label:'Real Dimez',subtitle:'Electric violet & Vice City starlight',theme:'midnight',artPreset:'real-dimez',wallDim:64,wallBlur:0}];
 const COLORS=[['accent','Accent'],['bg','Background'],['panel','Cards & panels'],['side','Sidebar'],['text','Text'],['muted','Secondary text'],['line','Borders']];
 const DEFAULTS={theme:'glass',font:'sf',colors:{},photoStyle:'thumb',photoFit:'cover',density:'compact',brand:'',tagline:'',artPreset:'default',welcomeVersion:'',fontScale:100,radius:12,wallDim:70,wallBlur:0,photoDim:45,clarity:100};
 let saved=load(),draft=null,photos={},artPresets={},appVersion='',isFirstRun=false,welcomeShown=false,online=false;
@@ -77,7 +84,7 @@ const base=document.createElement('style');base.textContent=`
 /* Welcome / Post-Update Official Artwork Theme Picker */
 #themeWelcome{width:780px;max-width:94vw;max-height:92vh;overflow:auto;padding:0}
 #themeWelcome::backdrop{background:rgba(0,0,0,.52);backdrop-filter:blur(4px)}
-#themeWelcome .wt-head{padding:24px 28px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+#themeWelcome .wt-head{position:sticky;top:0;z-index:2;background:var(--panel);padding:20px 28px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
 #themeWelcome .wt-head h2{margin:4px 0 6px;font-size:22px}
 #themeWelcome .wt-head p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
 #themeWelcome .wt-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:20px 28px}
@@ -95,7 +102,7 @@ const base=document.createElement('style');base.textContent=`
 #themeWelcome .wt-info{padding:11px 12px 12px;display:flex;flex-direction:column;gap:3px}
 #themeWelcome .wt-info strong{font-size:14px;color:var(--text)}
 #themeWelcome .wt-info span{font-size:12px;color:var(--muted);line-height:1.35}
-#themeWelcome .wt-foot{padding:14px 28px 20px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#themeWelcome .wt-foot{position:sticky;bottom:0;z-index:2;background:var(--panel);padding:14px 28px 18px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #themeWelcome .wt-foot .small{margin:0}
 #themeWelcome .wt-actions{display:flex;gap:8px;align-items:center}
 `;
@@ -151,7 +158,7 @@ aside{border-width:0 1px 0 0!important;box-shadow:none}
 .mod-article p,.mod-article li{color:${mix(p.text,p.muted,.3)}}
 .mod-article pre,.file-list{border-radius:${gr}px}.file-list{padding:12px 16px}
 dialog{background:${glassBg(Math.max(+t,.6))}!important;-webkit-backdrop-filter:blur(${bl+6}px) saturate(180%);backdrop-filter:blur(${bl+6}px) saturate(180%);border:1px solid rgba(255,255,255,.16)!important}
-#hubSettings .hs-head,#hubSettings .hs-foot{background:${rgba(p.panel,.55)};-webkit-backdrop-filter:blur(${bl}px);backdrop-filter:blur(${bl}px)}
+#hubSettings .hs-head,#hubSettings .hs-foot,#themeWelcome .wt-head,#themeWelcome .wt-foot{background:${rgba(p.panel,.55)};-webkit-backdrop-filter:blur(${bl}px);backdrop-filter:blur(${bl}px)}
 button{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.14)}
 input:not([type=checkbox]):not([type=color]):not([type=range]),select,textarea,.option-row textarea,.rec-noteedit textarea{background:rgba(0,0,0,.24);border-color:rgba(255,255,255,.12)}
 :is(.rec-cap,.rec-note,.rec-edit,.rec-base,.preset-preview pre){background:rgba(0,0,0,.22);border-color:rgba(255,255,255,.09)}

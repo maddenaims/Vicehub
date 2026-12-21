@@ -27,14 +27,38 @@ class T(unittest.TestCase):
     def test_defaults_and_clean(self):
         v = customize.view(self.h)
         self.assertEqual(v['theme'], 'glass'); self.assertEqual(v['clarity'], 100)
-        self.assertIn('wallpaper', v['photos']); self.assertTrue(v['photos']['wallpaper'].startswith('/hub-art/default-wallpaper.webp'))
+        self.assertIn('wallpaper', v['photos']); self.assertTrue(v['photos']['wallpaper'].startswith('/hub-art/default-wallpaper.jpg'))
         customize.clear_photo(self.h, 'wallpaper')
         self.assertNotIn('wallpaper', customize.view(self.h)['photos'])
         c = customize.clean({'theme': 'nope', 'colors': {'accent': 'red', 'bg': '#ABCDEF', 'x': '#000000'},
-                             'fontScale': 999, 'radius': -5, 'photoStyle': 'banner', 'brand': '  a   b ' + 'x' * 50})
+                             'fontScale': 999, 'radius': -5, 'photoStyle': 'banner', 'brand': '  a   b ' + 'x' * 50,
+                             'artPreset': 'vice-neon'})
         self.assertEqual(c['theme'], 'glass'); self.assertEqual(c['colors'], {'bg': '#abcdef'})
-        self.assertEqual((c['fontScale'], c['radius'], c['photoStyle']), (130, 0, 'banner'))
+        self.assertEqual((c['fontScale'], c['radius'], c['photoStyle'], c['artPreset']), (130, 0, 'banner', 'default'))
         self.assertTrue(c['brand'].startswith('a b')); self.assertLessEqual(len(c['brand']), 24)
+
+    def test_splash_art_presets_exclude_postcards(self):
+        v = customize.view(self.h)
+        presets = v['artPresets']
+        self.assertEqual(len(presets), 13)
+        for item in presets:
+            self.assertNotIn('postcard', item['id'].lower())
+            self.assertNotIn('postcard', customize.ART_PRESET_FILES[item['id']].lower())
+            headers = {}
+            out = []
+            hd = SimpleNamespace(path=item['url'], wfile=io.BytesIO(), send_response=out.append,
+                                 send_header=lambda k, val, h=headers: h.__setitem__(k, val),
+                                 end_headers=lambda: None, respond=lambda val, s=200: out.append(s))
+            customize.serve_art(hd, self.h)
+            self.assertEqual(out[0], 200, item['url'])
+            self.assertEqual(headers.get('Content-Type'), 'image/jpeg', item['url'])
+            self.assertTrue(hd.wfile.getvalue().startswith(b'\xff\xd8\xff'), item['url'])
+        for bad in ('/hub-art/default-Vice_City_Postcard_landscape.jpg', '/hub-art/default-vice-neon.webp', '/hub-art/default-wallpaper.webp'):
+            out = []
+            hd = SimpleNamespace(path=bad, wfile=io.BytesIO(), send_response=out.append, send_header=lambda *a: None,
+                                 end_headers=lambda: None, respond=lambda val, s=200: out.append(s))
+            customize.serve_art(hd, self.h)
+            self.assertEqual(out[0], 404, bad)
 
     def test_save_roundtrip(self):
         customize.save(self.h, {'theme': 'vice', 'tagline': 'Night'})

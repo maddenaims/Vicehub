@@ -651,7 +651,7 @@ def _open_launcher(exe):
         os.startfile(str(exe), cwd=str(exe.parent))
 
 
-def direct_play(h, p):
+def direct_play(h, p, extra_env=None):
     """Start the game for launcher `p` directly. False when this launcher has no direct start
     (the caller then opens the launcher). If the game process fails within a few seconds,
     the launcher is opened instead."""
@@ -660,6 +660,8 @@ def direct_play(h, p):
         return False
     argv, cwd, extra, log = cmd
     env = dict(os.environ, **extra)
+    if extra_env:
+        env.update(extra_env)
     out = subprocess.DEVNULL
     if log:
         log.parent.mkdir(parents=True, exist_ok=True)

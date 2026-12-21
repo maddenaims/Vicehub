@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1
+
+- **Launch Splash Hide Fix**: Pressing **Esc** or clicking the launch splash screen now only hides the overlay visually while shader monitoring and **Left Shift** auto-continue keep running in the background—and **Esc** is swallowed while the splash is visible so it never passes through to stop or cancel the game or launcher.
+- **Accidental Stop-Button Guard**: Added a short cooldown after dismissing the splash screen so an extra click over the Play/Stop button underneath won't accidentally stop the game.
+- **FasterMP (SixM) Direct Launch & Splash**: **Boot & Join** on the FasterMP tab now launches straight into the game engine (bypassing the VODKA launcher UI) with the full-screen GTA VI launch splash and live running-game status sync.
+- **Artwork Themes Update**: Updated the built-in GTA VI artwork themes to use the clean landscape loading screen images from the launch splash collection.
+
 ## 2.1.0
 
 - **Seamless GTA VI Launch Splash & Auto-Continue**: Clicking **Play** now opens a full-screen borderless splash that randomly cycles **19 HD official Grand Theft Auto VI wallpapers** with smooth crossfades, monitors shader prewarming progress, waits for the continue screen, automatically presses **Left Shift** to enter the game, and fades out seamlessly.

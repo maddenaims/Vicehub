@@ -124,7 +124,15 @@ internal class HubWindow:Form {
     void ShowLaunchSplash(string launcher,string accentHex,string bgHex,string imageDataUrl){
         try{if(launchSplash!=null&&!launchSplash.IsDisposed)launchSplash.Close();}catch{}
         Screen scr=Screen.PrimaryScreen??Screen.FromControl(this);
-        launchSplash=new LaunchSplashForm(home,scr.Bounds,launcher,accentHex,bgHex,imageDataUrl);
+        launchSplash=new LaunchSplashForm(home,scr.Bounds,launcher,accentHex,bgHex,imageDataUrl,delegate{
+            try{
+                if(view!=null&&view.CoreWebView2!=null){
+                    Dictionary<string,object> msg=new Dictionary<string,object>();
+                    msg["type"]="hub-launch-splash-dismissed";
+                    view.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(msg));
+                }
+            }catch{}
+        });
         launchSplash.FormClosed+=delegate{ if(launchSplash!=null&&launchSplash.IsDisposed)launchSplash=null; };
         launchSplash.Show();
     }
@@ -401,6 +409,7 @@ internal class BadgeForm:OverlayForm {
 // monitors shader prewarming, auto-presses Spacebar to pass the continue prompt, then fades into the game.
 internal class LaunchSplashForm:Form {
     delegate bool EnumWindowsProc(IntPtr hwnd,IntPtr lParam);
+    delegate IntPtr LowLevelKeyboardProc(int nCode,IntPtr wParam,IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left,Top,Right,Bottom; }
     [StructLayout(LayoutKind.Sequential)] struct INPUT { public uint type; public InputUnion u; }
     [StructLayout(LayoutKind.Explicit)] struct InputUnion {
@@ -422,6 +431,10 @@ internal class LaunchSplashForm:Form {
     [DllImport("user32.dll")] static extern bool AttachThreadInput(uint idAttach,uint idAttachTo,bool fAttach);
     [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int cx,int cy,uint flags);
     [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint nInputs,INPUT[] pInputs,int cbSize);
+    [DllImport("user32.dll",SetLastError=true)] static extern IntPtr SetWindowsHookEx(int idHook,LowLevelKeyboardProc lpfn,IntPtr hMod,uint dwThreadId);
+    [DllImport("user32.dll",SetLastError=true)] static extern bool UnhookWindowsHookEx(IntPtr hhk);
+    [DllImport("user32.dll",SetLastError=true)] static extern IntPtr CallNextHookEx(IntPtr hhk,int nCode,IntPtr wParam,IntPtr lParam);
+    [DllImport("kernel32.dll",CharSet=CharSet.Auto,SetLastError=true)] static extern IntPtr GetModuleHandle(string lpModuleName);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(uint access,bool inherit,uint pid);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool QueryFullProcessImageName(IntPtr hProc,int flags,StringBuilder text,ref int size);
@@ -459,8 +472,11 @@ internal class LaunchSplashForm:Form {
     string stageText;
     double animSec=0;
     int shaderDone=0,shaderTotal=0;
+    readonly Action onVisualDismiss;
+    LowLevelKeyboardProc escHookProc;
+    IntPtr escHook=IntPtr.Zero;
     bool sawPrewarm=false,logShadersReady=false,gameEnteredLoading=false,autoContinueStarted=false;
-    bool fadingOut=false,closingSelf=false;
+    bool hidingVisual=false,visualHidden=false,fadingOut=false,closingSelf=false;
 
     static Color ParseHexColor(string hex,Color fallback){
         if(String.IsNullOrEmpty(hex))return fallback;
@@ -509,7 +525,8 @@ internal class LaunchSplashForm:Form {
         }
     }
 
-    public LaunchSplashForm(string homeDir,Rectangle bounds,string launcher,string accentHex,string bgHex,string imageDataUrl){
+    public LaunchSplashForm(string homeDir,Rectangle bounds,string launcher,string accentHex,string bgHex,string imageDataUrl,Action onDismiss){
+        onVisualDismiss=onDismiss;
         launcherName=String.IsNullOrWhiteSpace(launcher)?"Grand Theft Auto VI":launcher.Trim();
         accentColor=ParseHexColor(accentHex,Color.FromArgb(159,220,255));
         bgColor=ParseHexColor(bgHex,Color.FromArgb(11,15,26));
@@ -550,8 +567,9 @@ internal class LaunchSplashForm:Form {
             currentBmp=DecodeDataUrl(imageDataUrl,bounds.Width,bounds.Height);
         }
 
-        KeyDown+=delegate(object s,KeyEventArgs e){ if(e.KeyCode==Keys.Escape)BeginFadeOut(); };
-        MouseClick+=delegate{ BeginFadeOut(); };
+        KeyDown+=delegate(object s,KeyEventArgs e){ if(e.KeyCode==Keys.Escape){ e.Handled=true; HideVisualOnly(); } };
+        MouseClick+=delegate{ HideVisualOnly(); };
+        InstallEscHook();
 
         lastTick=DateTime.UtcNow;
         animTimer.Interval=16;
@@ -559,9 +577,56 @@ internal class LaunchSplashForm:Form {
         animTimer.Start();
     }
 
+    void InstallEscHook(){
+        try{
+            if(escHook!=IntPtr.Zero)return;
+            escHookProc=EscHookCallback;
+            escHook=SetWindowsHookEx(13,escHookProc,GetModuleHandle(null),0);
+        }catch{}
+    }
+    void UninstallEscHook(){
+        try{
+            if(escHook!=IntPtr.Zero){
+                UnhookWindowsHookEx(escHook);
+                escHook=IntPtr.Zero;
+            }
+        }catch{}
+    }
+    IntPtr EscHookCallback(int nCode,IntPtr wParam,IntPtr lParam){
+        if(nCode>=0&&!visualHidden&&!fadingOut&&!closingSelf){
+            int vk=Marshal.ReadInt32(lParam);
+            if(vk==0x1B){
+                int msg=wParam.ToInt32();
+                if(msg==0x0100||msg==0x0104){
+                    if(!hidingVisual){
+                        try{ if(!IsDisposed&&IsHandleCreated)BeginInvoke(new Action(HideVisualOnly)); }catch{}
+                    }
+                    return (IntPtr)1;
+                }
+                if(msg==0x0101||msg==0x0105){
+                    return (IntPtr)1;
+                }
+            }
+        }
+        return CallNextHookEx(escHook,nCode,wParam,lParam);
+    }
+
+    public void HideVisualOnly(){
+        if(hidingVisual||visualHidden||fadingOut||closingSelf)return;
+        hidingVisual=true;
+        if(onVisualDismiss!=null){try{onVisualDismiss();}catch{}}
+        if(gameHwnd!=IntPtr.Zero){try{ForceFocusWindow(gameHwnd);}catch{}}
+    }
+
     public void BeginFadeOut(){
-        if(fadingOut)return;
+        if(fadingOut||closingSelf)return;
         fadingOut=true;
+        UninstallEscHook();
+        if(visualHidden){
+            closingSelf=true;animTimer.Stop();
+            Close();
+            return;
+        }
         if(gameHwnd!=IntPtr.Zero){try{ForceFocusWindow(gameHwnd);}catch{}}
     }
 
@@ -573,9 +638,15 @@ internal class LaunchSplashForm:Form {
         animSec=(now-startedAt).TotalSeconds;
 
         if(fadingOut){
+            if(visualHidden){
+                closingSelf=true;animTimer.Stop();
+                Close();
+                return;
+            }
             double next=Opacity-0.055;
             if(next<=0.01){
                 closingSelf=true;animTimer.Stop();
+                UninstallEscHook();
                 if(gameHwnd!=IntPtr.Zero){try{ForceFocusWindow(gameHwnd);}catch{}}
                 Close();
                 return;
@@ -585,39 +656,56 @@ internal class LaunchSplashForm:Form {
             return;
         }
 
-        if(Opacity<1.0)Opacity=Math.Min(1.0,Opacity+0.085);
-
-        // Advance static poster slideshow with smooth fade-in / fade-out crossfade
-        if(posterPaths.Count>1){
-            posterElapsed+=dt;
-            if(!crossfading&&posterElapsed>=PosterHoldSec){
-                string prevPath=posterPaths[posterIndex];
-                posterIndex++;
-                if(posterIndex>=posterPaths.Count){
-                    posterIndex=0;
-                    ShufflePosters(prevPath);
-                }
+        if(hidingVisual&&!visualHidden){
+            double next=Opacity-0.09;
+            if(next<=0.01){
+                visualHidden=true;
+                hidingVisual=false;
+                UninstallEscHook();
+                TopMost=false;
+                Hide();
+                if(currentBmp!=null){currentBmp.Dispose();currentBmp=null;}
                 if(nextBmp!=null){nextBmp.Dispose();nextBmp=null;}
-                nextBmp=LoadPosterFile(posterPaths[posterIndex],Width,Height);
-                if(nextBmp!=null){
-                    crossfading=true;
-                    crossfadeAlpha=0f;
-                }else{
-                    posterElapsed=0;
-                }
+                if(gameHwnd!=IntPtr.Zero){try{ForceFocusWindow(gameHwnd);}catch{}}
+            }else{
+                Opacity=next;
+                Invalidate();
             }
-            if(crossfading){
-                double t=(posterElapsed-PosterHoldSec)/PosterFadeSec;
-                if(t>=1.0){
-                    if(currentBmp!=null)currentBmp.Dispose();
-                    currentBmp=nextBmp;
-                    nextBmp=null;
-                    crossfading=false;
-                    crossfadeAlpha=0f;
-                    posterElapsed=0;
-                }else{
-                    float u=(float)Math.Max(0.0,Math.Min(1.0,t));
-                    crossfadeAlpha=u*u*(3f-2f*u); // smoothstep ease
+        }else if(!visualHidden){
+            if(Opacity<1.0)Opacity=Math.Min(1.0,Opacity+0.085);
+
+            // Advance static poster slideshow with smooth fade-in / fade-out crossfade
+            if(posterPaths.Count>1){
+                posterElapsed+=dt;
+                if(!crossfading&&posterElapsed>=PosterHoldSec){
+                    string prevPath=posterPaths[posterIndex];
+                    posterIndex++;
+                    if(posterIndex>=posterPaths.Count){
+                        posterIndex=0;
+                        ShufflePosters(prevPath);
+                    }
+                    if(nextBmp!=null){nextBmp.Dispose();nextBmp=null;}
+                    nextBmp=LoadPosterFile(posterPaths[posterIndex],Width,Height);
+                    if(nextBmp!=null){
+                        crossfading=true;
+                        crossfadeAlpha=0f;
+                    }else{
+                        posterElapsed=0;
+                    }
+                }
+                if(crossfading){
+                    double t=(posterElapsed-PosterHoldSec)/PosterFadeSec;
+                    if(t>=1.0){
+                        if(currentBmp!=null)currentBmp.Dispose();
+                        currentBmp=nextBmp;
+                        nextBmp=null;
+                        crossfading=false;
+                        crossfadeAlpha=0f;
+                        posterElapsed=0;
+                    }else{
+                        float u=(float)Math.Max(0.0,Math.Min(1.0,t));
+                        crossfadeAlpha=u*u*(3f-2f*u); // smoothstep ease
+                    }
                 }
             }
         }
@@ -626,12 +714,14 @@ internal class LaunchSplashForm:Form {
             lastProbe=now;
             ProbeGameState();
         }
-        Invalidate();
+        if(!visualHidden&&!hidingVisual)Invalidate();
     }
 
     void ProbeGameState(){
-        // Keep splash visually above the game window without stealing keyboard focus away from it.
-        SetWindowPos(Handle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
+        if(!visualHidden&&!hidingVisual){
+            // Keep splash visually above the game window without stealing keyboard focus away from it.
+            SetWindowPos(Handle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
+        }
 
         if(gameHwnd==IntPtr.Zero){
             uint pid;string exePath;
@@ -641,11 +731,13 @@ internal class LaunchSplashForm:Form {
                 gameSeenAt=DateTime.UtcNow;
                 lastPrewarmActivity=DateTime.UtcNow;
                 ResolveLauncherDirs(exePath);
-                // Ensure splash covers the exact monitor the game opened on
-                try{
-                    Rectangle gb=Screen.FromHandle(gameHwnd).Bounds;
-                    if(gb!=Bounds){Bounds=gb;}
-                }catch{}
+                if(!visualHidden&&!hidingVisual){
+                    // Ensure splash covers the exact monitor the game opened on
+                    try{
+                        Rectangle gb=Screen.FromHandle(gameHwnd).Bounds;
+                        if(gb!=Bounds){Bounds=gb;}
+                    }catch{}
+                }
                 stageText="Initializing graphics & shaders…";
             }else if(animSec>=30.0){
                 BeginFadeOut();
@@ -825,7 +917,9 @@ internal class LaunchSplashForm:Form {
                         if(fadingOut||closingSelf||gameEnteredLoading)break;
                         stageText="Continuing into game…";
                         ForceFocusWindow(target);
-                        SetWindowPos(splashHandle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
+                        if(!visualHidden&&!hidingVisual){
+                            SetWindowPos(splashHandle,new IntPtr(-1),0,0,0,0,0x0001|0x0002|0x0010);
+                        }
                         Thread.Sleep(120);
                         SendShiftKey();
                         for(int w=0;w<8;w++){
@@ -1027,6 +1121,7 @@ internal class LaunchSplashForm:Form {
     }
 
     protected override void Dispose(bool disposing){
+        UninstallEscHook();
         if(disposing){
             animTimer.Stop();animTimer.Dispose();
             if(currentBmp!=null)currentBmp.Dispose();

@@ -137,8 +137,8 @@ button.is-running:hover{background:#dc4f4f!important;box-shadow:0 6px 18px rgba(
 <dialog id="deleteLauncherDialog"><form id="deleteLauncherForm"><h2 id="dlTitle">Remove launcher?</h2><p id="dlLead"></p><div class="dl-path" id="dlPath"></div><div class="dl-box" id="dlImportBox"><label class="check"><input type="checkbox" name="doImport" id="dlDoImport"> Import / sync into another launcher before deleting</label><div class="dl-import-fields hidden" id="dlImportFields"><select name="importTo" id="dlImportTo"></select><div class="dl-checks"><label><input type="checkbox" name="importSaves" checked> Saves</label><label><input type="checkbox" name="importSettings" checked> Settings</label><label><input type="checkbox" name="importMods" checked> Mods</label></div><div class="small">Destination saves, settings, and overwritten mods are backed up automatically first.</div></div></div><label class="dl-radio danger-opt"><input type="radio" name="deleteMode" value="files" checked><div class="dl-radio-body"><strong>Remove launcher &amp; delete its files</strong><span>Removes it from ViceHub and sends the launcher folder above to the Windows Recycle Bin.</span></div></label><label class="dl-radio"><input type="radio" name="deleteMode" value="hub"><div class="dl-radio-body"><strong>Remove from ViceHub only</strong><span>Keeps all launcher files, saves, and mods untouched on your PC.</span></div></label><div class="actions"><button type="button" id="dlCancel">Cancel</button><button type="submit" class="danger" id="dlConfirm">Delete launcher &amp; files</button></div></form></dialog><input type="file" id="zipFile" accept=".zip" hidden><div id="toast" role="status"></div>
 <script>
 let state,page='launchers',busy=false;const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const _pickWaiters={};
-if(window.chrome?.webview){window.chrome.webview.addEventListener('message',e=>{const m=e.data;if(m&&m.type==='hub-pick-result'&&_pickWaiters[m.id]){const fn=_pickWaiters[m.id];delete _pickWaiters[m.id];fn(m.path||'')}})}
+const _pickWaiters={};let _splashDismissedAt=0;
+if(window.chrome?.webview){window.chrome.webview.addEventListener('message',e=>{const m=e.data;if(m&&m.type==='hub-launch-splash-dismissed'){_splashDismissedAt=Date.now();return;}if(m&&m.type==='hub-pick-result'&&_pickWaiters[m.id]){const fn=_pickWaiters[m.id];delete _pickWaiters[m.id];fn(m.path||'')}})}
 async function pickPath({kind='folder',title='',initial='',filter=''}={}){
  if(window.chrome?.webview){
   const id='p_'+Date.now()+'_'+Math.random().toString(36).slice(2,8);
@@ -192,6 +192,7 @@ async function showLaunchSplash(profileId){
 function hideLaunchSplash(){
  try{window.chrome?.webview?.postMessage({type:'hub-launch-splash-hide'})}catch(e){}
 }
+window.showLaunchSplash=showLaunchSplash;window.hideLaunchSplash=hideLaunchSplash;
 async function executeLaunch(args){
  if(args.direct)await showLaunchSplash(args.id);
  const ok=await api('launch',args);
@@ -362,7 +363,7 @@ function syncPlayButtons(){
  if(hpBadge){hpBadge.textContent=isRun?'● RUNNING':'READY TO PLAY';}
 }
 async function stopRunningGame(){
- if(busy)return;busy=true;hideLaunchSplash();
+ if(busy||Date.now()-_splashDismissedAt<1200)return;busy=true;hideLaunchSplash();
  const btns=[$('#sidebarPlay'),$('#homePlayBtn')].filter(Boolean);
  btns.forEach(b=>b.disabled=true);
  try{
@@ -384,6 +385,7 @@ async function pollGameStatus(){
   }
  }catch(e){}
 }
+window.pollGameStatus=pollGameStatus;
 function render(){const pageChanged=_lastPage!==page;_lastPage=page;if(pageChanged)vhAnimateEnter($('#content'));const titles={fastermp:['FasterMP (SixM)','Browse live multiplayer servers, boot directly in, manage your install, and keep RP character notes.'],browse:['Browse Mods','Discover, keep and manage mods across your launchers.'],settings:['Settings','Manage launchers, open a launcher UI, and edit game settings or presets.'],launchers:['Home','Jump right in, check updates, and pick up where you left off.'],saves:['Every save. One place.','See each launcher’s saves and completion, and keep copies in the hub.'],mods:['Your mod library','Retain packages, manage installations, and keep every setup organized.'],activity:['Workspace activity','A running history of plays, saves and mod changes.'],recordings:['Your recordings','Every OBS recording with its CapFrameX FPS data, organized by launcher.']};$('#heading').textContent=titles[page][0];$('#subtitle').textContent=titles[page][1];$('#add').hidden=!(page==='settings'||(page==='launchers'&&!state.profiles.length));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const activeProf=getActiveProfile();
 const stats=`<div class="stats lc-stats"><div class="stat"><strong>${state.saves.length.toString().padStart(2,'0')}</strong><span>Save snapshots</span></div><div class="stat"><strong>${(state.packages||[]).length.toString().padStart(2,'0')}</strong><span>Mod packages</span></div><div class="stat"><strong>${state.profiles.length.toString().padStart(2,'0')}</strong><span>Setup${state.profiles.length===1?'':'s'}</span></div></div>`;
 if(page==='launchers'){

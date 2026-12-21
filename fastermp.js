@@ -1033,6 +1033,9 @@
     }
     fmp.booting = true;
     drawFasterMP();
+    if(typeof window.showLaunchSplash === 'function'){
+      await window.showLaunchSplash(pid);
+    }
     try{
       const res = await fmpPost('fmp-boot', {
         profileId: pid,
@@ -1045,8 +1048,13 @@
       toast(res.note || 'Launched into FasterMP!');
       $('#fmpServerModal')?.open && $('#fmpServerModal').close();
       $('#fmpDirectModal')?.open && $('#fmpDirectModal').close();
+      if(typeof window.pollGameStatus === 'function'){
+        setTimeout(window.pollGameStatus, 1500);
+        setTimeout(window.pollGameStatus, 4000);
+      }
       loadFasterMP(false);
     }catch(e){
+      if(typeof window.hideLaunchSplash === 'function') window.hideLaunchSplash();
       toast(e.message);
     }finally{
       fmp.booting = false;

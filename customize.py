@@ -27,12 +27,19 @@ NUMBERS = {  # key: (min, max, default)
 }
 TEXTS = {'brand': 24, 'tagline': 40}
 ART_PRESETS = (
-    ('default', 'wallpaper.webp'),
-    ('vice-neon', 'vice-neon.webp'),
-    ('leonida-keys', 'leonida-keys.webp'),
-    ('sunset-skyline', 'sunset-skyline.webp'),
-    ('grassrivers', 'grassrivers.webp'),
-    ('mount-kalaga', 'mount-kalaga.webp'),
+    ('default', 'splash/Jason_and_Lucia_01_landscape.jpg'),
+    ('jason-lucia-02', 'splash/Jason_and_Lucia_02_landscape.jpg'),
+    ('jason-lucia-beach', 'splash/Jason_and_Lucia_Beach_landscape.jpg'),
+    ('jason-lucia-motel', 'splash/Jason_and_Lucia_Motel_landscape.jpg'),
+    ('jason-lucia-robbery', 'splash/Jason_and_Lucia_Robbery_landscape.jpg'),
+    ('jason-lucia-lock-and-load', 'splash/Jason_Lucia_Lock_And_Load_landscape.jpg'),
+    ('jason-lucia-rooftop', 'splash/Jason_Lucia_Rooftop_landscape.jpg'),
+    ('boobie-ike', 'splash/Boobie_Ike_landscape.jpg'),
+    ('brian-heder', 'splash/Brian_Heder_landscape.jpg'),
+    ('cal-hampton', 'splash/Cal_Hampton_landscape.jpg'),
+    ('drequan-priest', 'splash/DreQuan_Priest_landscape.jpg'),
+    ('raul-bautista', 'splash/Raul_Bautista_landscape.jpg'),
+    ('real-dimez', 'splash/Real_Dimez_landscape.jpg'),
 )
 ART_PRESET_FILES = dict(ART_PRESETS)
 DEFAULTS = dict(theme='glass', font='sf', colors={}, photoStyle='thumb', photoFit='cover', density='compact',
@@ -40,7 +47,7 @@ DEFAULTS = dict(theme='glass', font='sf', colors={}, photoStyle='thumb', photoFi
                 **{k: v[2] for k, v in NUMBERS.items()})
 MIME = {'png': 'image/png', 'jpg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif'}
 DEFAULT_ART_DIR = Path(__file__).resolve().parent / 'default-art'
-DEFAULT_WALLPAPER = DEFAULT_ART_DIR / 'wallpaper.webp'
+DEFAULT_WALLPAPER = DEFAULT_ART_DIR / ART_PRESET_FILES['default']
 
 
 def _paths(hub):
@@ -104,8 +111,11 @@ def _art_url(preset_id):
     path = DEFAULT_ART_DIR / fname
     if not path.is_file():
         return ''
+    ext = path.suffix.lstrip('.').lower()
+    if ext not in MIME:
+        return ''
     slug = 'wallpaper' if preset_id == 'default' else preset_id
-    return f'/hub-art/default-{slug}.webp?v={int(path.stat().st_mtime)}'
+    return f'/hub-art/default-{slug}.{ext}?v={int(path.stat().st_mtime)}'
 
 
 def _art_presets():
@@ -240,16 +250,15 @@ def serve_art(handler, hub):
         font = Path(__file__).resolve().parent / 'fonts' / 'inter-latin.woff2'
         if not font.is_file(): return handler.respond({'error': 'Not found'}, 404)
         return _send(handler, font.read_bytes(), 'font/woff2')
-    if name == 'default-wallpaper.webp':
-        if not DEFAULT_WALLPAPER.is_file(): return handler.respond({'error': 'Not found'}, 404)
-        return _send(handler, DEFAULT_WALLPAPER.read_bytes(), 'image/webp')
-    if name.startswith('default-') and name.endswith('.webp'):
-        slug = name[len('default-'):-len('.webp')]
-        fname = ART_PRESET_FILES.get(slug)
-        if fname:
-            path = DEFAULT_ART_DIR / fname
-            if path.is_file():
-                return _send(handler, path.read_bytes(), 'image/webp')
+    if name.startswith('default-'):
+        rest, _, ext = name[len('default-'):].rpartition('.')
+        if ext in MIME and rest:
+            slug = 'default' if rest == 'wallpaper' else rest
+            fname = ART_PRESET_FILES.get(slug)
+            if fname:
+                path = DEFAULT_ART_DIR / fname
+                if path.is_file() and path.suffix.lstrip('.').lower() == ext:
+                    return _send(handler, path.read_bytes(), MIME[ext])
         return handler.respond({'error': 'Not found'}, 404)
     stem, _, ext = name.rpartition('.')
     if ext not in MIME or not re.fullmatch(r'[0-9a-f]{32}|wallpaper', stem):
