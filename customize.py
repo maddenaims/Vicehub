@@ -26,15 +26,34 @@ NUMBERS = {  # key: (min, max, default)
     'clarity': (0, 100, 100),
 }
 TEXTS = {'brand': 24, 'tagline': 40}
+ART_PRESETS = (
+    ('default', 'wallpaper.webp'),
+    ('vice-neon', 'vice-neon.webp'),
+    ('leonida-keys', 'leonida-keys.webp'),
+    ('sunset-skyline', 'sunset-skyline.webp'),
+    ('grassrivers', 'grassrivers.webp'),
+    ('mount-kalaga', 'mount-kalaga.webp'),
+)
+ART_PRESET_FILES = dict(ART_PRESETS)
 DEFAULTS = dict(theme='glass', font='sf', colors={}, photoStyle='thumb', photoFit='cover', density='compact',
-                brand='', tagline='', wallpaperRemoved=False, **{k: v[2] for k, v in NUMBERS.items()})
+                brand='', tagline='', wallpaperRemoved=False, artPreset='default', welcomeVersion='',
+                **{k: v[2] for k, v in NUMBERS.items()})
 MIME = {'png': 'image/png', 'jpg': 'image/jpeg', 'webp': 'image/webp', 'gif': 'image/gif'}
-DEFAULT_WALLPAPER = Path(__file__).resolve().parent / 'default-art' / 'wallpaper.webp'
+DEFAULT_ART_DIR = Path(__file__).resolve().parent / 'default-art'
+DEFAULT_WALLPAPER = DEFAULT_ART_DIR / 'wallpaper.webp'
 
 
 def _paths(hub):
     art = hub.DATA / 'launcher-art'
     return hub.DATA / 'hub-customize.json', art
+
+
+def _app_version(hub):
+    home = getattr(hub, 'HOME', None) or Path(__file__).resolve().parent
+    try:
+        return (Path(home) / 'VERSION').read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
 
 
 def _kind(raw):
@@ -71,7 +90,31 @@ def clean(values):
         text = values.get(key, '')
         out[key] = ' '.join(str(text).split())[:limit] if isinstance(text, str) else ''
     out['wallpaperRemoved'] = bool(values.get('wallpaperRemoved', False))
+    art_preset = values.get('artPreset')
+    out['artPreset'] = art_preset if art_preset in ART_PRESET_FILES else 'default'
+    wver = values.get('welcomeVersion', '')
+    out['welcomeVersion'] = ' '.join(str(wver).split())[:24] if isinstance(wver, str) else ''
     return out
+
+
+def _art_url(preset_id):
+    fname = ART_PRESET_FILES.get(preset_id)
+    if not fname:
+        return ''
+    path = DEFAULT_ART_DIR / fname
+    if not path.is_file():
+        return ''
+    slug = 'wallpaper' if preset_id == 'default' else preset_id
+    return f'/hub-art/default-{slug}.webp?v={int(path.stat().st_mtime)}'
+
+
+def _art_presets():
+    items = []
+    for pid, _ in ART_PRESETS:
+        url = _art_url(pid)
+        if url:
+            items.append({'id': pid, 'url': url})
+    return items
 
 
 def _photos(hub, data=None):
@@ -82,16 +125,26 @@ def _photos(hub, data=None):
             stem, _, ext = f.name.rpartition('.')
             if f.is_file() and ext in MIME and stem:
                 result[stem] = f'/hub-art/{f.name}?v={int(f.stat().st_mtime)}'
-    if 'wallpaper' not in result and not (data or {}).get('wallpaperRemoved') and DEFAULT_WALLPAPER.is_file():
-        result['wallpaper'] = f'/hub-art/default-wallpaper.webp?v={int(DEFAULT_WALLPAPER.stat().st_mtime)}'
+    if 'wallpaper' not in result and not (data or {}).get('wallpaperRemoved'):
+        preset = (data or {}).get('artPreset', 'default')
+        url = _art_url(preset) or _art_url('default')
+        if url:
+            result['wallpaper'] = url
     return result
 
 
 def view(hub):
     with _LOCK:
+        path, _ = _paths(hub)
+        is_first_run = not path.is_file()
         data = _load(hub)
         data['photos'] = _photos(hub, data)
+    app_ver = _app_version(hub)
     data['themes'] = list(THEMES)
+    data['artPresets'] = _art_presets()
+    data['appVersion'] = app_ver
+    data['isFirstRun'] = is_first_run
+    data['needsThemePrompt'] = bool(app_ver and data.get('welcomeVersion') != app_ver)
     return data
 
 
@@ -110,16 +163,26 @@ def _remove(art, key):
 
 def _write_settings(hub, data):
     path, _ = _paths(hub)
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + '.tmp')
     tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
     tmp.replace(path)
 
 
 def save(hub, args):
+    _, art = _paths(hub)
     with _LOCK:
+        prev = _load(hub)
         incoming = dict(args) if isinstance(args, dict) else {}
+        if incoming.pop('clearCustomWallpaper', False):
+            _remove(art, 'wallpaper')
+            incoming['wallpaperRemoved'] = False
         if 'wallpaperRemoved' not in incoming:
-            incoming['wallpaperRemoved'] = _load(hub).get('wallpaperRemoved', False)
+            incoming['wallpaperRemoved'] = prev.get('wallpaperRemoved', False)
+        if 'artPreset' not in incoming:
+            incoming['artPreset'] = prev.get('artPreset', 'default')
+        if 'welcomeVersion' not in incoming:
+            incoming['welcomeVersion'] = prev.get('welcomeVersion', '')
         data = clean(incoming)
         _write_settings(hub, data)
 
@@ -180,6 +243,14 @@ def serve_art(handler, hub):
     if name == 'default-wallpaper.webp':
         if not DEFAULT_WALLPAPER.is_file(): return handler.respond({'error': 'Not found'}, 404)
         return _send(handler, DEFAULT_WALLPAPER.read_bytes(), 'image/webp')
+    if name.startswith('default-') and name.endswith('.webp'):
+        slug = name[len('default-'):-len('.webp')]
+        fname = ART_PRESET_FILES.get(slug)
+        if fname:
+            path = DEFAULT_ART_DIR / fname
+            if path.is_file():
+                return _send(handler, path.read_bytes(), 'image/webp')
+        return handler.respond({'error': 'Not found'}, 404)
     stem, _, ext = name.rpartition('.')
     if ext not in MIME or not re.fullmatch(r'[0-9a-f]{32}|wallpaper', stem):
         return handler.respond({'error': 'Not found'}, 404)

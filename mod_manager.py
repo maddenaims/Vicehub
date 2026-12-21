@@ -270,7 +270,8 @@ def exclude_managed(h,profile,entries):
         if profile.get('mods') and Path(rec['target']).is_relative_to(Path(profile['mods'])):
             excluded.add(Path(rec['target']).relative_to(Path(profile['mods'])).as_posix())
     profile['syncExcluded']=sorted(excluded)
-    h.state['conflicts']=[c for c in h.state['conflicts'] if not(c['profile']==profile['id'] and c['file'] in excluded)]
+    if 'conflicts' in h.state:
+        h.state['conflicts']=[c for c in h.state['conflicts'] if not(c['profile']==profile['id'] and c['file'] in excluded)]
 
 def plan(h,pid,profile,mode='mods',prefix='',files=None,replacing=None):
     """files and replacing are for updates: the new version's file list and the installation it takes over."""

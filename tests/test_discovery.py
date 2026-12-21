@@ -35,7 +35,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual((hub.add_found(found), hub.add_found(found)), (2, 0))
         p = next(p for p in hub.state['profiles'] if Path(p['exe']) == a)
         self.assertEqual(p['saves'], str(a.parent/'data/7952987A/saves')); self.assertEqual(p['mods'], str(a.parent/'mods'))
-        self.assertEqual([Path(f).name for f in p['settingsFiles']], ['lmb.toml']); self.assertFalse(p['sync'])
+        self.assertEqual([Path(f).name for f in p['settingsFiles']], ['lmb.toml']); self.assertFalse(p.get('sync'))
         self.assertEqual(len({p['name'] for p in hub.state['profiles']}), 2)
         # Launcher b had no mods/saves folders yet — add_found should create them automatically.
         pb = next(p for p in hub.state['profiles'] if Path(p['exe']) != a)

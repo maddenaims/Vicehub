@@ -235,6 +235,105 @@ class FasterMPTests(unittest.TestCase):
         self.assertIn('LARP_GAME_EXE', diag['problem'])
         self.assertIn('host: DLL loaded', diag['tail'])
 
+    def test_install_job_progress_and_completion(self):
+        import time as _time
+        runner_dir = self.root / 'runner_job'
+        mods_dir = runner_dir / 'mods'
+        mods_dir.mkdir(parents=True)
+        exe = runner_dir / 'larp.exe'
+        exe.write_bytes(b'MZfake')
+        prof = {'id': 'pjob', 'name': 'VODKA', 'exe': str(exe), 'mods': str(mods_dir), 'sync': False}
+        self.hub.state['profiles'].append(prof)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as zf:
+            zf.writestr('sixm.dll', b'MZclientdll')
+            zf.writestr('sixm_host.dll', b'MZhostdll')
+        zip_bytes = buf.getvalue()
+
+        class FakeResp:
+            headers = {'Content-Length': str(len(zip_bytes))}
+            def __init__(self, data):
+                self._bio = io.BytesIO(data)
+            def read(self, n=-1):
+                return self._bio.read(n)
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        fake_rel = {
+            'tag': 'p11.300',
+            'build': 300,
+            'modAsset': {'name': 'sixm-mod-p11.zip', 'url': 'https://example.invalid/mod.zip', 'size': len(zip_bytes), 'digest': ''},
+        }
+        with mock.patch.object(fastermp, 'running_game_process', return_value=None), \
+             mock.patch.object(fastermp, 'latest_release', return_value=fake_rel), \
+             mock.patch('urllib.request.urlopen', return_value=FakeResp(zip_bytes)):
+            started = fastermp.start_install_job(self.hub, 'pjob')
+            jid = started['jobId']
+            status = None
+            for _ in range(100):
+                status = fastermp.install_job_status(self.hub, jid)
+                if status['status'] != 'running':
+                    break
+                _time.sleep(0.02)
+            self.assertEqual(status['status'], 'done')
+            self.assertEqual(status['percent'], 100)
+            self.assertIn('overview', status)
+            self.assertEqual(status['overview']['profiles'][0]['installed'], 'yes')
+
+    def test_auto_create_mods_folder_and_dependencies(self):
+        runner_dir = self.root / 'runner_fresh'
+        runner_dir.mkdir(parents=True)
+        exe = runner_dir / 'larp.exe'
+        exe.write_bytes(b'MZfake')
+        # Profile has NO mods folder configured yet
+        prof = {'id': 'pfresh', 'name': 'FreshRunner', 'exe': str(exe), 'mods': '', 'sync': False}
+        self.hub.state['profiles'].append(prof)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w') as zf:
+            zf.writestr('sixm-mod/sixm.dll', b'MZclientdll')
+            zf.writestr('sixm-mod/sixm_host.dll', b'MZhostdll')
+            zf.writestr('sixm-mod/extra_dep.dll', b'MZdepdll')
+            zf.writestr('sixm-mod/config.json', b'{"ok":true}')
+            zf.writestr('sixm-mod/README.md', b'ignored doc')
+        zip_bytes = buf.getvalue()
+
+        class FakeResp:
+            headers = {'Content-Length': str(len(zip_bytes))}
+            def __init__(self, data):
+                self._bio = io.BytesIO(data)
+            def read(self, n=-1):
+                return self._bio.read(n)
+            def __enter__(self):
+                return self
+            def __exit__(self, *a):
+                return False
+
+        fake_rel = {
+            'tag': 'p11.301',
+            'build': 301,
+            'modAsset': {'name': 'sixm-mod-p11.zip', 'url': 'https://example.invalid/mod.zip', 'size': len(zip_bytes), 'digest': ''},
+        }
+        with mock.patch.object(fastermp, 'running_game_process', return_value=None), \
+             mock.patch.object(fastermp, '_missing_vc_redist_dlls', return_value=[]), \
+             mock.patch.object(fastermp, 'latest_release', return_value=fake_rel), \
+             mock.patch('urllib.request.urlopen', return_value=FakeResp(zip_bytes)):
+            res = fastermp.install_to_profile(self.hub, 'pfresh')
+            self.assertTrue(res['ok'])
+            self.assertTrue(res['createdModsDir'])
+            expected_mods = runner_dir / 'mods'
+            self.assertEqual(Path(prof['mods']), expected_mods)
+            self.assertTrue((expected_mods / 'sixm.dll').is_file())
+            self.assertTrue((expected_mods / 'sixm_host.dll').is_file())
+            self.assertTrue((expected_mods / 'extra_dep.dll').is_file())
+            self.assertTrue((expected_mods / 'config.json').is_file())
+            self.assertFalse((expected_mods / 'README.md').exists())
+            self.assertTrue(fastermp.sixm_data_dir().is_dir())
+            self.assertTrue(fastermp.sixm_logs_dir().is_dir())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -16,8 +16,7 @@ class HubTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         hub.DATA = self.root/'data'; hub.DATA.mkdir()
         hub.CONFIG = hub.DATA/'state.json'
-        hub.LIB = hub.DATA/'mods'; hub.LIB.mkdir()
-        hub.state = dict(profiles=[], events=[], conflicts=[])
+        hub.state = dict(profiles=[], events=[], lastLaunchedId='', lastLaunchedAt='')
         hub.mod_manager.site_browser.CACHE=self.root/'site-cache'
 
     def tearDown(self): self.temp.cleanup()
@@ -25,22 +24,85 @@ class HubTests(unittest.TestCase):
     def profile(self, name):
         mods = self.root/name/'mods'; mods.mkdir(parents=True)
         saves = self.root/name/'saves'; saves.mkdir()
-        p = dict(id=name, name=name, exe=str(self.root/name/'launcher.exe'),mods=str(mods), saves=str(saves), sync=True, baseline={})
+        p = dict(id=name, name=name, exe=str(self.root/name/'launcher.exe'), mods=str(mods), saves=str(saves), lastLaunch=None)
         hub.state['profiles'].append(p)
         return p
 
-    def test_publish_pull_conflict_and_backup(self):
+    def test_session_check_and_import_saves_settings_and_mods(self):
         a = self.profile('a'); b = self.profile('b')
-        source = Path(a['mods'])/'mod.ini'; source.write_text('original')
-        hub.scan_mods(); hub.pull(b)
-        target = Path(b['mods'])/'mod.ini'
-        self.assertEqual(target.read_text(), 'original')
-        source.write_text('edit a'); hub.scan_mods()
-        target.write_text('edit b'); hub.scan_mods()
-        self.assertEqual(len(hub.state['conflicts']), 1)
-        with self.assertRaises(ValueError): hub.pull(b)
-        self.assertEqual(target.read_text(), 'edit b')
+        # First launch has no previous launcher -> no prompt.
+        self.assertFalse(hub.session_sync.check(hub, a['id'])['needsPrompt'])
+        hub.session_sync.record_launch(hub, a)
+        # Re-launching the same launcher -> no prompt.
+        self.assertFalse(hub.session_sync.check(hub, a['id'])['needsPrompt'])
+
+        # Populate changes in launcher A vs launcher B.
+        (Path(a['saves'])/'slot.dat').write_text('new progress')
+        (Path(b['saves'])/'slot.dat').write_text('old progress')
+        cfg_a = self.root/'a'/'settings.json'; cfg_a.write_text('{"fps":120}')
+        cfg_b = self.root/'b'/'settings.json'; cfg_b.write_text('{"fps":60}')
+        a['settingsFiles'] = [str(cfg_a)]; b['settingsFiles'] = [str(cfg_b)]
+        (Path(a['mods'])/'cool.asi').write_text('v2')
+        (Path(a['mods'])/'newmod.dll').write_text('added')
+        (Path(b['mods'])/'cool.asi').write_text('v1')
+        (Path(b['mods'])/'only_b.asi').write_text('extra')
+
+        info = hub.session_sync.check(hub, b['id'])
+        self.assertTrue(info['needsPrompt'])
+        self.assertEqual(info['fromProfile']['id'], a['id'])
+        self.assertTrue(info['changes']['saves']['changed'])
+        self.assertTrue(info['changes']['settings']['changed'])
+        self.assertEqual(info['changes']['mods']['added'], 1)
+        self.assertEqual(info['changes']['mods']['modified'], 1)
+        self.assertEqual(info['changes']['mods']['removed'], 1)
+
+        # Import saves, settings, and mods (keeping extra target mod by default).
+        counts = hub.session_sync.import_session(
+            hub, a['id'], b['id'],
+            import_saves=True, import_settings=True, import_mods=True, remove_extra_mods=False,
+        )
+        self.assertEqual(counts['saves'], 1)
+        self.assertEqual(counts['settings'], 1)
+        self.assertEqual(counts['modsCopied'], 2)
+        self.assertEqual(counts['modsRemoved'], 0)
+        self.assertEqual((Path(b['saves'])/'slot.dat').read_text(), 'new progress')
+        self.assertEqual(cfg_b.read_text(), '{"fps":120}')
+        self.assertEqual((Path(b['mods'])/'cool.asi').read_text(), 'v2')
+        self.assertEqual((Path(b['mods'])/'newmod.dll').read_text(), 'added')
+        self.assertTrue((Path(b['mods'])/'only_b.asi').exists())
+        # Safety snapshot + file backups created.
+        self.assertEqual(len(list((hub.DATA/'saves').glob('*.zip'))), 1)
         self.assertTrue(list((hub.DATA/'backups').glob('*/origin.txt')))
+
+        # Importing again with remove_extra_mods=True backs up and removes only_b.asi.
+        counts2 = hub.session_sync.import_session(
+            hub, a['id'], b['id'],
+            import_mods=True, remove_extra_mods=True,
+        )
+        self.assertEqual(counts2['modsRemoved'], 1)
+        self.assertFalse((Path(b['mods'])/'only_b.asi').exists())
+        # Now both launchers match -> no prompt.
+        self.assertFalse(hub.session_sync.check(hub, b['id'])['needsPrompt'])
+
+    def test_reorder_and_safe_delete_launcher_files(self):
+        a = self.profile('a'); b = self.profile('b'); c = self.profile('c')
+        hub.session_sync.reorder_profiles(hub, [c['id'], a['id'], b['id']])
+        self.assertEqual([p['id'] for p in hub.state['profiles']], [c['id'], a['id'], b['id']])
+
+        # Dedicated launcher folder is deleted when requested (using rmtree in test mode).
+        (Path(a['exe'])).write_text('exe')
+        deleted = hub.session_sync.delete_launcher_files(hub, a, use_recycle_bin=False)
+        self.assertEqual(len(deleted), 1)
+        self.assertFalse((self.root/'a').exists())
+
+        # Shared folder containing another launcher is protected from deletion.
+        shared = self.root/'shared'; shared.mkdir()
+        b['exe'] = str(shared/'b.exe'); c['exe'] = str(shared/'c.exe')
+        Path(b['exe']).write_text('b'); Path(c['exe']).write_text('c')
+        b['saves'] = ''; b['mods'] = ''
+        with self.assertRaises(ValueError):
+            hub.session_sync.delete_launcher_files(hub, b, use_recycle_bin=False)
+        self.assertTrue(shared.exists())
 
     def test_snapshot_restore_and_automatic_snapshot(self):
         a = self.profile('a'); b = self.profile('b')
@@ -52,27 +114,12 @@ class HubTests(unittest.TestCase):
         self.assertEqual((Path(b['saves'])/'slot.dat').read_text(), 'progress')
         self.assertEqual(len(list((hub.DATA/'saves').glob('*.zip'))), 2)
 
-    def test_deletion_is_not_propagated(self):
-        a = self.profile('a')
-        source = Path(a['mods'])/'mod.ini'; source.write_text('retain')
-        hub.scan_mods(); source.unlink(); hub.scan_mods()
-        self.assertTrue((hub.LIB/'mod.ini').exists())
-
     def test_zip_traversal_is_rejected(self):
         a = self.profile('a')
         vault = hub.DATA/'saves'; vault.mkdir()
         with hub.zipfile.ZipFile(vault/'abc.zip','w') as z: z.writestr('../escape.txt','bad')
         with self.assertRaises(ValueError): hub.restore(a,'abc')
         self.assertFalse((self.root/'a'/'escape.txt').exists())
-
-    def test_mod_groups_do_not_cross(self):
-        a=self.profile('a');b=self.profile('b')
-        a['syncGroup']='new';b['syncGroup']='old'
-        (Path(a['mods'])/'mod.ini').write_text('new engine')
-        (Path(b['mods'])/'mod.ini').write_text('old engine')
-        hub.scan_mods();hub.pull(b)
-        self.assertEqual((Path(b['mods'])/'mod.ini').read_text(),'old engine')
-        self.assertEqual(hub.state['conflicts'],[])
 
     def test_preset_restore_and_stale_editor_rejection(self):
         sm=hub.settings_manager
@@ -146,14 +193,6 @@ class HubTests(unittest.TestCase):
         (Path(p['mods'])/'demo.ini').write_text('my edit')
         with self.assertRaises(ValueError):mm.remove(hub,args)
         self.assertEqual((Path(p['mods'])/'demo.ini').read_text(),'my edit')
-
-    def test_sync_does_not_reinstall_removed_package(self):
-        p=self.profile('a');mm=hub.mod_manager
-        mod=mm.import_zip(hub,self.mod_zip({'demo.ini':'initial'}),'Demo')
-        args=dict(mod=mod['id'],profile=p['id']);mm.install(hub,args)
-        (hub.LIB/'demo.ini').write_text('shared copy')
-        mm.remove(hub,args);hub.pull(p)
-        self.assertFalse((Path(p['mods'])/'demo.ini').exists())
 
     def test_browse_parses_source_links_and_falls_back(self):
         mm=hub.mod_manager

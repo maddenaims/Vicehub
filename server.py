@@ -1,4 +1,4 @@
-"""Local GTA launcher, save vault, and conservative file-based mod synchronization."""
+"""Local GTA launcher, save vault, and cross-launcher session manager."""
 import hashlib, io, json, os, secrets, shutil, subprocess, threading, time, uuid, webbrowser, zipfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,6 +14,7 @@ import customize
 import discovery
 import fastermp
 import launcher_updates
+import session_sync
 import re
 import tempfile
 from urllib.parse import urlsplit, parse_qs
@@ -40,7 +41,7 @@ def persist():
     temp.write_text(json.dumps(state, indent=2), encoding='utf-8')
     temp.replace(CONFIG)
 
-def initial(): return {'profiles': [], 'events': [], 'conflicts': []}
+def initial(): return {'profiles': [], 'events': [], 'lastLaunchedId': '', 'lastLaunchedAt': ''}
 
 state = json.loads(CONFIG.read_text(encoding='utf-8')) if CONFIG.exists() else initial()
 
@@ -49,7 +50,7 @@ def event(message):
     state['events'] = state['events'][:100]
 
 def new_profile(**values):
-    return dict(dict(id=uuid.uuid4().hex, name='', exe='', saves='', mods='', sync=False, baseline={}, lastLaunch=None), **values)
+    return dict(dict(id=uuid.uuid4().hex, name='', exe='', saves='', mods='', lastLaunch=None), **values)
 
 def add_found(paths):
     """Add launchers found on this PC, skipping those already in the hub. Returns how many were added."""
@@ -83,7 +84,9 @@ def remove_profile(p):
     if any(i['profile']==p['id'] for m in mod_manager.listing(sys.modules[__name__]) for i in m['installations']):
         raise ValueError('Remove the mods this hub installed in '+p['name']+' first (Mod library).')
     state['profiles'].remove(p)
-    state['conflicts']=[c for c in state['conflicts'] if c['profile']!=p['id']]
+    if state.get('lastLaunchedId') == p['id']:
+        state['lastLaunchedId'] = ''
+        state['lastLaunchedAt'] = ''
     event('Removed '+p['name']+' from the hub; its files were not changed')
 
 def directory(value, create=False):
@@ -162,61 +165,6 @@ def backup_copy(source, target):
     finally:
         temp.unlink(missing_ok=True)
 
-LIB = DATA/'mods'
-LIB.mkdir(exist_ok=True)
-
-def mod_library(p):
-    group=p.get('syncGroup','')
-    if group and not all(c.isalnum() or c in '-_' for c in group): raise ValueError('Invalid mod group.')
-    root=LIB/group if group else LIB
-    root.mkdir(exist_ok=True)
-    return root
-
-def mod_files(p, root):
-    entries=files(root)
-    entries={rel:f for rel,f in entries.items() if rel not in p.get('syncExcluded',[])}
-    if p.get('syncFiles') is not None:
-        return {rel:f for rel,f in entries.items() if rel in p['syncFiles']}
-    return entries
-
-def scan_mods():
-    """Publish edits only; pull is explicit or before launch. Never delete files."""
-    for p in state['profiles']:
-        if not p['sync'] or not p['mods']: continue
-        try:
-            local = mod_files(p,directory(p['mods']))
-            for rel, path in local.items():
-                current = digest(path)
-                old = p['baseline'].get(rel)
-                main = mod_library(p)/rel
-                central = digest(main) if main.exists() else None
-                if current == central:
-                    p['baseline'][rel] = current
-                    continue
-                if current == old: continue
-                if central is None or central == old:
-                    backup_copy(path, main)
-                    p['baseline'][rel] = current
-                    event(p['name'] + ': published ' + rel)
-                elif not any(c['profile']==p['id'] and c['file']==rel for c in state['conflicts']):
-                    state['conflicts'].append({'id':uuid.uuid4().hex, 'profile':p['id'], 'file':rel})
-                    event(p['name'] + ': conflict in ' + rel)
-        except (OSError, ValueError) as e:
-            event(p['name'] + ': sync paused — ' + str(e))
-    persist()
-
-def pull(p):
-    scan_mods()
-    if any(c['profile']==p['id'] for c in state['conflicts']):
-        raise ValueError('Resolve this setup’s mod conflicts before updating or launching with sync.')
-    root = directory(p['mods'])
-    for rel, path in mod_files(p,mod_library(p)).items():
-        target = root/rel
-        if not target.exists() or digest(target) != digest(path): backup_copy(path, target)
-        p['baseline'][rel] = digest(path)
-    event(p['name'] + ': updated from main mod library')
-    persist()
-
 def snapshot(p, label=''):
     root = directory(p['saves'])
     entries = files(root)
@@ -277,7 +225,8 @@ def restore(p, sid):
 
 def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
-    return dict(profiles=state['profiles'], events=state['events'], conflicts=state['conflicts'], saves=sorted(saves,key=lambda s:s['id'],reverse=True), mods=[{'file':r,'bytes':p.stat().st_size} for r,p in files(LIB).items()], library=str(LIB), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]))
+    last = session_sync.last_launcher(sys.modules[__name__])
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), saves=sorted(saves,key=lambda s:s['id'],reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -335,6 +284,9 @@ class Handler(BaseHTTPRequestHandler):
             route=urlsplit(self.path);query=parse_qs(route.query)
             if route.path=='/api/fmp-servers': return self.respond(fastermp.fetch_servers(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
             if route.path=='/api/fmp-overview': return self.respond(fastermp.overview(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
+            if route.path=='/api/fmp-install-status': return self.respond(fastermp.install_job_status(sys.modules[__name__],query.get('job',[''])[0]))
+            if route.path=='/api/launch-check':
+                with LOCK: return self.respond(session_sync.check(sys.modules[__name__],query.get('id',[''])[0]))
             if route.path=='/api/browse': return self.respond(mod_manager.browse(query.get('q',[''])[0],query.get('url',[''])[0]))
             if route.path=='/api/mod-detail': return self.respond(mod_manager.mod_detail(query['url'][0]))
             if route.path=='/api/app-update': return self.respond(app_update.view(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
@@ -404,7 +356,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(res)
             if action.startswith('fmp-'):
                 hub=sys.modules[__name__]
-                if action=='fmp-install':
+                if action in ('fmp-install','fmp-install-start'):
                     return self.respond(fastermp.action(hub,action,args))
                 with LOCK:
                     return self.respond(fastermp.action(hub,action,args))
@@ -480,7 +432,6 @@ class Handler(BaseHTTPRequestHandler):
                         val=str(args.get(key,'')).strip()
                         if val:
                             args[key]=str(directory(val, create=True))
-                    if p.get('mods') != args['mods']: p['baseline']={}
                     if p['exe'] != args['exe']: p['settingsFiles']=[]
                     rel_url=str(args.get('releaseUrl','') or '').strip()
                     if rel_url: launcher_updates.parse_release_url(rel_url)
@@ -488,42 +439,58 @@ class Handler(BaseHTTPRequestHandler):
                     p['releaseUrl']=rel_url
                     p['installedVersion']=str(args.get('installedVersion','') or '').strip()
                     p['includePrerelease']=bool(args.get('includePrerelease',False))
-                    p.update({k:args[k] for k in ['name','exe','saves','mods','sync']})
+                    p.update({k:args[k] for k in ['name','exe','saves','mods']})
                     discovery.complete(p, create_missing=True)
                     event('Configured '+p['name'])
                 elif action=='profile-remove': remove_profile(p)
-                elif action=='scan': scan_mods()
-                elif action=='pull': pull(p)
+                elif action=='profile-reorder':
+                    session_sync.reorder_profiles(sys.modules[__name__], args.get('order', []))
+                elif action=='profile-delete':
+                    if not p: raise ValueError('Launcher not found.')
+                    hub=sys.modules[__name__]
+                    if args.get('importTo'):
+                        session_sync.import_session(
+                            hub,
+                            p['id'],
+                            args['importTo'],
+                            import_saves=bool(args.get('importSaves')),
+                            import_settings=bool(args.get('importSettings')),
+                            import_mods=bool(args.get('importMods')),
+                        )
+                    delete_files=bool(args.get('deleteFiles'))
+                    if delete_files:
+                        session_sync.delete_launcher_files(hub, p)
+                    session_sync.detach_mod_installations(hub, p['id'])
+                    state['profiles'].remove(p)
+                    if state.get('lastLaunchedId') == p['id']:
+                        state['lastLaunchedId'] = ''
+                        state['lastLaunchedAt'] = ''
+                    event(('Deleted ' + p['name'] + ' and moved its files to Recycle Bin') if delete_files else ('Removed ' + p['name'] + ' from the hub; its files were not changed'))
                 elif action=='launch':
-                    if p['sync']: pull(p)
-                    if recordings.settings(sys.modules[__name__]).get('autoStart'): recordings.ensure_apps_async(sys.modules[__name__])
+                    if not p: raise ValueError('Launcher not found.')
                     exe=Path(p['exe'])
                     if not exe.is_file() or exe.suffix.lower() not in ('.exe','.cmd','.bat'): raise ValueError('Choose an existing launcher EXE, CMD or BAT.')
+                    if args.get('importFrom'):
+                        session_sync.import_session(
+                            sys.modules[__name__],
+                            args['importFrom'],
+                            p['id'],
+                            import_saves=bool(args.get('importSaves')),
+                            import_settings=bool(args.get('importSettings')),
+                            import_mods=bool(args.get('importMods')),
+                            remove_extra_mods=bool(args.get('removeExtraMods')),
+                        )
+                    if recordings.settings(sys.modules[__name__]).get('autoStart'): recordings.ensure_apps_async(sys.modules[__name__])
                     if args.get('direct') and save_manager.direct_play(sys.modules[__name__],p): pass
                     elif exe.suffix.lower()=='.exe': subprocess.Popen([str(exe)],cwd=exe.parent)
                     else: os.startfile(str(exe),cwd=str(exe.parent))
-                    p['lastLaunch']=time.strftime('%Y-%m-%d %H:%M'); event('Opened '+p['name'])
+                    session_sync.record_launch(sys.modules[__name__],p); event('Opened '+p['name'])
                 elif action=='snapshot': snapshot(p,args.get('label',''))
                 elif action=='restore': restore(p,args['snapshot'])
-                elif action=='resolve':
-                    c=next(c for c in state['conflicts'] if c['id']==args['conflict'])
-                    owner=next(p for p in state['profiles'] if p['id']==c['profile'])
-                    local=directory(owner['mods'])/c['file']; main=mod_library(owner)/c['file']
-                    if args['choice']=='local': backup_copy(local,main)
-                    else: backup_copy(main,local)
-                    owner['baseline'][c['file']]=digest(local)
-                    state['conflicts'].remove(c); event('Resolved '+c['file'])
                 elif action=='open-data': os.startfile(str(DATA))
                 else: raise ValueError('Unknown action.')
                 persist(); self.respond(view())
         except Exception as e: self.respond({'error':str(e)},400)
-
-def watch():
-    while True:
-        time.sleep(10)
-        with LOCK:
-            try: scan_mods()
-            except Exception as e: event('Watcher: '+str(e))
 
 if __name__=='__main__':
     server_lock=None
@@ -543,7 +510,6 @@ if __name__=='__main__':
     if not state['profiles'] and not state.get('autoDiscovered'):
         threading.Thread(target=auto_discover, daemon=True).start()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-    threading.Thread(target=watch,daemon=True).start()
     recordings.start_monitor(sys.modules[__name__])
     app_update.clean_up(sys.modules[__name__])
     url=f'http://127.0.0.1:{server.server_port}'

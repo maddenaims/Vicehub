@@ -1,5 +1,5 @@
-// Hub settings: theme, colors, layout, launcher photos, wallpaper and hub name.
-// Self-contained: adds a sidebar button and a dialog, and decorates launcher cards after each render.
+// Hub settings: theme, colors, layout, launcher photos, wallpaper, official GTA VI artwork themes, and hub name.
+// Self-contained: adds a sidebar button, a settings dialog, a welcome/post-update artwork theme picker, and decorates launcher cards.
 (function(){
 const THEMES={
  classic:{label:'Classic',accent:'#bded94',bg:'#101318',panel:'#191e25',side:'#13171d',text:'#edf0ed',muted:'#9ca9ad',line:'#303741',exact:{btn:'#252c34',input:'#11161b',nav:'#293326',ink:'#182414',noticeBg:'#232b21',noticeLine:'#405038',noticeText:'#c4d5ba',toastBg:'#273323',toastLine:'#627d55'}},
@@ -10,9 +10,16 @@ const THEMES={
  midnight:{label:'Midnight',accent:'#a98bff',bg:'#0f0f17',panel:'#181826',side:'#12121c',text:'#eeeefa',muted:'#a3a3bd',line:'#31314a'},
  jungle:{label:'Jungle',accent:'#4fd18b',bg:'#0c1511',panel:'#14211a',side:'#0f1a14',text:'#e8f4ec',muted:'#98b3a3',line:'#2a3f33'},
  mono:{label:'Mono',accent:'#e6e6e6',bg:'#111111',panel:'#1b1b1b',side:'#151515',text:'#f0f0f0',muted:'#a0a0a0',line:'#333333'}};
+const ART_THEMES=[
+ {id:'vice-glass',label:'Vice City Glass',subtitle:'Frosted liquid glass over Vice City',theme:'glass',artPreset:'default',wallDim:68,wallBlur:0,clarity:95},
+ {id:'vice-neon',label:'Vice Neon',subtitle:'Neon-soaked Vice City night strip',theme:'vice',artPreset:'vice-neon',wallDim:62,wallBlur:0},
+ {id:'leonida-keys',label:'Leonida Keys',subtitle:'Tropical turquoise coast of the Keys',theme:'ocean',artPreset:'leonida-keys',wallDim:62,wallBlur:0},
+ {id:'sunset-skyline',label:'Sunset Blvd',subtitle:'Golden hour over the Vice City skyline',theme:'sunset',artPreset:'sunset-skyline',wallDim:62,wallBlur:0},
+ {id:'grassrivers',label:'Grassrivers',subtitle:'Emerald wetlands of southern Leonida',theme:'jungle',artPreset:'grassrivers',wallDim:64,wallBlur:0},
+ {id:'mount-kalaga',label:'Mount Kalaga',subtitle:'Misty peaks & midnight indigo tones',theme:'midnight',artPreset:'mount-kalaga',wallDim:64,wallBlur:0}];
 const COLORS=[['accent','Accent'],['bg','Background'],['panel','Cards & panels'],['side','Sidebar'],['text','Text'],['muted','Secondary text'],['line','Borders']];
-const DEFAULTS={theme:'glass',font:'sf',colors:{},photoStyle:'thumb',photoFit:'cover',density:'compact',brand:'',tagline:'',fontScale:100,radius:12,wallDim:70,wallBlur:0,photoDim:45,clarity:100};
-let saved=load(),draft=null,photos={},online=false;
+const DEFAULTS={theme:'glass',font:'sf',colors:{},photoStyle:'thumb',photoFit:'cover',density:'compact',brand:'',tagline:'',artPreset:'default',welcomeVersion:'',fontScale:100,radius:12,wallDim:70,wallBlur:0,photoDim:45,clarity:100};
+let saved=load(),draft=null,photos={},artPresets={},appVersion='',isFirstRun=false,welcomeShown=false,online=false;
 const hesc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function load(){try{return Object.assign({},DEFAULTS,JSON.parse(localStorage.getItem('hubCustom')||'{}'))}catch(e){return Object.assign({},DEFAULTS)}}
 function cur(){return draft||saved}
@@ -33,6 +40,9 @@ const base=document.createElement('style');base.textContent=`
 #hubSettings section{padding:6px 28px 18px;border-bottom:1px solid var(--line)}
 #hubSettings section:last-of-type{border-bottom:0}
 #hubSettings h3{margin:18px 0 6px;font-size:15px}
+#hubSettings .hs-rowhead{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 6px}
+#hubSettings .hs-rowhead h3{margin:0}
+#hubSettings .hs-rowhead button{padding:6px 11px;font-size:12.5px}
 #hubSettings .hs-themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px;margin-top:10px}
 #hubSettings .hs-theme{padding:10px;text-align:left;display:flex;flex-direction:column;gap:8px}
 #hubSettings .hs-theme.on{outline:2px solid var(--accent);outline-offset:1px}
@@ -47,6 +57,11 @@ const base=document.createElement('style');base.textContent=`
 #hubSettings .hs-launcher:last-child{border-bottom:0}
 #hubSettings .hs-launcher strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #hubSettings .hs-thumb{width:96px;height:54px;border-radius:7px;border:1px solid var(--line);background:#0006 center/cover no-repeat;flex:none;display:grid;place-items:center;font-size:11px;color:var(--muted)}
+#hubSettings .hs-artstrip{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0 4px}
+#hubSettings .hs-artbtn{padding:0;overflow:hidden;border-radius:8px;border:1px solid var(--line);background:#0006;text-align:left;display:flex;flex-direction:column}
+#hubSettings .hs-artbtn.on{outline:2px solid var(--accent);outline-offset:1px}
+#hubSettings .hs-artbtn span.img{display:block;width:100%;aspect-ratio:16/9;background:#0006 center/cover no-repeat}
+#hubSettings .hs-artbtn span.lbl{display:block;padding:5px 7px;font-size:11.5px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #hubSettings .hs-wall{width:100%;height:110px}
 #hubSettings .hs-note{font-size:12px;color:var(--muted);margin:8px 0 0}
 #hubSettings .hs-warn{background:#3a2a1c;border:1px solid #6a4a2a;color:#f1d2a8;border-radius:8px;padding:10px 14px;font-size:13px;margin:14px 28px 0}
@@ -59,6 +74,30 @@ const base=document.createElement('style');base.textContent=`
 .launcher-grid .card button.hub-photo:hover{color:var(--accent)}
 .launcher-grid .card.hub-banner{background-size:cover;background-position:center;background-repeat:no-repeat}
 @media(max-width:650px){.launcher-grid .card.hub-thumb{grid-template-columns:1fr}.launcher-grid .card .hub-photo{min-height:120px;border-right:0;border-bottom:1px solid var(--line)}}
+/* Welcome / Post-Update Official Artwork Theme Picker */
+#themeWelcome{width:780px;max-width:94vw;max-height:92vh;overflow:auto;padding:0}
+#themeWelcome::backdrop{background:rgba(0,0,0,.52);backdrop-filter:blur(4px)}
+#themeWelcome .wt-head{padding:24px 28px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+#themeWelcome .wt-head h2{margin:4px 0 6px;font-size:22px}
+#themeWelcome .wt-head p{margin:0;font-size:13.5px;color:var(--muted);line-height:1.5}
+#themeWelcome .wt-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;padding:20px 28px}
+@media(max-width:720px){#themeWelcome .wt-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:480px){#themeWelcome .wt-grid{grid-template-columns:1fr}}
+#themeWelcome .wt-card{position:relative;padding:0;overflow:hidden;border-radius:12px;border:1px solid var(--line);background:rgba(0,0,0,.22);text-align:left;display:flex;flex-direction:column;cursor:pointer}
+#themeWelcome .wt-card:hover{border-color:var(--accent);transform:translateY(-2px)}
+#themeWelcome .wt-card.on{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent),0 10px 26px rgba(0,0,0,.38)}
+#themeWelcome .wt-art{width:100%;aspect-ratio:16/9;background:#0e1218 center/cover no-repeat;position:relative}
+#themeWelcome .wt-art::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,transparent 45%,rgba(0,0,0,.55) 100%)}
+#themeWelcome .wt-check{position:absolute;top:8px;right:8px;width:24px;height:24px;border-radius:999px;background:var(--accent);color:var(--accent-ink,#111);font-size:13px;font-weight:800;display:none;align-items:center;justify-content:center;z-index:1;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+#themeWelcome .wt-card.on .wt-check{display:flex}
+#themeWelcome .wt-sw{position:absolute;left:8px;bottom:8px;display:flex;gap:4px;z-index:1}
+#themeWelcome .wt-sw i{width:14px;height:14px;border-radius:999px;border:1px solid rgba(255,255,255,.45);display:block;box-shadow:0 1px 4px rgba(0,0,0,.45)}
+#themeWelcome .wt-info{padding:11px 12px 12px;display:flex;flex-direction:column;gap:3px}
+#themeWelcome .wt-info strong{font-size:14px;color:var(--text)}
+#themeWelcome .wt-info span{font-size:12px;color:var(--muted);line-height:1.35}
+#themeWelcome .wt-foot{padding:14px 28px 20px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+#themeWelcome .wt-foot .small{margin:0}
+#themeWelcome .wt-actions{display:flex;gap:8px;align-items:center}
 `;
 document.head.append(base,style);
 function apply(c){
@@ -144,31 +183,115 @@ function decorate(){
 }
 // Wrap the hub's render so photos are re-applied whenever the launcher page is redrawn.
 if(typeof window.render==='function'&&!window.render.hubWrapped){const inner=window.render;window.render=function(){const r=inner.apply(this,arguments);try{decorate()}catch(e){console.error(e)}return r};window.render.hubWrapped=true}
+function syncMeta(d){
+ photos=d.photos||{};
+ artPresets=Object.fromEntries((d.artPresets||[]).map(x=>[x.id,x.url]));
+ if(d.appVersion!==undefined)appVersion=d.appVersion||'';
+ if(d.isFirstRun!==undefined)isFirstRun=!!d.isFirstRun;
+ localStorage.setItem('hubPhotos',JSON.stringify(photos));
+ const {photos:_,themes:__,artPresets:___,appVersion:____,isFirstRun:_____,needsThemePrompt:______,...rest}=d;
+ saved=Object.assign({},DEFAULTS,rest);
+ localStorage.setItem('hubCustom',JSON.stringify(saved));
+}
 async function fetchCustom(){
- try{const r=await fetch('/api/hub-custom',{cache:'no-store'});if(!r.ok)throw Error('offline');const d=await r.json();online=true;photos=d.photos||{};const {photos:_,themes:__,...rest}=d;saved=Object.assign({},DEFAULTS,rest);localStorage.setItem('hubCustom',JSON.stringify(saved));localStorage.setItem('hubPhotos',JSON.stringify(photos))}
+ let shouldPrompt=false;
+ try{const r=await fetch('/api/hub-custom',{cache:'no-store'});if(!r.ok)throw Error('offline');const d=await r.json();online=true;syncMeta(d);shouldPrompt=!!d.needsThemePrompt}
  catch(e){online=false}
- if(!draft)apply(saved);
+ if(!draft&&!welcomeDlg.open)apply(saved);
+ if(shouldPrompt&&!welcomeShown&&!dlg.open&&!welcomeDlg.open&&Object.keys(artPresets).length){
+  welcomeShown=true;
+  setTimeout(()=>{if(!dlg.open&&!welcomeDlg.open)openWelcome(true)},320);
+ }
 }
 try{photos=JSON.parse(localStorage.getItem('hubPhotos')||'{}')}catch(e){photos={}}
-apply(saved);fetchCustom();
-// ---------- dialog ----------
+// ---------- dialogs ----------
 const dlg=document.createElement('dialog');dlg.id='hubSettings';document.body.append(dlg);
+const welcomeDlg=document.createElement('dialog');welcomeDlg.id='themeWelcome';document.body.append(welcomeDlg);
 const picker=document.createElement('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp,image/gif';picker.hidden=true;document.body.append(picker);
-let pickTarget='';
+let pickTarget='',welcomeSelected='',welcomeBackup=null,welcomeAuto=false;
 const nav=document.querySelector('aside nav');
 if(nav&&!document.getElementById('hubSettingsOpen')){const b=document.createElement('button');b.id='hubSettingsOpen';b.type='button';b.innerHTML='✎ &nbsp; Hub settings';nav.append(b)}
 function token(){return typeof state!=='undefined'&&state?state.token:''}
 async function post(path,body,type){const r=await fetch(path,{method:'POST',headers:{'Content-Type':type||'application/json','X-Hub-Token':token()},body});let d={};try{d=await r.json()}catch(e){}if(!r.ok)throw Error(d.error||(r.status===404?'Restart the hub to turn on Hub settings saving.':'Request failed ('+r.status+')'));return d}
 function note(s){if(typeof toast==='function')toast(s)}
-function syncFrom(d){photos=d.photos||{};localStorage.setItem('hubPhotos',JSON.stringify(photos))}
+function syncFrom(d){syncMeta(d)}
+
+// ---------- Official GTA VI Artwork Theme Picker ----------
+function availableArtThemes(){
+ return ART_THEMES.filter(t=>artPresets[t.artPreset]);
+}
+function matchCurrentPreset(){
+ const list=availableArtThemes();
+ const hit=list.find(t=>t.theme===saved.theme&&t.artPreset===saved.artPreset)||list.find(t=>t.artPreset===saved.artPreset)||list[0];
+ return hit?hit.id:'';
+}
+function previewPreset(id){
+ const pr=ART_THEMES.find(t=>t.id===id);if(!pr)return;
+ welcomeSelected=pr.id;
+ const cfg=Object.assign({},saved,{theme:pr.theme,colors:{},artPreset:pr.artPreset,wallDim:pr.wallDim,wallBlur:pr.wallBlur});
+ if(pr.clarity!==undefined)cfg.clarity=pr.clarity;
+ if(artPresets[pr.artPreset])photos.wallpaper=artPresets[pr.artPreset];
+ apply(cfg);
+ welcomeDlg.querySelectorAll('.wt-card').forEach(el=>el.classList.toggle('on',el.dataset.wtpreset===pr.id));
+}
+async function openWelcome(auto=false){
+ if(welcomeDlg.open)return;
+ if(!Object.keys(artPresets).length)await fetchCustom();
+ const list=availableArtThemes();if(!list.length)return;
+ welcomeAuto=!!auto;
+ welcomeBackup={wall:photos.wallpaper||''};
+ welcomeSelected=matchCurrentPreset();
+ const eyebrow=auto?(isFirstRun?'Initial setup':`Updated to v${appVersion||'2.0.0'}`):'Official GTA VI artwork';
+ const title=auto?(isFirstRun?'Choose your ViceHub look':'Pick a new artwork theme'):'Official GTA VI artwork themes';
+ const desc=auto
+  ?(isFirstRun?'Pick a theme paired with official Grand Theft Auto VI artwork. Click any card to preview it live — you can customize or switch anytime in Hub settings.':'Fresh official Grand Theft Auto VI artwork themes are ready. Click any card to preview it live, or keep your current setup.')
+  :'Click any official Grand Theft Auto VI artwork theme to preview it live behind this window.';
+ const skipLabel=auto?(isFirstRun?'Skip for now':'Keep current'):'Cancel';
+ welcomeDlg.innerHTML=`<div class="wt-head"><div><div class="eyebrow">${hesc(eyebrow)}</div><h2>${hesc(title)}</h2><p>${hesc(desc)}</p></div><button type="button" data-wt="dismiss" title="Close">✕</button></div>
+ <div class="wt-grid">${list.map(pr=>{const t=THEMES[pr.theme]||THEMES.glass,u=artPresets[pr.artPreset];
+  return `<button type="button" class="wt-card${welcomeSelected===pr.id?' on':''}" data-wtpreset="${pr.id}"><div class="wt-art" style="background-image:url('${u}')"><span class="wt-check">✓</span><span class="wt-sw"><i style="background:${t.bg}"></i><i style="background:${t.panel}"></i><i style="background:${t.accent}"></i></span></div><div class="wt-info"><strong>${hesc(pr.label)}</strong><span>${hesc(pr.subtitle)}</span></div></button>`}).join('')}</div>
+ <div class="wt-foot"><span class="small">Official Grand Theft Auto VI artwork · Change anytime in Hub settings</span><div class="wt-actions"><button type="button" data-wt="dismiss">${hesc(skipLabel)}</button><button type="button" class="primary" data-wt="apply">Apply theme</button></div></div>`;
+ welcomeDlg.showModal();
+ if(auto&&isFirstRun&&welcomeSelected)previewPreset(welcomeSelected);
+}
+async function dismissWelcome(){
+ if(welcomeBackup){photos.wallpaper=welcomeBackup.wall;welcomeBackup=null}
+ apply(saved);
+ if(welcomeDlg.open)welcomeDlg.close();
+ if(welcomeAuto&&appVersion&&saved.welcomeVersion!==appVersion){
+  try{syncFrom(await post('/api/hub-custom-save',JSON.stringify(Object.assign({},saved,{welcomeVersion:appVersion}))))}catch(e){}
+ }
+}
+welcomeDlg.addEventListener('cancel',e=>{e.preventDefault();dismissWelcome()});
+welcomeDlg.addEventListener('click',async e=>{
+ const card=e.target.closest('[data-wtpreset]');
+ if(card){previewPreset(card.dataset.wtpreset);return}
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.wt==='dismiss'){await dismissWelcome()}
+ else if(b.dataset.wt==='apply'){
+  const pr=ART_THEMES.find(t=>t.id===welcomeSelected);if(!pr)return;
+  b.disabled=true;
+  const payload=Object.assign({},saved,{theme:pr.theme,colors:{},artPreset:pr.artPreset,wallDim:pr.wallDim,wallBlur:pr.wallBlur,wallpaperRemoved:false,clearCustomWallpaper:true});
+  if(pr.clarity!==undefined)payload.clarity=pr.clarity;
+  if(appVersion)payload.welcomeVersion=appVersion;
+  try{
+   const r=await post('/api/hub-custom-save',JSON.stringify(payload));
+   syncFrom(r);welcomeBackup=null;apply(saved);welcomeDlg.close();
+   if(dlg.open){draft=JSON.parse(JSON.stringify(saved));draw()}
+   note('Theme applied: '+pr.label);
+  }catch(err){note(err.message);b.disabled=false}
+ }
+});
+
+// ---------- Hub settings dialog ----------
 async function open(){if(dlg.open)return;await fetchCustom();draft=JSON.parse(JSON.stringify(saved));draw();dlg.showModal()}
 function rangeRow(key,label,min,max,unit){const c=draft;return `<label>${label} <span class="small" data-out="${key}">${c[key]}${unit}</span></label><input type="range" min="${min}" max="${max}" value="${c[key]}" data-hsnum="${key}" data-unit="${unit}">`}
 function sel(key,opts){return `<select data-hssel="${key}">${opts.map(([v,l])=>`<option value="${v}"${draft[key]===v?' selected':''}>${l}</option>`).join('')}</select>`}
 function draw(){
- const c=draft,p=palette(c),profs=(typeof state!=='undefined'&&state?.profiles)||[];
+ const c=draft,p=palette(c),profs=(typeof state!=='undefined'&&state?.profiles)||[],arts=availableArtThemes();
  dlg.innerHTML=`<div class="hs-head"><div><div class="eyebrow">Personalize</div><h2>Hub settings</h2></div><button type="button" data-hs="close" title="Close">✕</button></div>
  ${online?'':'<div class="hs-warn">Changes preview here but can’t be saved until the hub restarts. Close the hub window and open it again (not while a game is running or recording).</div>'}
- <section><h3>Theme</h3><div class="hs-themes">${Object.entries(THEMES).map(([k,t])=>`<button type="button" class="hs-theme${c.theme===k?' on':''}" data-hstheme="${k}"><span class="hs-sw">${['bg','panel','accent','text'].map(x=>`<i style="background:${t[x]}"></i>`).join('')}</span>${t.label}</button>`).join('')}</div>
+ <section><div class="hs-rowhead"><h3>Theme</h3>${arts.length?'<button type="button" data-hs="openwelcome">GTA VI Artwork Themes…</button>':''}</div><div class="hs-themes">${Object.entries(THEMES).map(([k,t])=>`<button type="button" class="hs-theme${c.theme===k?' on':''}" data-hstheme="${k}"><span class="hs-sw">${['bg','panel','accent','text'].map(x=>`<i style="background:${t[x]}"></i>`).join('')}</span>${t.label}</button>`).join('')}</div>
  ${c.theme==='glass'?`<div style="margin-top:6px">${rangeRow('clarity','Clarity (frosted ↔ clear)',0,100,'%')}</div>`:''}
  <h3>Colors</h3><div class="hs-colors">${COLORS.map(([k,l])=>`<label>${l}<input type="color" value="${p[k]}" data-hscolor="${k}"></label>`).join('')}</div>
  <p class="hs-note">${Object.keys(c.colors).length?`${Object.keys(c.colors).length} color${Object.keys(c.colors).length>1?'s':''} changed from the ${THEMES[c.theme].label} theme. <button type="button" data-hs="resetcolors">Use theme colors</button>`:'Pick a theme, then fine-tune any color.'}</p></section>
@@ -177,6 +300,7 @@ function draw(){
  <div style="margin-top:10px">${profs.map(pr=>{const u=photos[pr.id];return `<div class="hs-launcher"><div class="hs-thumb" ${u?`style="background-image:url('${u}')"`:''}>${u?'':'No photo'}</div><strong title="${hesc(pr.name)}">${hesc(pr.name)}</strong><button type="button" data-hsphoto="${pr.id}">${u?'Change…':'Choose photo…'}</button>${u?`<button type="button" data-hsremove="${pr.id}">Remove</button>`:''}</div>`}).join('')||'<p class="small">Add a launcher first.</p>'}</div>
  <p class="hs-note">Photos are saved in the hub’s data folder right away. Large pictures are resized automatically.</p></section>
  <section><h3>Wallpaper</h3><div class="hs-launcher"><div class="hs-thumb" ${photos.wallpaper?`style="background-image:url('${photos.wallpaper}')"`:''}>${photos.wallpaper?'':'None'}</div><strong>Hub background picture</strong><button type="button" data-hsphoto="wallpaper">${photos.wallpaper?'Change…':'Choose picture…'}</button>${photos.wallpaper?'<button type="button" data-hsremove="wallpaper">Remove</button>':''}</div>
+ ${arts.length?`<label>Official GTA VI artwork</label><div class="hs-artstrip">${arts.map(pr=>`<button type="button" class="hs-artbtn${c.artPreset===pr.artPreset&&!c.wallpaperRemoved?' on':''}" data-hsart="${pr.artPreset}"><span class="img" style="background-image:url('${artPresets[pr.artPreset]}')"></span><span class="lbl">${hesc(pr.label)}</span></button>`).join('')}</div>`:''}
  ${photos.wallpaper?`<div class="hs-two"><div>${rangeRow('wallDim','Darkness',0,95,'%')}</div><div>${rangeRow('wallBlur','Blur',0,20,'px')}</div></div>`:''}</section>
  <section><h3>Name</h3><div class="hs-two"><div><label>Hub name</label><input data-hstext="brand" maxlength="24" placeholder="VICEHUB" value="${hesc(c.brand)}"></div><div><label>Tagline</label><input data-hstext="tagline" maxlength="40" placeholder="YOUR PLAYGROUND" value="${hesc(c.tagline)}"></div></div><p class="hs-note">The last word of the name is shown in your accent color.</p></section>
  <div class="hs-foot"><button type="button" data-hs="reset">Reset to defaults</button><span class="grow"></span><button type="button" data-hs="close">Cancel</button><button type="button" class="primary" data-hs="save">Save</button></div>`;
@@ -187,15 +311,17 @@ dlg.addEventListener('input',e=>{const t=e.target;
  else if(t.dataset.hsnum){draft[t.dataset.hsnum]=Number(t.value);const o=dlg.querySelector(`[data-out="${t.dataset.hsnum}"]`);if(o)o.textContent=t.value+t.dataset.unit;live()}
  else if(t.dataset.hstext){draft[t.dataset.hstext]=t.value;live()}});
 dlg.addEventListener('change',e=>{const t=e.target;if(t.dataset.hssel){draft[t.dataset.hssel]=t.value;live();draw()}else if(t.dataset.hscolor)draw()});
-dlg.addEventListener('cancel',e=>{draft=null;apply(saved)});
+dlg.addEventListener('cancel',e=>{draft=null;fetchCustom()});
 dlg.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.hstheme){draft.theme=d.hstheme;draft.colors={};live();draw()}
+ else if(d.hsart){draft.artPreset=d.hsart;draft.wallpaperRemoved=false;draft.clearCustomWallpaper=true;if(artPresets[d.hsart])photos.wallpaper=artPresets[d.hsart];live();draw()}
+ else if(d.hs==='openwelcome'){draft=null;apply(saved);dlg.close();openWelcome(false)}
  else if(d.hs==='resetcolors'){draft.colors={};live();draw()}
- else if(d.hs==='reset'){draft=JSON.parse(JSON.stringify(DEFAULTS));live();draw()}
- else if(d.hs==='close'){draft=null;apply(saved);dlg.close()}
- else if(d.hs==='save'){b.disabled=true;try{const r=await post('/api/hub-custom-save',JSON.stringify(draft));syncFrom(r);const {photos:_,themes:__,...rest}=r;saved=Object.assign({},DEFAULTS,rest);localStorage.setItem('hubCustom',JSON.stringify(saved));draft=null;apply(saved);dlg.close();note('Hub settings saved.')}catch(err){note(err.message);b.disabled=false}}
+ else if(d.hs==='reset'){draft=JSON.parse(JSON.stringify(DEFAULTS));draft.welcomeVersion=saved.welcomeVersion;draft.clearCustomWallpaper=true;if(artPresets.default)photos.wallpaper=artPresets.default;live();draw()}
+ else if(d.hs==='close'){draft=null;dlg.close();fetchCustom()}
+ else if(d.hs==='save'){b.disabled=true;try{const r=await post('/api/hub-custom-save',JSON.stringify(draft));syncFrom(r);draft=null;apply(saved);dlg.close();note('Hub settings saved.')}catch(err){note(err.message);b.disabled=false}}
  else if(d.hsphoto){pickTarget=d.hsphoto;picker.value='';picker.click()}
- else if(d.hsremove){try{syncFrom(await post('/api/hub-photo-remove',JSON.stringify({id:d.hsremove})));apply(draft||saved);draw();note('Photo removed.')}catch(err){note(err.message)}}
+ else if(d.hsremove){try{syncFrom(await post('/api/hub-photo-remove',JSON.stringify({id:d.hsremove})));if(draft&&d.hsremove==='wallpaper'){draft.wallpaperRemoved=true;delete draft.clearCustomWallpaper}apply(draft||saved);draw();note('Photo removed.')}catch(err){note(err.message)}}
 });
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.id==='hubSettingsOpen')open();
@@ -209,7 +335,8 @@ async function shrink(file,max){
 }
 picker.addEventListener('change',async()=>{const f=picker.files[0];if(!f||!pickTarget)return;const target=pickTarget;
  try{if(f.size>40*1024*1024)throw Error('Choose a picture smaller than 40 MB.');const blob=await shrink(f,target==='wallpaper'?2560:1600);if(blob.size>15*1024*1024)throw Error('That picture is still larger than 15 MB after resizing.');
-  syncFrom(await post('/api/hub-photo?id='+encodeURIComponent(target),blob,blob.type||'application/octet-stream'));online=true;apply(draft||saved);if(dlg.open)draw();note(target==='wallpaper'?'Wallpaper updated.':'Launcher photo updated.')}
+  syncFrom(await post('/api/hub-photo?id='+encodeURIComponent(target),blob,blob.type||'application/octet-stream'));online=true;if(draft&&target==='wallpaper'){draft.wallpaperRemoved=false;delete draft.clearCustomWallpaper}apply(draft||saved);if(dlg.open)draw();note(target==='wallpaper'?'Wallpaper updated.':'Launcher photo updated.')}
  catch(err){note(err.message)}picker.value=''});
-window.hubCustomize={apply:()=>apply(cur()),open};
+apply(saved);fetchCustom();
+window.hubCustomize={apply:()=>apply(cur()),open,openThemes:()=>openWelcome(false)};
 })();

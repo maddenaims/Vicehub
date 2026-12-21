@@ -56,6 +56,20 @@
     .fmp-textarea{width:100%;min-height:140px;background:#11161b;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:11px;font:inherit;resize:vertical}
     .fmp-roster{display:flex;flex-wrap:wrap;gap:6px;max-height:150px;overflow:auto;padding:10px;background:#12171d;border:1px solid var(--line);border-radius:9px}
     .fmp-roster span{font-size:12px;padding:3px 8px;border-radius:6px;background:#1e252e;color:var(--text)}
+    #content.fmp-locked{pointer-events:none;user-select:none;filter:blur(4px);opacity:.45;transition:filter .2s ease,opacity .2s ease}
+    .fmp-gate-head{display:flex;align-items:center;gap:12px;margin-bottom:10px}
+    .fmp-gate-badge{width:42px;height:42px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:20px;background:rgba(189,237,148,.12);border:1px solid rgba(189,237,148,.32);color:var(--accent);flex-shrink:0}
+    .fmp-gate-box{background:#13181e;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:12px 0;font-size:13px}
+    .fmp-gate-box strong{color:var(--text)}
+    .fmp-gate-prog{margin:16px 0 8px}
+    .fmp-gate-prog-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px;font-size:13px}
+    .fmp-gate-prog-row strong{color:var(--text);font-weight:600}
+    .fmp-gate-pct{font-variant-numeric:tabular-nums;color:var(--accent);font-weight:700;font-size:14px}
+    .fmp-progress-track{position:relative;height:12px;border-radius:999px;background:#10151b;border:1px solid var(--line);overflow:hidden}
+    .fmp-progress-fill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#8fd96c,var(--accent));transition:width .24s ease;position:relative;overflow:hidden}
+    .fmp-progress-fill.running::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.32),transparent);transform:translateX(-100%);animation:fmpShimmer 1.3s infinite}
+    @keyframes fmpShimmer{to{transform:translateX(100%)}}
+    .fmp-gate-err{background:#32171e;border:1px solid #753040;color:#ffb4be;border-radius:10px;padding:11px 14px;margin:12px 0;font-size:13px;line-height:1.45}
     @media(max-width:650px){.fmp-srv-list,.fmp-notes-grid,.fmp-form-grid{grid-template-columns:1fr}}
   `;
   const st = document.createElement('style');
@@ -64,6 +78,9 @@
 
   // Inject modals once
   const modalsHtml = `
+    <dialog id="fmpInstallGateModal" style="width:520px">
+      <div id="fmpInstallGateBody"></div>
+    </dialog>
     <dialog id="fmpServerModal" style="width:660px">
       <div id="fmpServerModalBody"></div>
     </dialog>
@@ -156,6 +173,14 @@
   wrap.innerHTML = modalsHtml;
   document.body.appendChild(wrap);
 
+  const gateModal = $('#fmpInstallGateModal');
+  if(gateModal){
+    gateModal.addEventListener('cancel', e => {
+      // Block Escape so users cannot bypass the install gate or interrupt an active install
+      e.preventDefault();
+    });
+  }
+
   const fmp = {
     subtab: 'servers',
     filter: 'all',
@@ -168,7 +193,266 @@
     overview: null,
     booting: false,
     installingId: '',
+    prevPage: 'launchers',
+    wasOnFasterMP: false,
+    gate: {
+      state: 'idle', // 'idle' | 'prompt' | 'installing' | 'done' | 'error'
+      percent: 0,
+      stage: '',
+      detail: '',
+      error: '',
+      targetChoice: '',
+      jobId: '',
+      pollTimer: null,
+    },
   };
+
+  function hasFasterMPInstalled(){
+    return (fmp.overview?.profiles || []).some(p => p.installed === 'yes');
+  }
+
+  function configurableProfiles(){
+    return (fmp.overview?.profiles || []).filter(p => Boolean(p.mods || p.exe));
+  }
+
+  function syncFasterMPLock(locked){
+    const root = $('#content');
+    if(!root) return;
+    root.classList.toggle('fmp-locked', Boolean(locked) && page === 'fastermp');
+  }
+
+  function clearGatePoll(){
+    if(fmp.gate.pollTimer){
+      clearTimeout(fmp.gate.pollTimer);
+      fmp.gate.pollTimer = null;
+    }
+  }
+
+  function renderInstallGate(){
+    const body = $('#fmpInstallGateBody');
+    if(!body) return;
+    const g = fmp.gate;
+    const profiles = fmp.overview?.profiles || [];
+    const usable = configurableProfiles();
+    const rel = fmp.overview?.release || {};
+    const partial = profiles.find(p => p.installed === 'missing_client' || p.installed === 'missing_host');
+
+    if(g.state === 'installing' || g.state === 'done'){
+      const pct = Math.max(0, Math.min(100, Math.round(g.percent || 0)));
+      const done = g.state === 'done';
+      body.innerHTML = `
+        <div class="fmp-gate-head">
+          <div class="fmp-gate-badge">${done ? '✓' : '↓'}</div>
+          <div>
+            <h2 style="margin:0 0 2px">${done ? 'FasterMP installed' : 'Installing FasterMP…'}</h2>
+            <div class="small">${done ? 'Unlocking FasterMP tab now…' : 'Setting up folders, dependencies, and the FasterMP mod…'}</div>
+          </div>
+        </div>
+        <div class="fmp-gate-prog">
+          <div class="fmp-gate-prog-row">
+            <strong>${esc(g.stage || 'Installing FasterMP…')}</strong>
+            <span class="fmp-gate-pct">${pct}%</span>
+          </div>
+          <div class="fmp-progress-track">
+            <div class="fmp-progress-fill ${done ? '' : 'running'}" style="width:${pct}%"></div>
+          </div>
+          ${g.detail ? `<div class="small" style="margin-top:8px">${esc(g.detail)}</div>` : ''}
+        </div>
+      `;
+      return;
+    }
+
+    if(g.state === 'error'){
+      body.innerHTML = `
+        <div class="fmp-gate-head">
+          <div class="fmp-gate-badge" style="color:#ff8a99;border-color:#70303c;background:#3a1d24">!</div>
+          <div>
+            <h2 style="margin:0 0 2px">Couldn’t install FasterMP</h2>
+            <div class="small">FasterMP must be installed before using the FasterMP tab.</div>
+          </div>
+        </div>
+        <div class="fmp-gate-err">${esc(g.error || 'Installation failed.')}</div>
+        <div class="actions">
+          <button type="button" id="fmpGateCancel">Go back</button>
+          <button type="button" id="fmpGateGoLaunchers">Open Settings</button>
+          <button type="button" class="primary" id="fmpGateRetry">Try again</button>
+        </div>
+      `;
+      return;
+    }
+
+    if(!usable.length){
+      body.innerHTML = `
+        <div class="fmp-gate-head">
+          <div class="fmp-gate-badge">◎</div>
+          <div>
+            <h2 style="margin:0 0 2px">FasterMP mod required</h2>
+            <div class="small">No launcher is configured in Vicehub yet.</div>
+          </div>
+        </div>
+        <p style="margin:10px 0 0;color:var(--muted);line-height:1.5">
+          Vicehub can automatically search this PC for your GTA launcher, create its <code>mods</code> folder if needed, install any missing dependencies, and install FasterMP for you.
+        </p>
+        <div class="actions">
+          <button type="button" id="fmpGateCancel">No, go back</button>
+          <button type="button" id="fmpGateGoLaunchers">Add manually</button>
+          <button type="button" class="primary" id="fmpGateAutoDetect">Auto-detect &amp; install</button>
+        </div>
+      `;
+      return;
+    }
+
+    if(!g.targetChoice || (g.targetChoice !== '__all__' && !usable.some(p => p.id === g.targetChoice))){
+      const pref = fmp.overview?.prefs?.profileId || '';
+      g.targetChoice = (pref && usable.some(p => p.id === pref)) ? pref : usable[0].id;
+    }
+
+    const relSummary = rel.tag
+      ? `${rel.tag}${rel.modAsset?.size ? ' · ' + (rel.modAsset.size / 1024 / 1024).toFixed(1) + ' MB' : ''}`
+      : 'Latest GitHub release';
+
+    const targetHtml = usable.length === 1
+      ? `<div class="fmp-gate-box">
+           <div><strong>Launcher:</strong> ${esc(usable[0].name)}</div>
+           <div class="small" style="margin-top:4px">Mods folder: ${usable[0].mods ? esc(usable[0].mods) : 'Will be created automatically'}</div>
+           <div class="small" style="margin-top:4px">Release: ${esc(relSummary)}</div>
+         </div>`
+      : `<div class="fmp-gate-box">
+           <label style="margin:0 0 6px;display:block">Install FasterMP into</label>
+           <select id="fmpGateProfile" style="width:100%">
+             ${usable.map(p => `<option value="${esc(p.id)}" ${g.targetChoice===p.id?'selected':''}>${esc(p.name)} — ${esc(p.mods || 'auto-create mods folder')}</option>`).join('')}
+             <option value="__all__" ${g.targetChoice==='__all__'?'selected':''}>All launchers (${usable.length})</option>
+           </select>
+           <div class="small" style="margin-top:8px">Release: ${esc(relSummary)}</div>
+         </div>`;
+
+    const runningWarn = fmp.overview?.running
+      ? `<div class="fmp-gate-err" style="background:#322615;border-color:#705524;color:#ffe0a3"><strong>${esc(fmp.overview.running)} is currently running.</strong> Close the game first so FasterMP can install cleanly.</div>`
+      : '';
+
+    body.innerHTML = `
+      <div class="fmp-gate-head">
+        <div class="fmp-gate-badge">◎</div>
+        <div>
+          <h2 style="margin:0 0 2px">FasterMP mod required</h2>
+          <div class="small">${partial ? esc(partial.statusLabel) + ' — incomplete FasterMP install detected.' : 'FasterMP isn’t installed in your launcher yet.'}</div>
+        </div>
+      </div>
+      <p style="margin:10px 0 4px;color:var(--muted);line-height:1.5">
+        You need the FasterMP mod (<code>sixm.dll</code> and <code>sixm_host.dll</code>) installed before using the FasterMP tab. Vicehub can automatically create any missing mods/data folders, install required dependencies, and install FasterMP for you now.
+      </p>
+      ${runningWarn}
+      ${targetHtml}
+      <div class="actions">
+        <button type="button" id="fmpGateCancel">No, go back</button>
+        <button type="button" class="primary" id="fmpGateInstallYes">Yes, install automatically</button>
+      </div>
+    `;
+  }
+
+  function openInstallGate(){
+    if(page !== 'fastermp') return;
+    syncFasterMPLock(true);
+    if(fmp.gate.state === 'idle' || fmp.gate.state === 'done'){
+      fmp.gate.state = 'prompt';
+      fmp.gate.error = '';
+      fmp.gate.percent = 0;
+      fmp.gate.stage = '';
+      fmp.gate.detail = '';
+    }
+    renderInstallGate();
+    const dlg = $('#fmpInstallGateModal');
+    if(dlg && !dlg.open) dlg.showModal();
+  }
+
+  function closeInstallGate(goBack=false){
+    clearGatePoll();
+    fmp.gate.state = 'idle';
+    fmp.gate.jobId = '';
+    const dlg = $('#fmpInstallGateModal');
+    if(dlg && dlg.open) dlg.close();
+    syncFasterMPLock(false);
+    if(goBack){
+      fmp.wasOnFasterMP = false;
+      page = fmp.prevPage && fmp.prevPage !== 'fastermp' ? fmp.prevPage : 'launchers';
+      render();
+    }
+  }
+
+  async function pollInstallJob(jobId){
+    clearGatePoll();
+    try{
+      const st = await fmpGet('/api/fmp-install-status?job=' + encodeURIComponent(jobId));
+      if(fmp.gate.jobId !== jobId) return;
+      fmp.gate.percent = st.percent ?? fmp.gate.percent;
+      fmp.gate.stage = st.stage || fmp.gate.stage;
+      fmp.gate.detail = st.detail || '';
+
+      if(st.status === 'done'){
+        fmp.gate.state = 'done';
+        fmp.gate.percent = 100;
+        if(st.overview) fmp.overview = st.overview;
+        renderInstallGate();
+        setTimeout(() => {
+          if(fmp.gate.jobId !== jobId) return;
+          closeInstallGate(false);
+          if(page === 'fastermp') drawFasterMP();
+          const tag = st.result?.tag ? ' ' + st.result.tag : '';
+          toast(`FasterMP${tag} installed and ready!`);
+        }, 650);
+        return;
+      }
+
+      if(st.status === 'error'){
+        fmp.gate.state = 'error';
+        fmp.gate.error = st.error || 'Installation failed.';
+        renderInstallGate();
+        return;
+      }
+
+      renderInstallGate();
+      fmp.gate.pollTimer = setTimeout(() => pollInstallJob(jobId), 200);
+    }catch(err){
+      fmp.gate.state = 'error';
+      fmp.gate.error = err.message || 'Lost connection while installing FasterMP.';
+      renderInstallGate();
+    }
+  }
+
+  async function startAutomaticInstall(autoDetect=false){
+    const usable = configurableProfiles();
+    let payload;
+    if(autoDetect || !usable.length){
+      payload = {autoDetect: true};
+    }else{
+      const sel = $('#fmpGateProfile');
+      if(sel) fmp.gate.targetChoice = sel.value;
+      const choice = fmp.gate.targetChoice || usable[0].id;
+      payload = choice === '__all__'
+        ? {profileIds: usable.map(p => p.id)}
+        : {profileId: choice};
+    }
+
+    fmp.gate.state = 'installing';
+    fmp.gate.percent = 3;
+    fmp.gate.stage = payload.autoDetect ? 'Searching for installed launchers…' : 'Starting FasterMP installation…';
+    fmp.gate.detail = '';
+    fmp.gate.error = '';
+    renderInstallGate();
+
+    try{
+      const started = await fmpPost('fmp-install-start', payload);
+      fmp.gate.jobId = started.jobId;
+      fmp.gate.percent = started.percent ?? 3;
+      fmp.gate.stage = started.stage || fmp.gate.stage;
+      renderInstallGate();
+      pollInstallJob(started.jobId);
+    }catch(err){
+      fmp.gate.state = 'error';
+      fmp.gate.error = err.message || 'Could not start FasterMP installation.';
+      renderInstallGate();
+    }
+  }
 
   async function fmpGet(path){
     const r = await fetch(path);
@@ -216,8 +500,9 @@
     return fmp.overview?.prefs?.mode || 'free';
   }
 
-  async function loadFasterMP(forceRefresh=false){
+  async function loadFasterMP(forceRefresh=false, checkGate=false){
     fmp.loading = true;
+    if(checkGate && !hasFasterMPInstalled()) syncFasterMPLock(true);
     drawFasterMP();
     try{
       const q = forceRefresh ? '?refresh=1' : '';
@@ -231,13 +516,29 @@
       toast(e.message);
     }finally{
       fmp.loading = false;
-      if(page === 'fastermp') drawFasterMP();
+      if(page === 'fastermp'){
+        drawFasterMP();
+        if(checkGate && fmp.overview){
+          if(!hasFasterMPInstalled()){
+            openInstallGate();
+          }else{
+            syncFasterMPLock(false);
+          }
+        }
+      }
     }
   }
 
   window.renderFasterMP = function(){
-    if(!fmp.overview && !fmp.loading){
-      loadFasterMP(false);
+    const entering = !fmp.wasOnFasterMP;
+    fmp.wasOnFasterMP = true;
+    if(entering){
+      if(!hasFasterMPInstalled()) syncFasterMPLock(true);
+      if(!fmp.loading){
+        loadFasterMP(false, true);
+      }
+    }else if(!fmp.overview && !fmp.loading){
+      loadFasterMP(false, true);
     }
     drawFasterMP();
   };
@@ -506,7 +807,7 @@
     html += `<div class="sectionhead"><h2>Install &amp; manage per launcher</h2><span class="small">Replaces SixM-Windows-Launcher · installs sixm.dll + sixm_host.dll directly</span></div>`;
 
     if(!profiles.length){
-      html += '<div class="empty">No launchers configured in Vicehub yet.<br>Add or auto-detect your runner on the Launchers tab first.</div>';
+      html += '<div class="empty">No launchers configured in Vicehub yet.<br>Add or auto-detect your runner in Settings → Launchers first.</div>';
     }else{
       html += profiles.map(p => {
         const badgeCls = p.installed === 'yes' ? 'ok' : (p.installed === 'no' ? '' : 'warn');
@@ -523,11 +824,11 @@
             <div style="display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap">
               <div>
                 <strong>${esc(p.name)} <span class="fmp-pill ${badgeCls}">${esc(p.statusLabel)}${esc(verText)}</span></strong>
-                <span class="small">${esc(p.mods || 'No mods folder configured — set one in Launcher settings')}</span>
+                <span class="small">${esc(p.mods || (p.exe ? 'Mods folder will be created automatically on install' : 'No launcher path configured'))}</span>
                 ${p.pinnedBuild ? `<div class="small" style="color:#ffd073;margin-top:3px">Server-pinned build: ${esc(p.pinnedBuild)} (re-installing puts the latest release back in)</div>` : ''}
               </div>
               <div class="actions">
-                <button class="primary" data-fmp-install="${esc(p.id)}" ${busyThis || !p.mods ? 'disabled' : ''}>${busyThis ? 'Installing…' : (p.installed === 'yes' ? 'Update / Reinstall' : 'Install FasterMP')}</button>
+                <button class="primary" data-fmp-install="${esc(p.id)}" ${busyThis || (!p.mods && !p.exe) ? 'disabled' : ''}>${busyThis ? 'Installing…' : (p.installed === 'yes' ? 'Update / Reinstall' : 'Install FasterMP')}</button>
                 ${p.mods ? `<button data-fmp-open="mods" data-fmp-pid="${esc(p.id)}">Mods folder ↗</button>` : ''}
                 ${p.installed !== 'no' ? `<button data-fmp-uninstall="${esc(p.id)}" ${busyThis?'disabled':''}>Remove</button>` : ''}
               </div>
@@ -738,6 +1039,33 @@
     const b = e.target.closest('button, [data-fmp-jump-notes]');
     if(!b) return;
 
+    if(b.dataset.page && b.dataset.page !== 'fastermp'){
+      fmp.prevPage = b.dataset.page;
+      fmp.wasOnFasterMP = false;
+      syncFasterMPLock(false);
+      if($('#fmpInstallGateModal')?.open && fmp.gate.state !== 'installing'){
+        closeInstallGate(false);
+      }
+      return;
+    }
+    if(b.id === 'fmpGateInstallYes' || b.id === 'fmpGateRetry'){
+      await startAutomaticInstall(false);
+      return;
+    }
+    if(b.id === 'fmpGateAutoDetect'){
+      await startAutomaticInstall(true);
+      return;
+    }
+    if(b.id === 'fmpGateCancel'){
+      closeInstallGate(true);
+      return;
+    }
+    if(b.id === 'fmpGateGoLaunchers'){
+      closeInstallGate(false);
+      if(typeof window.openSettingsLaunchers === 'function') window.openSettingsLaunchers();
+      else { page = 'settings'; render(); }
+      return;
+    }
     if(b.dataset.fmpTab){
       fmp.subtab = b.dataset.fmpTab;
       drawFasterMP();
@@ -922,7 +1250,9 @@
   });
 
   document.addEventListener('change', async e => {
-    if(e.target.id === 'fmpSort'){
+    if(e.target.id === 'fmpGateProfile'){
+      fmp.gate.targetChoice = e.target.value;
+    }else if(e.target.id === 'fmpSort'){
       fmp.sort = e.target.value;
       drawFasterMP();
     }else if(e.target.id === 'fmpNoteServerFilter'){

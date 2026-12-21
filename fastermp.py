@@ -27,6 +27,8 @@ _CACHE_LOCK = threading.Lock()
 _SERVERS_CACHE = {'at': 0.0, 'site': '', 'data': None}
 _STATS_CACHE = {'at': 0.0, 'site': '', 'data': None}
 _RELEASE_CACHE = {'at': 0.0, 'data': None}
+_INSTALL_JOBS_LOCK = threading.Lock()
+_INSTALL_JOBS = {}
 
 
 def _github_latest_api():
@@ -455,8 +457,6 @@ def boot_server(hub, args):
 
     save_hub_prefs(hub, {'profileId': profile['id'], 'mode': mode})
 
-    if profile.get('sync'):
-        hub.pull(profile)
     if hasattr(hub, 'recordings') and hub.recordings.settings(hub).get('autoStart'):
         hub.recordings.ensure_apps_async(hub)
 
@@ -477,7 +477,10 @@ def boot_server(hub, args):
     else:
         subprocess.Popen(['cmd.exe', '/c', str(exe)], cwd=exe.parent, env=env)
 
-    profile['lastLaunch'] = time.strftime('%Y-%m-%d %H:%M')
+    if hasattr(hub, 'session_sync'):
+        hub.session_sync.record_launch(hub, profile)
+    else:
+        profile['lastLaunch'] = time.strftime('%Y-%m-%d %H:%M')
     hub.event(f"FasterMP: booted {profile['name']} -> {name}")
     hub.persist()
     return {
@@ -703,23 +706,153 @@ def host_log_diagnostics(profiles=None):
     }
 
 
-def install_to_profile(hub, profile_id):
+VC_REDIST_URL = 'https://aka.ms/vs/17/release/vc_redist.x64.exe'
+_VC_REDIST_DLLS = ('vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll')
+_COMPANION_EXTS = {'.dll', '.asi', '.pak', '.json', '.toml', '.ini', '.cfg', '.dat', '.bin', '.pem', '.crt'}
+
+
+def _fmt_mb(n):
+    return f'{n / (1024 * 1024):.1f} MB'
+
+
+def ensure_profile_mods_dir(hub, profile):
+    """Ensure `profile` has a valid, existing mods folder on disk, creating and saving it if needed."""
+    mods_str = str(profile.get('mods') or '').strip()
+    existed_before = bool(mods_str and Path(mods_str).is_dir())
+    if not mods_str:
+        exe_str = str(profile.get('exe') or '').strip()
+        if not exe_str:
+            raise ValueError(f"Set a launcher executable or mods folder for {profile.get('name') or 'this launcher'} first.")
+        try:
+            import discovery
+            discovery.complete(profile, create_missing=True)
+        except Exception:
+            pass
+        mods_str = str(profile.get('mods') or '').strip()
+        if not mods_str:
+            fallback = Path(exe_str).parent / 'mods'
+            mods_dir = hub.directory(str(fallback), create=True)
+            profile['mods'] = str(mods_dir)
+            mods_str = profile['mods']
+    mods_dir = hub.directory(mods_str, create=True)
+    if str(profile.get('mods') or '').strip() != str(mods_dir):
+        profile['mods'] = str(mods_dir)
+    created = not existed_before
+    if created:
+        hub.event(f"FasterMP: created mods folder for {profile['name']} ({mods_dir})")
+        hub.persist()
+    return mods_dir, created
+
+
+def _missing_vc_redist_dlls():
+    if os.name != 'nt':
+        return []
+    sys32 = Path(os.environ.get('SystemRoot') or os.environ.get('WINDIR') or r'C:\Windows') / 'System32'
+    return [dll for dll in _VC_REDIST_DLLS if not (sys32 / dll).is_file()]
+
+
+def ensure_runtime_dependencies(hub, progress_cb=None):
+    """Auto-create FasterMP runtime folders and install missing Windows C++ runtime dependencies."""
+    def report(pct, stage, detail=''):
+        if progress_cb:
+            try:
+                progress_cb(pct, stage, detail)
+            except Exception:
+                pass
+
+    created_dirs = []
+    for folder in (sixm_data_dir(), sixm_logs_dir()):
+        if not folder.is_dir():
+            folder.mkdir(parents=True, exist_ok=True)
+            created_dirs.append(str(folder))
+
+    vc_installed = False
+    vc_note = ''
+    missing = _missing_vc_redist_dlls()
+    if missing:
+        report(10, 'Downloading Visual C++ Redistributable (x64)…', f"Missing: {', '.join(missing)}")
+        fd, exe_path = tempfile.mkstemp(suffix='.exe', prefix='vc_redist-', dir=hub.DATA / 'staging')
+        os.close(fd)
+        installer = Path(exe_path)
+        try:
+            req = urllib.request.Request(VC_REDIST_URL, headers={'User-Agent': USER_AGENT})
+            with urllib.request.urlopen(req, timeout=90) as resp, installer.open('wb') as out:
+                total = 0
+                while True:
+                    chunk = resp.read(1024 * 256)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > 64 * 1024 * 1024:
+                        raise ValueError('Visual C++ Redistributable download exceeded 64 MB limit.')
+                    out.write(chunk)
+            report(14, 'Installing Visual C++ Redistributable (x64)…', 'Running silent setup')
+            res = subprocess.run(
+                [str(installer), '/install', '/quiet', '/norestart'],
+                capture_output=True,
+                creationflags=0x08000000,
+                timeout=180,
+            )
+            if res.returncode in (0, 1638, 3010):
+                vc_installed = True
+                hub.event('FasterMP: installed Microsoft Visual C++ Redistributable (x64)')
+            else:
+                vc_note = f'Visual C++ Redistributable installer returned code {res.returncode} (may require administrator approval).'
+        except Exception as e:
+            vc_note = f'Could not auto-install Visual C++ Redistributable: {e}'
+        finally:
+            installer.unlink(missing_ok=True)
+
+    return {
+        'createdDirs': created_dirs,
+        'vcRedistInstalled': vc_installed,
+        'vcRedistNote': vc_note,
+    }
+
+
+def _safe_zip_relpath(raw_name, strip_prefix=''):
+    norm = raw_name.replace('\\', '/').lstrip('/')
+    if strip_prefix and norm.startswith(strip_prefix):
+        norm = norm[len(strip_prefix):]
+    parts = [p for p in norm.split('/') if p and p != '.']
+    if not parts or any(p == '..' or ':' in p for p in parts):
+        return None
+    return Path(*parts)
+
+
+def install_to_profile(hub, profile_id, progress_cb=None):
+    def report(pct, stage, detail=''):
+        if progress_cb:
+            try:
+                progress_cb(pct, stage, detail)
+            except Exception:
+                pass
+
+    report(5, 'Checking launcher & mods folder…')
     profile = next((p for p in hub.state['profiles'] if p['id'] == profile_id), None)
     if not profile:
         raise ValueError('Launcher not found.')
-    mods_str = str(profile.get('mods') or '').strip()
-    if not mods_str:
-        raise ValueError(f"Set a mods folder for {profile['name']} in Launcher settings first.")
-    mods_dir = hub.directory(mods_str, create=True)
 
     running = running_game_process()
     if running:
         raise ValueError(f'{running} is running. Close the game first so sixm.dll and sixm_host.dll can be updated safely.')
 
+    mods_dir, created_mods = ensure_profile_mods_dir(hub, profile)
+    if created_mods:
+        report(8, 'Created mods folder…', str(mods_dir))
+
+    report(9, 'Checking FasterMP dependencies…')
+    deps = ensure_runtime_dependencies(hub, progress_cb=report)
+
+    report(16, 'Fetching latest FasterMP release…')
     rel = latest_release(refresh=True)
     asset = rel.get('modAsset')
     if not asset or not asset.get('url'):
         raise ValueError(rel.get('error') or 'Could not find sixm-mod-*.zip in the latest FasterMP GitHub release.')
+
+    expected_size = int(asset.get('size') or 0)
+    asset_name = str(asset.get('name') or 'FasterMP release')
+    report(20, f'Downloading {asset_name}…', f'0.0 MB / {_fmt_mb(expected_size)}' if expected_size > 0 else '')
 
     fd, tmp_path = tempfile.mkstemp(suffix='.zip', prefix='fastermp-', dir=hub.DATA / 'staging')
     os.close(fd)
@@ -727,6 +860,12 @@ def install_to_profile(hub, profile_id):
     try:
         req = urllib.request.Request(asset['url'], headers={'User-Agent': USER_AGENT})
         with urllib.request.urlopen(req, timeout=60) as resp, tmp.open('wb') as out:
+            hdr_len = 0
+            try:
+                hdr_len = int(getattr(resp, 'headers', {}).get('Content-Length') or 0)
+            except (TypeError, ValueError):
+                hdr_len = 0
+            known_size = hdr_len or expected_size
             total = 0
             while True:
                 chunk = resp.read(1024 * 256)
@@ -736,7 +875,15 @@ def install_to_profile(hub, profile_id):
                 if total > 128 * 1024 * 1024:
                     raise ValueError('FasterMP release archive exceeded 128 MB limit.')
                 out.write(chunk)
+                if known_size > 0:
+                    frac = min(1.0, total / known_size)
+                    pct = 20 + int(frac * 55)
+                    report(pct, f'Downloading {asset_name}…', f'{_fmt_mb(total)} / {_fmt_mb(known_size)}')
+                else:
+                    pct = min(72, 20 + int(total / (256 * 1024)))
+                    report(pct, f'Downloading {asset_name}…', f'{_fmt_mb(total)} downloaded')
 
+        report(78, 'Verifying download integrity…')
         digest_spec = str(asset.get('digest') or '')
         if digest_spec.startswith('sha256:'):
             expected = digest_spec.split(':', 1)[1].strip().lower()
@@ -744,34 +891,64 @@ def install_to_profile(hub, profile_id):
             if expected and actual != expected:
                 raise ValueError('Downloaded FasterMP ZIP failed SHA-256 verification.')
 
+        installed_companions = []
         with zipfile.ZipFile(tmp, 'r') as zf:
             if zf.testzip():
                 raise ValueError('Downloaded FasterMP ZIP is corrupted.')
             found_dlls = {}
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
+            file_infos = [info for info in zf.infolist() if not info.is_dir()]
+            for info in file_infos:
                 base = Path(info.filename.replace('\\', '/')).name.lower()
                 if base in ('sixm.dll', 'sixm_host.dll'):
                     found_dlls[base] = info
             if 'sixm.dll' not in found_dlls or 'sixm_host.dll' not in found_dlls:
                 raise ValueError('Release ZIP did not contain both sixm.dll and sixm_host.dll.')
 
+            # Determine common wrapper prefix (e.g. "sixm-mod/") if all files share one
+            top_dirs = {info.filename.replace('\\', '/').lstrip('/').split('/')[0] for info in file_infos if '/' in info.filename.replace('\\', '/').lstrip('/')}
+            all_nested = all('/' in info.filename.replace('\\', '/').lstrip('/') for info in file_infos)
+            strip_prefix = (next(iter(top_dirs)) + '/') if (all_nested and len(top_dirs) == 1) else ''
+
+            report(85, 'Extracting FasterMP files & dependencies…')
             scratch = hub.DATA / 'staging' / ('fmp-' + uuid.uuid4().hex[:8])
             scratch.mkdir(parents=True, exist_ok=True)
             try:
                 installed_hashes = {}
-                for fname in ('sixm.dll', 'sixm_host.dll'):
+                for idx, fname in enumerate(('sixm.dll', 'sixm_host.dll')):
                     raw_bytes = zf.read(found_dlls[fname])
                     if not raw_bytes.startswith(b'MZ'):
                         raise ValueError(f'{fname} is not a valid Windows DLL.')
                     src = scratch / fname
                     src.write_bytes(raw_bytes)
+                    report(89 + idx * 3, f"Installing {fname} into {profile['name']}…")
                     hub.backup_copy(src, mods_dir / fname)
                     installed_hashes[fname] = hashlib.sha256(raw_bytes).hexdigest()
+
+                # Install any bundled companion dependency files from the release ZIP
+                for info in file_infos:
+                    base_low = Path(info.filename.replace('\\', '/')).name.lower()
+                    if base_low in ('sixm.dll', 'sixm_host.dll'):
+                        continue
+                    ext = Path(base_low).suffix.lower()
+                    if ext not in _COMPANION_EXTS:
+                        continue
+                    rel_path = _safe_zip_relpath(info.filename, strip_prefix=strip_prefix)
+                    if not rel_path:
+                        continue
+                    raw_bytes = zf.read(info)
+                    if ext == '.dll' and not raw_bytes.startswith(b'MZ'):
+                        continue
+                    src = scratch / rel_path
+                    src.parent.mkdir(parents=True, exist_ok=True)
+                    src.write_bytes(raw_bytes)
+                    dest = mods_dir / rel_path
+                    dest.parent.mkdir(parents=True, exist_ok=True)
+                    hub.backup_copy(src, dest)
+                    installed_companions.append(str(rel_path).replace('\\', '/'))
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
 
+        report(97, 'Finalizing installation…')
         (mods_dir / 'same-build.txt').unlink(missing_ok=True)
         _atomic_write_json(mods_dir / '.sixm-launcher-state.json', {
             'build': rel.get('build', 0),
@@ -781,14 +958,150 @@ def install_to_profile(hub, profile_id):
         })
         hub.event(f"FasterMP: installed {rel.get('tag') or 'latest'} into {profile['name']}")
         hub.persist()
+        report(100, 'FasterMP installed!', f"{rel.get('tag') or 'Latest'} -> {profile['name']}")
         return {
             'ok': True,
             'tag': rel.get('tag', ''),
             'build': rel.get('build', 0),
             'profile': profile['name'],
+            'modsDir': str(mods_dir),
+            'createdModsDir': created_mods,
+            'companions': installed_companions,
+            'dependencies': deps,
         }
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _prune_install_jobs():
+    now = time.time()
+    stale = [jid for jid, j in _INSTALL_JOBS.items() if j.get('status') != 'running' and (now - j.get('updatedAt', 0)) > 600]
+    for jid in stale:
+        _INSTALL_JOBS.pop(jid, None)
+
+
+def start_install_job(hub, profile_id='', profile_ids=None, auto_detect=False):
+    targets = []
+    if isinstance(profile_ids, list) and profile_ids:
+        targets = [str(pid).strip() for pid in profile_ids if str(pid).strip()]
+    elif str(profile_id or '').strip():
+        targets = [str(profile_id).strip()]
+    if not targets and not auto_detect:
+        raise ValueError('Choose a launcher to install FasterMP into.')
+
+    valid = []
+    seen = set()
+    for pid in targets:
+        if pid in seen:
+            continue
+        prof = next((p for p in hub.state['profiles'] if p['id'] == pid), None)
+        if not prof:
+            raise ValueError('Launcher not found.')
+        if not str(prof.get('mods') or '').strip() and not str(prof.get('exe') or '').strip():
+            raise ValueError(f"Set a launcher executable or mods folder for {prof['name']} in Launcher settings first.")
+        seen.add(pid)
+        valid.append(prof)
+
+    running = running_game_process()
+    if running:
+        raise ValueError(f'{running} is running. Close the game first so sixm.dll and sixm_host.dll can be updated safely.')
+
+    job_id = uuid.uuid4().hex[:12]
+    now = time.time()
+    init_stage = 'Searching for installed launchers…' if (auto_detect and not valid) else 'Starting FasterMP installation…'
+    job = {
+        'id': job_id,
+        'status': 'running',
+        'percent': 3,
+        'stage': init_stage,
+        'detail': '',
+        'error': '',
+        'result': None,
+        'createdAt': now,
+        'updatedAt': now,
+    }
+    with _INSTALL_JOBS_LOCK:
+        _prune_install_jobs()
+        _INSTALL_JOBS[job_id] = job
+
+    def update_job(**fields):
+        with _INSTALL_JOBS_LOCK:
+            cur = _INSTALL_JOBS.get(job_id)
+            if cur is not None:
+                cur.update(fields)
+                cur['updatedAt'] = time.time()
+
+    def worker():
+        try:
+            run_profiles = list(valid)
+            if auto_detect and not run_profiles:
+                update_job(percent=6, stage='Searching for installed launchers…', detail='Scanning for supported GTA launchers')
+                import discovery
+                home_dir = getattr(hub, 'HOME', hub.DATA.parent)
+                paths = discovery.discover(home_dir)
+                if paths and hasattr(hub, 'add_found'):
+                    hub.add_found(paths)
+                    hub.persist()
+                run_profiles = [p for p in hub.state['profiles'] if p.get('mods') or p.get('exe')]
+                if not run_profiles:
+                    raise ValueError('No supported launchers were found automatically. Add your launcher on the Launchers tab first.')
+
+            results = []
+            count = len(run_profiles)
+            for idx, prof in enumerate(run_profiles):
+                seg_start = int((idx / count) * 100)
+                seg_span = max(1, int(100 / count))
+                prefix = f'[{idx + 1}/{count}] ' if count > 1 else ''
+
+                def cb(pct, stage, detail='', _s=seg_start, _span=seg_span, _pre=prefix):
+                    scaled = min(99, _s + int((max(0, min(100, pct)) / 100.0) * _span))
+                    update_job(percent=max(3, scaled), stage=_pre + stage, detail=detail)
+
+                results.append(install_to_profile(hub, prof['id'], progress_cb=cb))
+
+            last = results[-1]
+            names = ', '.join(r['profile'] for r in results)
+            update_job(
+                status='done',
+                percent=100,
+                stage='FasterMP installed!',
+                detail=f"{last.get('tag') or 'Latest'} installed into {names}",
+                result={
+                    'ok': True,
+                    'tag': last.get('tag', ''),
+                    'build': last.get('build', 0),
+                    'profile': names,
+                    'profiles': [r['profile'] for r in results],
+                    'createdModsDir': any(r.get('createdModsDir') for r in results),
+                },
+            )
+        except Exception as e:
+            update_job(
+                status='error',
+                stage='Installation failed',
+                error=str(e),
+            )
+
+    threading.Thread(target=worker, daemon=True).start()
+    return {
+        'jobId': job_id,
+        'status': 'running',
+        'percent': 3,
+        'stage': job['stage'],
+        'detail': '',
+    }
+
+
+def install_job_status(hub, job_id):
+    jid = str(job_id or '').strip()
+    with _INSTALL_JOBS_LOCK:
+        job = _INSTALL_JOBS.get(jid)
+        if not job:
+            raise ValueError('Install job not found.')
+        snap = dict(job)
+    if snap.get('status') == 'done':
+        snap['overview'] = overview(hub)
+    return snap
 
 
 def uninstall_from_profile(hub, profile_id):
@@ -1127,6 +1440,8 @@ def action(hub, act, args):
     if act == 'fmp-install':
         res = install_to_profile(hub, args.get('profileId', ''))
         return dict(res, overview=overview(hub))
+    if act == 'fmp-install-start':
+        return start_install_job(hub, args.get('profileId', ''), args.get('profileIds'), bool(args.get('autoDetect')))
     if act == 'fmp-uninstall':
         res = uninstall_from_profile(hub, args.get('profileId', ''))
         return dict(res, overview=overview(hub))

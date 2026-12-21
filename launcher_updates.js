@@ -59,7 +59,7 @@
   const INFO_TEXT = 'Clicking Update will simply extract the updated ZIP over the current launcher folder. Some updates may need to be updated by other means, so check patch notes.';
 
   const modalWrap = document.createElement('div');
-  modalWrap.innerHTML = `<dialog id="luPatchModal" style="width:min(720px,92vw)"><div id="luPatchModalBody"></div></dialog>`;
+  modalWrap.innerHTML = `<dialog id="luPatchModal" style="width:min(720px,92vw)"><div id="luPatchModalBody"></div></dialog><dialog id="luPlayUpdateModal" style="width:min(620px,92vw)"><div id="luPlayUpdateBody"></div></dialog>`;
   document.body.appendChild(modalWrap);
 
   const lu = {
@@ -89,26 +89,29 @@
     return d;
   }
 
-  async function checkUpdates(profileId=''){
+  async function checkUpdates(profileId='', opts={}){
     if(lu.checking) return;
+    const silent = Boolean(opts.silent);
     lu.checking = true;
     render();
     try{
       const data = await luPost('launcher-check-updates', profileId ? {id: profileId} : {});
       state = data;
       render();
-      const count = (state.profiles || []).filter(p => p.releaseStatus && p.releaseStatus.hasUpdate).length;
-      if(profileId){
-        const p = (state.profiles || []).find(x => x.id === profileId);
-        const st = p?.releaseStatus;
-        if(st?.error) toast(st.error);
-        else if(st?.hasUpdate) toast(`New release available for ${p.name}: ${st.latestTag}`);
-        else toast(`${p?.name || 'Launcher'} is up to date.`);
-      }else{
-        toast(count ? `${count} launcher update${count===1?'':'s'} available.` : 'All tracked launchers are up to date.');
+      if(!silent){
+        const count = (state.profiles || []).filter(p => p.releaseStatus && p.releaseStatus.hasUpdate).length;
+        if(profileId){
+          const p = (state.profiles || []).find(x => x.id === profileId);
+          const st = p?.releaseStatus;
+          if(st?.error) toast(st.error);
+          else if(st?.hasUpdate) toast(`New release available for ${p.name}: ${st.latestTag}`);
+          else toast(`${p?.name || 'Launcher'} is up to date.`);
+        }else{
+          toast(count ? `${count} launcher update${count===1?'':'s'} available.` : 'All tracked launchers are up to date.');
+        }
       }
     }catch(e){
-      toast(e.message);
+      if(!silent) toast(e.message);
     }finally{
       lu.checking = false;
       render();
@@ -116,7 +119,7 @@
   }
 
   async function runUpdate(profileId, assetName=''){
-    if(lu.updatingId) return;
+    if(lu.updatingId) return false;
     lu.updatingId = profileId;
     render();
     const dlg = $('#luPatchModal');
@@ -127,13 +130,77 @@
       state = data;
       render();
       toast(`Updated ${res.profile || 'launcher'} to ${res.tag || 'latest'} (${res.extracted || 0} files extracted).`);
+      return true;
     }catch(e){
       toast(e.message);
+      return false;
     }finally{
       lu.updatingId = '';
       render();
     }
   }
+
+  window.checkUpdateBeforePlay = async function(profileId){
+    let p = (state?.profiles || []).find(x => x.id === profileId);
+    if(!p || !p.releaseUrl) return 'proceed';
+    if(!p.releaseStatus){
+      try{ await checkUpdates(profileId, {silent: true}); }catch(_){}
+      p = (state?.profiles || []).find(x => x.id === profileId);
+    }
+    const rs = p?.releaseStatus;
+    if(!rs || !rs.hasUpdate) return 'proceed';
+    return await new Promise(resolve => {
+      const dlg = $('#luPlayUpdateModal');
+      const body = $('#luPlayUpdateBody');
+      const verStr = rs.installedVersion ? `${esc(rs.installedVersion)} → ${esc(rs.latestTag)}` : esc(rs.latestTag || 'New version');
+      const hasZip = Boolean(rs.defaultZip && rs.defaultZip.url);
+      const notesHtml = rs.body ? `<div class="lu-notes-box" style="max-height:220px">${renderMarkdown(rs.body)}</div>` : '';
+      body.innerHTML = `
+        <h2 style="margin:0 0 6px">Update available for ${esc(p.name)}</h2>
+        <div class="lu-meta">
+          <span class="lu-pill${rs.prerelease ? ' pre' : ''}">${verStr}${rs.prerelease ? ' · pre-release' : ''}</span>
+          ${rs.publishedAt ? `<span>Released ${esc(rs.publishedAt.slice(0, 10))}</span>` : ''}
+          ${rs.releaseUrl ? `<a href="${esc(rs.releaseUrl)}" target="_blank" rel="noopener" style="color:var(--accent)">View release ↗</a>` : ''}
+        </div>
+        <p style="margin:6px 0 10px">A new update is available. Would you like to install it before playing?</p>
+        ${notesHtml}
+        <div class="actions" style="align-items:center">
+          <button type="button" id="luPuCancel">Cancel</button>
+          <button type="button" id="luPuSkip">Play anyway</button>
+          ${hasZip ? `<span class="lu-upd-wrap"><button type="button" class="primary" id="luPuUpdate">Update &amp; Play ▶</button>${infoCircleHtml()}</span>` : ''}
+        </div>
+      `;
+      let done = false;
+      const finish = val => {
+        if(done) return;
+        done = true;
+        if(dlg.open) dlg.close();
+        resolve(val);
+      };
+      dlg.oncancel = e => { e.preventDefault(); finish('cancel'); };
+      $('#luPuCancel').onclick = () => finish('cancel');
+      $('#luPuSkip').onclick = () => finish('proceed');
+      const updBtn = $('#luPuUpdate');
+      if(updBtn){
+        updBtn.onclick = async () => {
+          updBtn.disabled = true;
+          $('#luPuSkip').disabled = true;
+          $('#luPuCancel').disabled = true;
+          updBtn.textContent = 'Updating…';
+          const ok = await runUpdate(p.id, '');
+          if(ok){
+            finish('proceed');
+          }else{
+            updBtn.disabled = false;
+            $('#luPuSkip').disabled = false;
+            $('#luPuCancel').disabled = false;
+            updBtn.textContent = 'Update & Play ▶';
+          }
+        };
+      }
+      dlg.showModal();
+    });
+  };
 
   async function runOption(profileId, opt){
     closeMenus();
@@ -144,7 +211,11 @@
     }
     if(opt === 'launch-ui'){
       try{
-        await api('launch', {id: profileId});
+        if(typeof window.launchWithCheck === 'function'){
+          await window.launchWithCheck(profileId, {direct: false});
+        }else{
+          await api('launch', {id: profileId});
+        }
       }catch(e){ toast(e.message); }
       return;
     }
@@ -331,8 +402,6 @@
     wrap.innerHTML = `
       <button type="button" data-lu-menu-toggle="${esc(p.id)}" aria-haspopup="menu" aria-expanded="false">Options ▾</button>
       <div class="lu-menu" role="menu" data-lu-menu="${esc(p.id)}">
-        <button type="button" role="menuitem" data-lu-opt="launch-ui" data-id="${esc(p.id)}"><span>Open launcher UI</span><span class="lu-k">↗</span></button>
-        <div class="lu-sep"></div>
         <button type="button" role="menuitem" class="warn" data-lu-opt="clear-cache" data-id="${esc(p.id)}"><span>Clear shader cache</span><span class="lu-k">🧹</span></button>
         <button type="button" role="menuitem" class="warn" data-lu-opt="clear-logs" data-id="${esc(p.id)}"><span>Clear runner logs</span><span class="lu-k">🧹</span></button>
         <div class="lu-sep"></div>
@@ -347,7 +416,7 @@
   }
 
   window.renderLauncherUpdates = function(){
-    if(page !== 'launchers' || !state) return;
+    if((page !== 'launchers' && page !== 'settings') || !state) return;
     const profiles = state.profiles || [];
     const tracked = profiles.filter(p => p.releaseUrl);
 
@@ -365,16 +434,16 @@
       wrap.appendChild(findBtn);
     }
 
-    // Enhance every launcher card with Options menu + optional release update bar
-    const cards = document.querySelectorAll('.launcher-grid .card');
-    cards.forEach((card, idx) => {
-      const p = profiles[idx];
+    // Enhance every rendered launcher card with Options menu + optional release update bar
+    const cards = document.querySelectorAll('.launcher-grid .card[data-profile-id]');
+    cards.forEach(card => {
+      const p = profiles.find(x => x.id === card.dataset.profileId);
       if(!p) return;
 
       // Inject Options ▾ menu right after Play ▶
       const actions = card.querySelector('.actions');
       if(actions && !actions.querySelector('.lu-menu-wrap')){
-        const playBtn = actions.querySelector('[data-action="launch"]');
+        const playBtn = actions.querySelector('[data-action="launch"][data-direct]') || actions.querySelector('[data-action="launch"]');
         const menuWrap = buildOptionsMenu(p);
         if(playBtn && playBtn.nextSibling){
           actions.insertBefore(menuWrap, playBtn.nextSibling);
@@ -385,7 +454,7 @@
 
       if(!p.releaseUrl) return;
       const body = card.querySelector('.body');
-      if(!body) return;
+      if(!body || body.querySelector('.lu-bar')) return;
       const rs = p.releaseStatus;
       const bar = document.createElement('div');
       const isUpdating = lu.updatingId === p.id;
@@ -421,7 +490,7 @@
     // Quiet initial auto-check once per session if any tracked launcher hasn't been checked yet
     if(!lu.autoChecked && tracked.some(p => !p.releaseStatus)){
       lu.autoChecked = true;
-      checkUpdates('');
+      checkUpdates('', {silent: true});
     }
   };
 

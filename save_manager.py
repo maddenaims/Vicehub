@@ -558,6 +558,29 @@ def _flag(v):
     return '1' if v else '0'
 
 
+_VODKA_FLAGS = {}
+
+
+def _vodka_flags(engine):
+    """Return the set of CLI flags accepted by `vodka.exe run --help` (cached by mtime), or None if unavailable."""
+    try:
+        key = (str(engine), engine.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key in _VODKA_FLAGS:
+        return _VODKA_FLAGS[key]
+    flags = None
+    try:
+        r = subprocess.run([str(engine), 'run', '--help'], capture_output=True, text=True, timeout=3,
+                           creationflags=NO_WINDOW if os.name == 'nt' else 0)
+        if r.returncode == 0 and r.stdout:
+            flags = set(re.findall(r'--[a-z0-9-]+', r.stdout))
+    except (OSError, subprocess.SubprocessError):
+        flags = None
+    _VODKA_FLAGS[key] = flags
+    return flags
+
+
 def _vodka_command(p, exe):
     """VODKA's launcher has no documented play-on-start switch, so start its engine (vodka.exe) the way
     its own command line does, with the launcher's saved settings from launcher-config.json."""
@@ -590,8 +613,10 @@ def _vodka_command(p, exe):
         env['LARP_DLSS_PRESET'] = str(launch['dlssPreset']).lower()
     if (cfg.get('theme') or {}).get('preset'):
         env['LARP_OVERLAY_THEME'] = cfg['theme']['preset']
-    argv = [str(engine), 'run', str(title), '--execute', '--console', launch.get('console') or 'series-x']
-    if launch.get('prepareMode') in ('full', 'balanced', 'fast'):
+    console = launch.get('console') if launch.get('console') in ('series-x', 'series-s') else 'series-x'
+    argv = [str(engine), 'run', str(title), '--execute', '--console', console]
+    supported = _vodka_flags(engine)
+    if launch.get('prepareMode') in ('full', 'balanced', 'fast') and supported and '--prepare-mode' in supported:
         argv += ['--prepare-mode', launch['prepareMode']]
     if launch.get('skipIntro'):
         argv += ['--', '-skipToIIS']

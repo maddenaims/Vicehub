@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vicehub</title>
 <style>
-:root{color-scheme:dark;--bg:#101318;--panel:#191e25;--line:#303741;--text:#edf0ed;--muted:#9ca9ad;--accent:#bded94}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px 'Segoe UI',sans-serif}button,input,select{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:10px 15px;background:#252c34;color:var(--text)}button:hover{border-color:var(--accent)}button.primary{background:var(--accent);color:#182414;border:0;font-weight:650}button:disabled{opacity:.45;cursor:wait}aside{width:232px;position:fixed;inset:0 auto 0 0;padding:32px 22px;border-right:1px solid var(--line);background:#13171d}.brand{font-size:25px;font-weight:800;letter-spacing:-1px}.brand b{color:var(--accent)}.tag{font-size:10px;letter-spacing:3px;color:var(--muted);margin-top:7px}nav{display:grid;gap:9px;margin-top:52px}nav button{text-align:left;border:0;background:transparent;color:var(--muted);padding:14px}nav button.active{background:#293326;color:var(--accent)}.sidefoot{position:absolute;bottom:30px;font-size:12px;color:var(--muted);line-height:1.8}main{margin-left:232px;padding:40px 48px;max-width:1600px}.top{display:flex;justify-content:space-between;align-items:center;gap:20px}.eyebrow{color:var(--accent);font-size:11px;letter-spacing:2px;text-transform:uppercase}h1{font-size:36px;letter-spacing:-1px;margin:9px 0}h2{font-size:20px;margin:0}p{color:var(--muted);line-height:1.6}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:32px 0}.stat{border:1px solid var(--line);border-radius:12px;padding:20px}.stat strong{font-size:28px;display:block;margin-bottom:4px}.stat span{color:var(--muted);font-size:13px}.sectionhead{display:flex;justify-content:space-between;align-items:center;margin:28px 0 18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}.card{border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden}.art{height:112px;padding:22px;position:relative;background:linear-gradient(120deg,#3c5351,#253333 65%,#758565);overflow:hidden}.art:after{content:'VI';font-weight:900;position:absolute;right:22px;top:-22px;font-size:130px;opacity:.14;letter-spacing:-14px}.art.a1{background:linear-gradient(120deg,#4f4264,#282737 65%,#8d6d86)}.art.a2{background:linear-gradient(120deg,#655440,#332d27 65%,#9e8b5b)}.art.a3{background:linear-gradient(120deg,#3e546e,#232d3a 65%,#567c8a)}.badge{font-size:10px;letter-spacing:1px;padding:6px 9px;background:#141b1abf;border:1px solid #ffffff24;border-radius:5px;display:inline-block}.body{padding:22px}.body h2{margin-bottom:7px}.small{font-size:12px;color:var(--muted)}.path{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:15px 0;color:var(--muted);font:11px Consolas,monospace}.actions{display:flex;gap:8px;margin-top:20px}.actions .primary{flex:1}.status{color:var(--accent);font-size:12px;margin:16px 0}.notice{background:#232b21;border:1px solid #405038;padding:16px 20px;border-radius:10px;color:#c4d5ba;font-size:13px;line-height:1.6;margin:20px 0}.row{padding:18px 20px;border:1px solid var(--line);border-radius:10px;margin:10px 0;display:flex;justify-content:space-between;align-items:center;gap:18px;background:var(--panel)}.row .actions{margin:0}.row strong{display:block;margin-bottom:5px}.empty{padding:55px;text-align:center;border:1px dashed var(--line);border-radius:12px;color:var(--muted)}dialog{background:var(--panel);border:1px solid #4b565c;border-radius:16px;padding:30px;color:var(--text);width:590px;max-width:95vw}dialog::backdrop{background:#000a;backdrop-filter:blur(5px)}label{display:block;color:var(--muted);font-size:13px;margin:18px 0 7px}input:not([type=checkbox]),select{width:100%;background:#11161b;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:11px}label.check{display:flex;align-items:center;gap:10px}input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px}#toast{position:fixed;bottom:24px;right:24px;padding:15px 22px;max-width:500px;border:1px solid #627d55;background:#273323;border-radius:10px;z-index:10;display:none}footer{font-size:12px;color:var(--muted);padding-top:36px}a{color:var(--accent)}@media(max-width:850px){aside{width:175px;padding:25px 12px}main{margin-left:175px;padding:25px 20px}.stats{gap:8px}.row{align-items:flex-start;flex-direction:column}}@media(max-width:580px){aside{position:static;width:auto;border-bottom:1px solid var(--line)}nav{display:flex;flex-wrap:wrap;margin-top:15px;gap:0}.sidefoot{display:none}main{margin:0}.top{align-items:flex-start}.stats .stat{padding:12px}.top h1{font-size:28px}}
+:root{color-scheme:dark;--bg:#101318;--panel:#191e25;--line:#303741;--text:#edf0ed;--muted:#9ca9ad;--accent:#bded94}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px 'Segoe UI',sans-serif}button,input,select{font:inherit}button{cursor:pointer;border:1px solid var(--line);border-radius:9px;padding:10px 15px;background:#252c34;color:var(--text)}button:hover{border-color:var(--accent)}button.primary{background:var(--accent);color:#182414;border:0;font-weight:650}button:disabled{opacity:.45;cursor:wait}aside{width:232px;position:fixed;inset:0 auto 0 0;padding:32px 22px 26px;border-right:1px solid var(--line);background:#13171d;display:flex;flex-direction:column}.brand{font-size:25px;font-weight:800;letter-spacing:-1px}.brand b{color:var(--accent)}.tag{font-size:10px;letter-spacing:3px;color:var(--muted);margin-top:7px}nav{display:grid;gap:8px;margin-top:0;align-content:start;flex:1;overflow-y:auto;padding-right:2px}nav button{text-align:left;border:0;background:transparent;color:var(--muted);padding:13px 14px}nav button.active{background:#293326;color:var(--accent)}.sidefoot{margin-top:16px;flex-shrink:0;font-size:12px;color:var(--muted);line-height:1.8}main{margin-left:232px;padding:40px 48px;max-width:1600px}.top{display:flex;justify-content:space-between;align-items:center;gap:20px}.eyebrow{color:var(--accent);font-size:11px;letter-spacing:2px;text-transform:uppercase}h1{font-size:36px;letter-spacing:-1px;margin:9px 0}h2{font-size:20px;margin:0}p{color:var(--muted);line-height:1.6}.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:32px 0}.stat{border:1px solid var(--line);border-radius:12px;padding:20px}.stat strong{font-size:28px;display:block;margin-bottom:4px}.stat span{color:var(--muted);font-size:13px}.sectionhead{display:flex;justify-content:space-between;align-items:center;margin:28px 0 18px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}.card{border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden}.art{height:112px;padding:22px;position:relative;background:linear-gradient(120deg,#3c5351,#253333 65%,#758565);overflow:hidden}.art:after{content:'VI';font-weight:900;position:absolute;right:22px;top:-22px;font-size:130px;opacity:.14;letter-spacing:-14px}.art.a1{background:linear-gradient(120deg,#4f4264,#282737 65%,#8d6d86)}.art.a2{background:linear-gradient(120deg,#655440,#332d27 65%,#9e8b5b)}.art.a3{background:linear-gradient(120deg,#3e546e,#232d3a 65%,#567c8a)}.badge{font-size:10px;letter-spacing:1px;padding:6px 9px;background:#141b1abf;border:1px solid #ffffff24;border-radius:5px;display:inline-block}.body{padding:22px}.body h2{margin-bottom:7px}.small{font-size:12px;color:var(--muted)}.path{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:15px 0;color:var(--muted);font:11px Consolas,monospace}.actions{display:flex;gap:8px;margin-top:20px}.actions .primary{flex:1}.status{color:var(--accent);font-size:12px;margin:16px 0}.notice{background:#232b21;border:1px solid #405038;padding:16px 20px;border-radius:10px;color:#c4d5ba;font-size:13px;line-height:1.6;margin:20px 0}.row{padding:18px 20px;border:1px solid var(--line);border-radius:10px;margin:10px 0;display:flex;justify-content:space-between;align-items:center;gap:18px;background:var(--panel)}.row .actions{margin:0}.row strong{display:block;margin-bottom:5px}.empty{padding:55px;text-align:center;border:1px dashed var(--line);border-radius:12px;color:var(--muted)}dialog{background:var(--panel);border:1px solid #4b565c;border-radius:16px;padding:30px;color:var(--text);width:590px;max-width:95vw}dialog::backdrop{background:#000a;backdrop-filter:blur(5px)}label{display:block;color:var(--muted);font-size:13px;margin:18px 0 7px}input:not([type=checkbox]),select{width:100%;background:#11161b;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:11px}label.check{display:flex;align-items:center;gap:10px}input[type=checkbox]{accent-color:var(--accent);width:17px;height:17px}#toast{position:fixed;bottom:24px;right:24px;padding:15px 22px;max-width:500px;border:1px solid #627d55;background:#273323;border-radius:10px;z-index:10;display:none}footer{font-size:12px;color:var(--muted);padding-top:36px}a{color:var(--accent)}@media(max-width:850px){aside{width:175px;padding:25px 12px}main{margin-left:175px;padding:25px 20px}.stats{gap:8px}.row{align-items:flex-start;flex-direction:column}}@media(max-width:580px){aside{position:static;width:auto;border-bottom:1px solid var(--line)}nav{display:flex;flex-wrap:wrap;margin-top:15px;gap:0}.sidefoot{display:none}main{margin:0}.top{align-items:flex-start}.stats .stat{padding:12px}.top h1{font-size:28px}}
 /* Compact launch collection */
 body .art{height:45px;padding:12px 16px}body .art:after{font-size:65px;top:-20px;right:20px;letter-spacing:-7px}body .body{padding:16px}body .grid{grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:14px}body .body h2{font-size:17px}body .path{margin:9px 0}body .status{margin:10px 0}body .actions{margin-top:12px}body .stats{margin:22px 0}body .stat{padding:14px 18px}body .stat strong{font-size:23px}
 .launcher-grid{grid-template-columns:1fr!important}.launcher-grid .card{position:relative}.launcher-grid .art{display:none}.launcher-grid .body{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:20px;padding:16px 20px}.launcher-grid .body h2{grid-column:1;margin:0 0 4px}.launcher-grid .body>.small{grid-column:1}.launcher-grid .path{grid-column:1;max-width:700px;margin:5px 0}.launcher-grid .status{grid-column:1;margin:4px 0}.launcher-grid .actions{grid-column:2;grid-row:1 / span 5;align-self:center;margin:0}.launcher-grid .actions .primary{min-width:110px}@media(max-width:650px){.launcher-grid .body{display:block}.launcher-grid .actions{margin-top:10px}}
@@ -52,13 +52,87 @@ input[type=range]::-webkit-slider-thumb{transition:transform .14s var(--vh-sprin
 input[type=range]:hover::-webkit-slider-thumb{transform:scale(1.14);box-shadow:0 0 0 4px rgba(189,237,148,.2)}
 input[type=range]:active::-webkit-slider-thumb{transform:scale(1.22);box-shadow:0 0 0 6px rgba(189,237,148,.28)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}.vh-glow-surface::before,.vh-ripple{display:none!important}}
+#launchImportDialog{max-width:540px}
+.li-list{display:flex;flex-direction:column;gap:10px;margin:14px 0}
+.li-opt{display:flex;gap:11px;align-items:flex-start;padding:11px 13px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.025);cursor:pointer;transition:border-color .15s ease,background .15s ease}
+.li-opt:hover{border-color:rgba(189,237,148,.35);background:rgba(255,255,255,.04)}
+.li-opt.disabled{opacity:.5;cursor:default}
+.li-opt input[type=checkbox]{margin-top:3px;width:auto;flex:0 0 auto}
+.li-opt-body{flex:1;min-width:0}
+.li-opt-title{font-weight:600;font-size:13.5px;display:flex;align-items:center;gap:8px}
+.li-badge{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(189,237,148,.14);color:var(--accent);font-weight:600}
+.li-opt-desc{font-size:12px;color:var(--muted);margin-top:3px;line-height:1.45}
+.li-files{font-size:11.5px;color:var(--muted);margin-top:5px;font-family:ui-monospace,Consolas,monospace;opacity:.9;word-break:break-word}
+.li-sub{margin:8px 0 0 24px;display:flex;gap:8px;align-items:center;font-size:12px;color:var(--muted);cursor:pointer}
+.li-sub input[type=checkbox]{width:auto;margin:0}
+/* Compact launcher cards, reordering & trash bin */
+.stats.lc-stats{margin:10px 0 14px;gap:10px}
+.stats.lc-stats .stat{padding:10px 14px;display:flex;align-items:baseline;gap:10px;border-radius:10px}
+.stats.lc-stats .stat strong{font-size:20px;margin:0}
+.stats.lc-stats .stat span{font-size:12.5px}
+.lc-head-row{margin:12px 0 10px}
+.launcher-grid{gap:8px!important}
+.launcher-grid .card{border-radius:11px;cursor:grab}
+.launcher-grid .card:active{cursor:grabbing}
+.launcher-grid .card.dragging{opacity:.42;transform:scale(.99);cursor:grabbing}
+.launcher-grid .card.drag-over-top{box-shadow:inset 0 2px 0 var(--accent)}
+.launcher-grid .card.drag-over-bottom{box-shadow:inset 0 -2px 0 var(--accent)}
+.launcher-grid .body{grid-template-columns:minmax(0,1fr) auto!important;column-gap:14px!important;row-gap:4px;padding:10px 14px!important;align-items:center}
+.launcher-grid .lc-info{grid-column:1;min-width:0}
+.lc-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.launcher-grid .lc-info h2{margin:0;font-size:15.5px;line-height:1.25}
+.lc-pill{font-size:11px;padding:1px 7px;border-radius:999px;background:rgba(189,237,148,.14);color:var(--accent);font-weight:600;white-space:nowrap}
+.lc-meta{font-size:12px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.launcher-grid .lc-info .path{margin:2px 0 0!important;font-size:11px;opacity:.75;max-width:none}
+.launcher-grid .actions{grid-column:2!important;grid-row:1!important;align-self:center;margin:0!important;gap:6px!important;flex-wrap:nowrap}
+.launcher-grid .actions button{padding:7px 11px;font-size:13px;border-radius:8px}
+.launcher-grid .actions .primary{min-width:84px!important}
+.launcher-grid .body>.lu-bar{grid-column:1 / -1;margin-top:4px}
+.lc-trash{padding:7px 9px!important;display:inline-flex;align-items:center;justify-content:center;color:var(--muted)!important;background:transparent!important;border-color:var(--line)!important}
+.lc-trash:hover{color:#ff8686!important;border-color:rgba(255,118,118,.55)!important;background:rgba(255,100,100,.1)!important}
+.lc-trash svg{width:15px;height:15px;display:block}
+#deleteLauncherDialog{max-width:540px}
+.dl-path{font:11.5px ui-monospace,Consolas,monospace;color:var(--muted);background:#12171d;border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin:10px 0 14px;word-break:break-all}
+.dl-box{border:1px solid var(--line);border-radius:10px;padding:11px 13px;background:rgba(255,255,255,.025);margin:10px 0}
+.dl-box label.check{margin:0;font-weight:600;color:var(--text);font-size:13.5px}
+.dl-import-fields{margin:10px 0 0 27px;display:flex;flex-direction:column;gap:8px}
+.dl-import-fields.hidden{display:none}
+.dl-checks{display:flex;gap:14px;flex-wrap:wrap}
+.dl-checks label{margin:0;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text);cursor:pointer}
+.dl-checks input[type=checkbox]{width:15px;height:15px;margin:0}
+.dl-radio{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin:8px 0;cursor:pointer;background:rgba(255,255,255,.02)}
+.dl-radio:hover{border-color:rgba(189,237,148,.35)}
+.dl-radio.danger-opt:hover{border-color:rgba(255,118,118,.45)}
+.dl-radio input[type=radio]{width:auto;margin:3px 0 0;accent-color:var(--accent)}
+.dl-radio-body strong{display:block;font-size:13.5px;color:var(--text)}
+.dl-radio-body span{display:block;font-size:12px;color:var(--muted);margin-top:2px;line-height:1.4}
+button.danger{background:#c94242;color:#fff;border:0;font-weight:650}
+button.danger:hover{background:#dc4f4f;box-shadow:0 6px 18px rgba(220,79,79,.28)}
+.sidebar-play{width:100%;margin:20px 0 16px;padding:12px 16px;font-size:15px;font-weight:750;line-height:1;border-radius:10px;display:flex;align-items:center;justify-content:center;gap:8px;letter-spacing:.02em;flex-shrink:0}.sidebar-play-ico{display:block;flex:0 0 auto}@media(max-width:580px){.sidebar-play{margin:14px 0 6px}}
+.play-hero.card{cursor:default}
+.play-hero.card:active{cursor:default}
+.play-hero .body{padding:18px 20px!important}
+.play-hero .lc-info h2{font-size:20px}
+.play-hero .actions .primary{padding:11px 24px!important;font-size:15px!important;min-width:128px!important}
+.home-shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:14px}
+.home-shortcut{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:13px 15px;border-radius:11px;background:var(--panel);border:1px solid var(--line);text-align:left;cursor:pointer;transition:border-color .15s ease,transform .15s ease}
+.home-shortcut:hover{border-color:rgba(189,237,148,.42);transform:translateY(-1px)}
+.home-shortcut strong{font-size:14px;color:var(--text)}
+.home-shortcut span{font-size:12px;color:var(--muted)}
+.home-recent{margin-top:18px}
+.home-recent .sectionhead{margin:0 0 8px}
+.play-manage-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:11px 15px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02);font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.lc-pill.active-pill{background:rgba(189,237,148,.22);border:1px solid rgba(189,237,148,.45)}
+@media(max-width:720px){.launcher-grid .body{grid-template-columns:1fr!important}.launcher-grid .actions{grid-column:1 / -1!important;grid-row:2!important;margin-top:8px!important;flex-wrap:wrap}}
 </style></head><body>
-<aside><div class="brand">VICE<b>HUB</b><span style="color:var(--accent)"> ↗</span></div><div class="tag">YOUR PLAYGROUND</div><nav><button data-page="launchers" class="active">◈ &nbsp; Launchers</button><button data-page="fastermp">◎ &nbsp; FasterMP</button><button data-page="saves">▣ &nbsp; Saves</button><button data-page="recordings">● &nbsp; Recordings</button><button data-page="browse">⊞ &nbsp; Browse Mods</button><button data-page="mods">⌘ &nbsp; Mod library</button><button data-page="settings">⚙ &nbsp; Universal settings</button><button data-page="sync">⇄ &nbsp; Shared sync</button><button data-page="activity">◷ &nbsp; Activity</button></nav><div class="sidefoot">● Local workspace<br>Files stay on this PC<br><button id="data" style="margin-top:12px">Open hub files ↗</button></div></aside>
-<main><header class="top"><div><div class="eyebrow">One home. Every setup.</div><h1 id="heading">Your launchpad</h1><p id="subtitle">Pick a launcher. Keep your progress and mods together.</p></div><button class="primary" id="add">+ Add launcher</button></header><div id="content"></div><footer><span style="float:right">Your setups. Your rules.</span></footer></main>
-<dialog id="editor"><form id="profileForm"><h2>Launcher settings</h2><p>Use dedicated folders. Leave the save or mod folder blank to detect or create it automatically. Only the configured mod folder is shared.</p><input type="hidden" name="id"><label>Display name</label><input name="name" required placeholder="My GTA setup"><label>Launcher executable · full path</label><div class="path-row"><input name="exe" required placeholder="C:\Games\My setup\launcher.exe"><button type="button" data-pick="file" data-pick-title="Choose launcher executable" data-pick-filter="Launchers (*.exe;*.cmd;*.bat)|*.exe;*.cmd;*.bat|All files (*.*)|*.*">Browse…</button></div><label>Save folder · full path</label><div class="path-row"><input name="saves" placeholder="C:\Games\My setup\saves"><button type="button" data-pick="folder" data-pick-title="Choose save folder">Browse…</button></div><label>Mod folder · full path</label><div class="path-row"><input name="mods" placeholder="C:\Games\My setup\mods"><button type="button" data-pick="folder" data-pick-title="Choose mod folder">Browse…</button></div><label>Release link (GitHub or gtahub/Gitea · optional)</label><input name="releaseUrl" placeholder="github.com/owner/repo or git.gtahub.st/owner/repo"><label>Installed version (optional · auto-detected from folder or last update)</label><input name="installedVersion" placeholder="e.g. 0.9.0"><label class="check"><input type="checkbox" name="includePrerelease"> Include pre-releases / release candidates when checking updates</label><label class="check"><input type="checkbox" name="sync"> Publish edits automatically and update before launch</label><p class="small">Sync checks every 10 seconds while the hub is running. Only share mods compatible with all enabled setups. Deletions stay local. Existing files are backed up.</p><div class="actions"><button type="button" id="removeLauncher">Remove from hub</button><button type="button" onclick="document.getElementById('editor').close()">Cancel</button><button class="primary">Save settings</button></div></form></dialog>
+<aside><div class="brand">VICE<b>HUB</b><span style="color:var(--accent)"> ↗</span></div><div class="tag">YOUR PLAYGROUND</div><button type="button" id="sidebarPlay" class="primary sidebar-play" title="Start the game directly"><svg class="sidebar-play-ico" viewBox="0 0 12 12" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="2.5,1 10.5,6 2.5,11"/></svg><span>Play</span></button><nav><button data-page="launchers" class="active">⌂ &nbsp; Home</button><button data-page="fastermp">◎ &nbsp; FasterMP</button><button data-page="saves">▣ &nbsp; Saves</button><button data-page="recordings">● &nbsp; Recordings</button><button data-page="browse">⊞ &nbsp; Browse Mods</button><button data-page="mods">⌘ &nbsp; Mod library</button><button data-page="settings">⚙ &nbsp; Settings</button><button data-page="activity">◷ &nbsp; Activity</button></nav><div class="sidefoot">● Local workspace<br>Files stay on this PC<br><button id="data" style="margin-top:12px">Open hub files ↗</button></div></aside>
+<main><header class="top"><div><div class="eyebrow">One home. Every setup.</div><h1 id="heading">Home</h1><p id="subtitle">Jump right in, check updates, and pick up where you left off.</p></div><button class="primary" id="add">+ Add launcher</button></header><div id="content"></div><footer><span style="float:right">Your setups. Your rules.</span></footer></main>
+<dialog id="editor"><form id="profileForm"><h2>Launcher settings</h2><p>Use dedicated folders. Leave the save or mod folder blank to detect or create it automatically.</p><input type="hidden" name="id"><label>Display name</label><input name="name" required placeholder="My GTA setup"><label>Launcher executable · full path</label><div class="path-row"><input name="exe" required placeholder="C:\Games\My setup\launcher.exe"><button type="button" data-pick="file" data-pick-title="Choose launcher executable" data-pick-filter="Launchers (*.exe;*.cmd;*.bat)|*.exe;*.cmd;*.bat|All files (*.*)|*.*">Browse…</button></div><label>Save folder · full path</label><div class="path-row"><input name="saves" placeholder="C:\Games\My setup\saves"><button type="button" data-pick="folder" data-pick-title="Choose save folder">Browse…</button></div><label>Mod folder · full path</label><div class="path-row"><input name="mods" placeholder="C:\Games\My setup\mods"><button type="button" data-pick="folder" data-pick-title="Choose mod folder">Browse…</button></div><label>Release link (GitHub or gtahub/Gitea · optional)</label><input name="releaseUrl" placeholder="github.com/owner/repo or git.gtahub.st/owner/repo"><label>Installed version (optional · auto-detected from folder or last update)</label><input name="installedVersion" placeholder="e.g. 0.9.0"><label class="check"><input type="checkbox" name="includePrerelease"> Include pre-releases / release candidates when checking updates</label><div class="actions"><button type="button" id="removeLauncher">Remove / delete…</button><button type="button" onclick="document.getElementById('editor').close()">Cancel</button><button class="primary">Save settings</button></div></form></dialog>
 <dialog id="findDialog"><form id="findForm"><h2>Find launchers</h2><p>Looks for VODKA, Larp More Better, Victory Suspect and Americas, and creates missing save and mod folders automatically.</p><label>Folder to search · leave blank to auto-detect everywhere</label><div class="path-row"><input name="folder" placeholder="C:\Games"><button type="button" data-pick="folder" data-pick-title="Choose folder to search">Browse…</button></div><p class="small">Auto-detect checks Windows launch history, Desktop &amp; Start Menu shortcuts, usual folders (Downloads, Desktop, Documents, Games), and top-level drive folders.</p><div class="actions"><button type="button" onclick="document.getElementById('findDialog').close()">Cancel</button><button class="primary">Search</button></div></form></dialog>
 <dialog id="saveDialog"><form id="saveForm"><h2>Capture a save</h2><p>Close the game first so its files finish writing.</p><label>Source launcher</label><select name="id" required></select><label>Snapshot name</label><input name="label" placeholder="Before the next mission"><div class="actions"><button type="button" onclick="document.getElementById('saveDialog').close()">Cancel</button><button class="primary">Capture snapshot</button></div></form></dialog>
-<dialog id="restoreDialog"><form id="restoreForm"><h2>Import save into a launcher</h2><p>Close the game first. Existing saves will be backed up before matching files are replaced. Save formats must be compatible.</p><input type="hidden" name="snapshot"><label>Destination launcher</label><select name="id" required></select><div class="actions"><button type="button" onclick="document.getElementById('restoreDialog').close()">Cancel</button><button class="primary">Back up & import</button></div></form></dialog><input type="file" id="zipFile" accept=".zip" hidden><div id="toast" role="status"></div>
+<dialog id="restoreDialog"><form id="restoreForm"><h2>Import save into a launcher</h2><p>Close the game first. Existing saves will be backed up before matching files are replaced. Save formats must be compatible.</p><input type="hidden" name="snapshot"><label>Destination launcher</label><select name="id" required></select><div class="actions"><button type="button" onclick="document.getElementById('restoreDialog').close()">Cancel</button><button class="primary">Back up & import</button></div></form></dialog>
+<dialog id="launchImportDialog"><form id="launchImportForm"><h2 id="liTitle">Import from last session?</h2><p id="liLead"></p><div id="liOptions" class="li-list"></div><p class="small" id="liNote"></p><div class="actions"><button type="button" id="liCancel">Cancel</button><button type="button" id="liSkip">Play without importing</button><button type="submit" class="primary" id="liConfirm">Import &amp; Play ▶</button></div></form></dialog>
+<dialog id="deleteLauncherDialog"><form id="deleteLauncherForm"><h2 id="dlTitle">Remove launcher?</h2><p id="dlLead"></p><div class="dl-path" id="dlPath"></div><div class="dl-box" id="dlImportBox"><label class="check"><input type="checkbox" name="doImport" id="dlDoImport"> Import / sync into another launcher before deleting</label><div class="dl-import-fields hidden" id="dlImportFields"><select name="importTo" id="dlImportTo"></select><div class="dl-checks"><label><input type="checkbox" name="importSaves" checked> Saves</label><label><input type="checkbox" name="importSettings" checked> Settings</label><label><input type="checkbox" name="importMods" checked> Mods</label></div><div class="small">Destination saves, settings, and overwritten mods are backed up automatically first.</div></div></div><label class="dl-radio danger-opt"><input type="radio" name="deleteMode" value="files" checked><div class="dl-radio-body"><strong>Remove launcher &amp; delete its files</strong><span>Removes it from ViceHub and sends the launcher folder above to the Windows Recycle Bin.</span></div></label><label class="dl-radio"><input type="radio" name="deleteMode" value="hub"><div class="dl-radio-body"><strong>Remove from ViceHub only</strong><span>Keeps all launcher files, saves, and mods untouched on your PC.</span></div></label><div class="actions"><button type="button" id="dlCancel">Cancel</button><button type="submit" class="danger" id="dlConfirm">Delete launcher &amp; files</button></div></form></dialog><input type="file" id="zipFile" accept=".zip" hidden><div id="toast" role="status"></div>
 <script>
 let state,page='launchers',busy=false;const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const _pickWaiters={};
@@ -71,15 +145,170 @@ async function pickPath({kind='folder',title='',initial='',filter=''}={}){
  const r=await fetch('/api/pick-path',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify({kind,title,initial,filter})});
  const d=await r.json();if(!r.ok)throw Error(d.error);return d.path||'';
 }
-let _lastPage=null;
+let _lastPage=null,_pendingLaunch=null,_pendingDeleteId=null,_dragProfileId=null;
 function toast(s){const el=$('#toast');el.textContent=s;el.classList.remove('show');void el.offsetWidth;el.classList.add('show');clearTimeout(window.tt);window.tt=setTimeout(()=>el.classList.remove('show'),6500)}
 async function api(action,args={}){if(busy)return;busy=true;document.body.style.cursor='progress';try{const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify(args)});const data=await r.json();if(!r.ok)throw Error(data.error);state=data;render();toast('Done');return true}catch(e){toast(e.message);return false}finally{busy=false;document.body.style.cursor=''}}
 function vhAnimateEnter(el){if(!el)return;el.classList.remove('vh-enter');void el.offsetWidth;el.classList.add('vh-enter')}
-function render(){const pageChanged=_lastPage!==page;_lastPage=page;if(pageChanged)vhAnimateEnter($('#content'));const titles={fastermp:['FasterMP (SixM)','Browse live multiplayer servers, boot directly in, manage your install, and keep RP character notes.'],browse:['Browse Mods','Discover, keep and manage mods across your launchers.'],settings:['Universal settings','Every launcher’s settings, with presets you can return to.'],launchers:['Your launchpad','Pick a launcher. Keep your progress and mods together.'],saves:['Every save. One place.','See each launcher’s saves and completion, and keep copies in the hub.'],mods:['Your mod library','Retain packages, manage installations, and keep every setup organized.'],sync:['Shared mod sync','Review shared files, compatible setups and conflicts.'],activity:['Workspace activity','A running history of launches, saves and mod changes.'],recordings:['Your recordings','Every OBS recording with its CapFrameX FPS data, organized by launcher.']};$('#heading').textContent=titles[page][0];$('#subtitle').textContent=titles[page][1];$('#add').hidden=page!=='launchers';document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const stats=`<div class="stats"><div class="stat"><strong>${state.profiles.length.toString().padStart(2,'0')}</strong><span>Launcher setups</span></div><div class="stat"><strong>${state.saves.length.toString().padStart(2,'0')}</strong><span>Save snapshots</span></div><div class="stat"><strong>${state.mods.length.toString().padStart(2,'0')}</strong><span>Shared mod files</span></div></div>`;
-if(page==='launchers')$('#content').innerHTML=stats+`<div class="sectionhead"><h2>Your collection</h2><button id="findLaunchers">Find launchers</button></div>${state.profiles.length?'':'<div class="empty">No launchers yet.<br>Use Find launchers to search this PC, or + Add launcher to choose one yourself.</div>'}<div class="grid launcher-grid">`+state.profiles.map((p,i)=>`<article class="card"><div class="art a${i%4}"><span class="badge">LOCAL INSTALLATION / ${String(i+1).padStart(2,'0')}</span></div><div class="body"><h2>${esc(p.name)}</h2><div class="small">${p.lastLaunch?'Last opened '+esc(p.lastLaunch):'Ready for your next session'}</div><div class="path" title="${esc(p.exe)}">${esc(p.exe)}</div><div class="status">${state.conflicts.some(c=>c.profile===p.id)?'⚠ Mod conflict needs review':p.sync?'● Connected to main mod library':'○ Mod sync off'}</div><div class="small">${esc(p.saveStatus||(p.saves?'Save folder configured':'Set a save folder to capture progress'))}</div><div class="actions"><button class="primary" data-action="launch" data-direct="1" data-id="${p.id}" title="Start the game directly (skips the runner launcher when supported)">Play ▶</button><button data-edit="${p.id}">Settings</button></div></div></article>`).join('')+'</div>';
+function getActiveProfile(){const profiles=state?.profiles||[];if(!profiles.length)return null;try{const saved=localStorage.getItem('vh_active_profile');if(saved){const found=profiles.find(p=>p.id===saved);if(found)return found}}catch(_){}return profiles[0]}
+function setActiveProfile(id,silent=false){try{if(id)localStorage.setItem('vh_active_profile',id);else localStorage.removeItem('vh_active_profile')}catch(_){}if(!silent)render()}
+window.getActiveProfile=getActiveProfile;window.setActiveProfile=setActiveProfile;
+window.openSettingsLaunchers=function(){if(typeof settingsCategory!=='undefined')settingsCategory='Launchers';page='settings';render()};
+async function launchWithCheck(profileId,opts={}){
+ if(busy)return false;
+ const direct=Boolean(opts.direct);
+ if(direct&&typeof window.checkUpdateBeforePlay==='function'){
+  const upd=await window.checkUpdateBeforePlay(profileId);
+  if(upd==='cancel')return false;
+ }
+ if(direct)setActiveProfile(profileId,true);
+ try{
+  const r=await fetch('/api/launch-check?id='+encodeURIComponent(profileId));
+  const info=await r.json();
+  if(!r.ok)throw Error(info.error||'Could not check last session.');
+  if(!info.needsPrompt){
+   return await api('launch',{id:profileId,...(direct?{direct:true}:{})});
+  }
+  _pendingLaunch={id:profileId,direct,fromId:info.fromProfile.id,fromName:info.fromProfile.name,toName:info.toProfile.name};
+  $('#liTitle').textContent='Import from '+info.fromProfile.name+'?';
+  const when=info.fromProfile.lastLaunch?' ('+info.fromProfile.lastLaunch+')':'';
+  $('#liLead').textContent='Your last session was in '+info.fromProfile.name+when+'. Import changes into '+info.toProfile.name+' before playing?';
+  const c=info.changes||{};
+  const optRow=(name,label,data,extraHtml='')=>{
+   const dis=!data.available;
+   const chk=data.available&&data.changed;
+   const badge=data.changed?'<span class="li-badge">Changed</span>':'';
+   return `<label class="li-opt${dis?' disabled':''}"><input type="checkbox" name="${name}"${chk?' checked':''}${dis?' disabled':''}><div class="li-opt-body"><div class="li-opt-title">${label}${badge}</div><div class="li-opt-desc">${esc(data.summary||'')}</div>${extraHtml}</div></label>`;
+  };
+  let modExtra='';
+  if(c.mods&&c.mods.available){
+   const preview=[...(c.mods.addedList||[]).map(f=>'+ '+f),...(c.mods.modifiedList||[]).map(f=>'~ '+f)];
+   if(preview.length)modExtra+=`<div class="li-files">${esc(preview.slice(0,5).join(' · '))}${preview.length>5?' …':''}</div>`;
+   if(c.mods.removed>0){
+    modExtra+=`<label class="li-sub"><input type="checkbox" name="removeExtraMods"> Also remove ${c.mods.removed} mod file${c.mods.removed===1?'':'s'} not in ${esc(info.fromProfile.name)} (backed up first)</label>`;
+   }
+  }
+  $('#liOptions').innerHTML=
+   optRow('importSaves','Saves',c.saves||{})+
+   optRow('importSettings','Settings',c.settings||{})+
+   optRow('importMods','Mod changes',c.mods||{},modExtra);
+  const modChk=$('#liOptions input[name="importMods"]'),remChk=$('#liOptions input[name="removeExtraMods"]');
+  if(modChk&&remChk){
+   const syncSub=()=>{remChk.disabled=!modChk.checked;if(!modChk.checked)remChk.checked=false};
+   syncSub();modChk.addEventListener('change',syncSub);
+  }
+  $('#liNote').textContent='Existing saves, settings, and overwritten mods in '+info.toProfile.name+' are backed up automatically before importing.';
+  $('#liSkip').textContent=direct?'Play without importing':'Open without importing';
+  $('#liConfirm').textContent=direct?'Import & Play ▶':'Import & Open launcher UI';
+  $('#launchImportDialog').showModal();
+  return true;
+ }catch(e){
+  toast(e.message);
+  return false;
+ }
+}
+window.launchWithCheck=launchWithCheck;
+$('#liCancel').onclick=()=>{$('#launchImportDialog').close();_pendingLaunch=null};
+$('#liSkip').onclick=async()=>{const p=_pendingLaunch;$('#launchImportDialog').close();_pendingLaunch=null;if(p)await api('launch',{id:p.id,...(p.direct?{direct:true}:{})})};
+$('#launchImportForm').onsubmit=async e=>{
+ e.preventDefault();
+ const p=_pendingLaunch;
+ if(!p)return;
+ const f=e.target;
+ const importSaves=Boolean(f.elements.importSaves?.checked);
+ const importSettings=Boolean(f.elements.importSettings?.checked);
+ const importMods=Boolean(f.elements.importMods?.checked);
+ const removeExtraMods=Boolean(f.elements.removeExtraMods?.checked);
+ $('#launchImportDialog').close();
+ _pendingLaunch=null;
+ const args={id:p.id,...(p.direct?{direct:true}:{})};
+ if(importSaves||importSettings||importMods){
+  Object.assign(args,{importFrom:p.fromId,importSaves,importSettings,importMods,removeExtraMods});
+ }
+ await api('launch',args);
+};
+function updateDeleteConfirmLabel(){
+ const f=$('#deleteLauncherForm');
+ const delFiles=f.elements.deleteMode.value==='files';
+ const doImport=Boolean(f.elements.doImport.checked)&&!$('#dlImportBox').hidden;
+ const btn=$('#dlConfirm');
+ btn.className=delFiles?'danger':'primary';
+ if(doImport&&delFiles)btn.textContent='Import & Delete files';
+ else if(doImport)btn.textContent='Import & Remove from hub';
+ else if(delFiles)btn.textContent='Delete launcher & files';
+ else btn.textContent='Remove from hub';
+}
+function openDeleteLauncher(id){
+ const p=(state.profiles||[]).find(x=>x.id===id);
+ if(!p)return;
+ _pendingDeleteId=id;
+ $('#dlTitle').textContent='Remove '+p.name+'?';
+ $('#dlLead').textContent='Choose whether to sync/import '+p.name+' into another launcher first, and whether to delete its local files.';
+ const folder=(p.exe||'').replace(/[\\/][^\\/]+$/,'');
+ $('#dlPath').textContent='Launcher folder: '+(folder||p.exe||'Not set');
+ const others=(state.profiles||[]).filter(x=>x.id!==id);
+ const box=$('#dlImportBox');
+ const doImp=$('#dlDoImport');
+ const fields=$('#dlImportFields');
+ const sel=$('#dlImportTo');
+ doImp.checked=false;
+ fields.classList.add('hidden');
+ if(others.length){
+  box.hidden=false;
+  sel.innerHTML=others.map(o=>`<option value="${o.id}">${esc(o.name)}</option>`).join('');
+ }else{
+  box.hidden=true;
+  sel.innerHTML='';
+ }
+ const f=$('#deleteLauncherForm');
+ f.elements.importSaves.checked=true;
+ f.elements.importSettings.checked=true;
+ f.elements.importMods.checked=true;
+ f.elements.deleteMode.value='files';
+ updateDeleteConfirmLabel();
+ $('#deleteLauncherDialog').showModal();
+}
+$('#dlDoImport').addEventListener('change',e=>{
+ $('#dlImportFields').classList.toggle('hidden',!e.target.checked);
+ updateDeleteConfirmLabel();
+});
+$('#deleteLauncherForm').addEventListener('change',e=>{
+ if(e.target.name==='deleteMode')updateDeleteConfirmLabel();
+});
+$('#dlCancel').onclick=()=>{$('#deleteLauncherDialog').close();_pendingDeleteId=null};
+$('#deleteLauncherForm').onsubmit=async e=>{
+ e.preventDefault();
+ const id=_pendingDeleteId;
+ if(!id)return;
+ const f=e.target;
+ const deleteFiles=f.elements.deleteMode.value==='files';
+ const doImport=Boolean(f.elements.doImport.checked)&&!$('#dlImportBox').hidden;
+ const args={id,deleteFiles};
+ if(doImport&&f.elements.importTo.value){
+  args.importTo=f.elements.importTo.value;
+  args.importSaves=Boolean(f.elements.importSaves.checked);
+  args.importSettings=Boolean(f.elements.importSettings.checked);
+  args.importMods=Boolean(f.elements.importMods.checked);
+ }
+ $('#deleteLauncherDialog').close();
+ _pendingDeleteId=null;
+ await api('profile-delete',args);
+};
+const TRASH_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
+window.TRASH_SVG=TRASH_SVG;
+function render(){const pageChanged=_lastPage!==page;_lastPage=page;if(pageChanged)vhAnimateEnter($('#content'));const titles={fastermp:['FasterMP (SixM)','Browse live multiplayer servers, boot directly in, manage your install, and keep RP character notes.'],browse:['Browse Mods','Discover, keep and manage mods across your launchers.'],settings:['Settings','Manage launchers, open a launcher UI, and edit game settings or presets.'],launchers:['Home','Jump right in, check updates, and pick up where you left off.'],saves:['Every save. One place.','See each launcher’s saves and completion, and keep copies in the hub.'],mods:['Your mod library','Retain packages, manage installations, and keep every setup organized.'],activity:['Workspace activity','A running history of plays, saves and mod changes.'],recordings:['Your recordings','Every OBS recording with its CapFrameX FPS data, organized by launcher.']};$('#heading').textContent=titles[page][0];$('#subtitle').textContent=titles[page][1];$('#add').hidden=!(page==='settings'||(page==='launchers'&&!state.profiles.length));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const spBtn=$('#sidebarPlay'),activeProf=getActiveProfile();if(spBtn){spBtn.title=activeProf?'Play '+activeProf.name:'Set up your game launcher to play';}
+const stats=`<div class="stats lc-stats"><div class="stat"><strong>${state.saves.length.toString().padStart(2,'0')}</strong><span>Save snapshots</span></div><div class="stat"><strong>${(state.packages||[]).length.toString().padStart(2,'0')}</strong><span>Mod packages</span></div><div class="stat"><strong>${state.profiles.length.toString().padStart(2,'0')}</strong><span>Setup${state.profiles.length===1?'':'s'}</span></div></div>`;
+if(page==='launchers'){
+ const active=activeProf;
+ const recentHtml=(state.events||[]).length?`<div class="home-recent"><div class="sectionhead"><h2>Recent activity</h2><button type="button" data-page="activity">View all →</button></div>`+state.events.slice(0,4).map(e=>`<div class="row"><span>${esc(e.message)}</span><span class="small">${esc(e.time)}</span></div>`).join('')+'</div>':'';
+ const shortcuts=`<div class="home-shortcuts"><button type="button" class="home-shortcut" data-page="fastermp"><strong>◎ FasterMP</strong><span>Multiplayer servers &amp; direct join</span></button><button type="button" class="home-shortcut" data-page="saves"><strong>▣ Saves</strong><span>${state.saves.length} hub snapshot${state.saves.length===1?'':'s'}</span></button><button type="button" class="home-shortcut" data-page="browse"><strong>⊞ Browse Mods</strong><span>${(state.packages||[]).length} saved package${(state.packages||[]).length===1?'':'s'}</span></button><button type="button" class="home-shortcut" data-page="recordings"><strong>● Recordings</strong><span>Clips &amp; FPS overlays</span></button></div>`;
+ if(!active){
+  $('#content').innerHTML=stats+`<div class="sectionhead lc-head-row"><h2>Get started</h2><button id="findLaunchers">Find launchers</button></div><div class="empty">No game launcher configured yet.<br>Use <strong>Find launchers</strong> to auto-detect your setup, or <strong>+ Add launcher</strong> above.</div>`+shortcuts;
+ }else{
+  const otherNote=state.profiles.length>1?` · ${state.profiles.length} launchers configured`:'';
+  $('#content').innerHTML=`<div class="grid launcher-grid"><article class="card play-hero" data-profile-id="${active.id}"><div class="art a0"><span class="badge">READY TO PLAY</span></div><div class="body"><div class="lc-info"><div class="lc-title-row"><h2>${esc(active.name)}</h2>${state.lastLaunchedId===active.id?'<span class="lc-pill">● Last played</span>':''}</div><div class="lc-meta">${active.lastLaunch?'Last played '+esc(active.lastLaunch):'Ready for your first session'} · ${esc(active.saveStatus||(active.saves?'Saves configured':'No save folder'))}</div></div><div class="actions"><button class="primary" data-action="launch" data-direct="1" data-id="${active.id}" title="Start the game directly">Play ▶</button></div></div></article></div>`+`<div style="margin-top:14px">${stats}</div>`+shortcuts+recentHtml+`<div class="play-manage-row"><span>Need to switch launchers, change paths, or open the launcher UI?${otherNote}</span><button type="button" id="openManageLaunchers">Manage in Settings →</button></div>`;
+ }
+}
 if(page==='saves')$('#content').innerHTML=`<div class="sectionhead"><h2>Save vault <span class="small">/ ${state.saves.length} snapshots</span></h2><div><button id="importZip">Import ZIP</button> <button class="primary" id="capture">+ Capture save</button></div></div><div class="notice">Capture copies a launcher’s save folder into the vault. Import restores a snapshot into another launcher’s configured save folder. Export downloads a ZIP backup. No save-format conversion is performed.</div>`+(state.saves.map(s=>`<div class="row"><div><strong>${esc(s.name)}</strong><span class="small">${esc(s.profile)} · ${esc(s.created)} · ${s.files} files</span></div><div class="actions"><button data-restore="${s.id}">Import into launcher</button><a href="/export/${s.id}" download="GTA-save-${s.id}.zip"><button>Export ZIP ↗</button></a></div></div>`).join('')||'<div class="empty">Your next session starts here.<br>Capture your first save to build your vault.</div>');
-if(page==='sync')$('#content').innerHTML=`<div class="sectionhead"><h2>Shared files</h2><button data-action="scan">Check for edits</button></div><div class="notice">Turn sync on only for launchers whose mods are compatible with each other. The hub publishes new and edited files every 10 seconds. Files are copied to other enabled setups before launch, or with Update now. Deletions are kept local; runner binaries outside the mod folder are untouched.</div><p class="small">Main library: ${esc(state.library)}</p>`+state.conflicts.map(c=>`<div class="row"><div><strong>Conflict · ${esc(c.file)}</strong><span class="small">${esc(state.profiles.find(p=>p.id===c.profile)?.name)} and the main library have different edits.</span></div><div class="actions"><button data-conflict="${c.id}" data-choice="local">Use this setup’s copy</button><button data-conflict="${c.id}" data-choice="main">Use main copy</button></div></div>`).join('')+state.profiles.filter(p=>p.sync).map(p=>`<div class="row"><div><strong>${esc(p.name)}</strong><span class="small">${esc(p.mods)}<br>${esc(p.syncNote||'')}</span></div><button data-action="pull" data-id="${p.id}">Update now</button></div>`).join('')+(state.mods.map(m=>`<div class="row"><strong>${esc(m.file)}</strong><span class="small">${(m.bytes/1024).toFixed(1)} KB</span></div>`).join('')||'<div class="empty">No shared mods yet. Enable sync on a setup to start.</div>');
-if(page==='launchers'&&typeof renderLauncherUpdates==='function')renderLauncherUpdates();
 if(page==='fastermp'&&typeof renderFasterMP==='function')renderFasterMP();
 if(page==='saves'&&typeof renderSaves==='function')renderSaves();
 if(page==='mods'&&typeof renderLibrary==='function')renderLibrary();
@@ -87,11 +316,57 @@ if(page==='browse'&&typeof renderBrowse==='function')renderBrowse();
 if(page==='settings'&&typeof renderSettings==='function')renderSettings();
 if(page==='recordings'&&typeof renderRecordings==='function')renderRecordings();
 if(page==='activity')$('#content').innerHTML=state.events.map(e=>`<div class="row"><span>${esc(e.message)}</span><span class="small">${esc(e.time)}</span></div>`).join('')||'<div class="empty">Your workspace activity will appear here.</div>';
+if((page==='launchers'||page==='settings')&&typeof renderLauncherUpdates==='function')renderLauncherUpdates();
 }
-function edit(id){const p=state.profiles.find(p=>p.id===id)||{id:'',name:'',exe:'',saves:'',mods:'',releaseUrl:'',installedVersion:'',includePrerelease:false,sync:false};const f=$('#profileForm');for(const k of ['id','name','exe','saves','mods','releaseUrl','installedVersion'])f.elements[k].value=p[k]||'';f.elements.includePrerelease.checked=Boolean(p.includePrerelease);f.elements.sync.checked=Boolean(p.sync);$('#removeLauncher').hidden=!p.id;$('#editor').showModal()}
+function edit(id){const p=state.profiles.find(p=>p.id===id)||{id:'',name:'',exe:'',saves:'',mods:'',releaseUrl:'',installedVersion:'',includePrerelease:false};const f=$('#profileForm');for(const k of ['id','name','exe','saves','mods','releaseUrl','installedVersion'])f.elements[k].value=p[k]||'';f.elements.includePrerelease.checked=Boolean(p.includePrerelease);$('#removeLauncher').hidden=!p.id;$('#editor').showModal()}
 function options(select){select.innerHTML='<option value="">Choose a launcher…</option>'+state.profiles.map(p=>`<option value="${p.id}">${esc(p.name)}${p.saves?'':' (set save folder first)'}</option>`).join('')}
-document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.pick){const inp=b.closest('.path-row')?.querySelector('input');if(!inp)return;b.disabled=true;try{const chosen=await pickPath({kind:b.dataset.pick,title:b.dataset.pickTitle||'',initial:inp.value.trim(),filter:b.dataset.pickFilter||''});if(chosen){inp.value=chosen;inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}))}}catch(err){toast(err.message)}finally{b.disabled=false}return}if(b.dataset.page){page=b.dataset.page;render()}if(b.dataset.action)await api(b.dataset.action,{id:b.dataset.id,...(b.dataset.direct?{direct:true}:{})});if(b.dataset.edit)edit(b.dataset.edit);if(b.id==='add')edit('');if(b.id==='findLaunchers')$('#findDialog').showModal();if(b.id==='removeLauncher'){const id=$('#profileForm').elements.id.value;if(confirm('Remove this launcher from Vicehub? Its files, saves and mods stay where they are.')&&await api('profile-remove',{id}))$('#editor').close()}if(b.id==='importZip')$('#zipFile').click();if(b.id==='data')await api('open-data');if(b.id==='capture'){options($('#saveForm select'));$('#saveDialog').showModal()}if(b.dataset.restore){options($('#restoreForm select'));$('#restoreForm').elements.snapshot.value=b.dataset.restore;$('#restoreDialog').showModal()}if(b.dataset.conflict)await api('resolve',{conflict:b.dataset.conflict,choice:b.dataset.choice})});
-$('#findForm').onsubmit=async e=>{e.preventDefault();if(await api('find-launchers',{folder:e.target.elements.folder.value})){$('#findDialog').close();toast(state.added?`Added ${state.added} launcher${state.added===1?'':'s'}.`:state.found?'Every launcher found is already in the hub.':'No supported launchers found. Try a specific folder, or use + Add launcher.')}};$('#profileForm').onsubmit=async e=>{e.preventDefault();const f=e.target;const args=Object.fromEntries(new FormData(f));args.sync=f.elements.sync.checked;args.includePrerelease=f.elements.includePrerelease.checked;if(await api('profile',args))$('#editor').close()};for(const [form,action,dialog]of [['saveForm','snapshot','saveDialog'],['restoreForm','restore','restoreDialog']])$('#'+form).onsubmit=async e=>{e.preventDefault();if(await api(action,Object.fromEntries(new FormData(e.target))))$('#'+dialog).close()};
+$('#content').addEventListener('dragstart',e=>{
+ const card=e.target.closest('.launcher-grid .card[data-profile-id]');
+ if(!card||e.target.closest('button,input,select,a')){e.preventDefault();return}
+ _dragProfileId=card.dataset.profileId;
+ card.classList.add('dragging');
+ e.dataTransfer.effectAllowed='move';
+ try{e.dataTransfer.setData('text/plain',_dragProfileId)}catch(_){}
+});
+$('#content').addEventListener('dragover',e=>{
+ if(!_dragProfileId)return;
+ const card=e.target.closest('.launcher-grid .card[data-profile-id]');
+ if(!card||card.dataset.profileId===_dragProfileId)return;
+ e.preventDefault();
+ e.dataTransfer.dropEffect='move';
+ const rect=card.getBoundingClientRect();
+ const after=(e.clientY-rect.top)>(rect.height/2);
+ document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('drag-over-top','drag-over-bottom'));
+ card.classList.add(after?'drag-over-bottom':'drag-over-top');
+});
+$('#content').addEventListener('dragleave',e=>{
+ const card=e.target.closest('.launcher-grid .card[data-profile-id]');
+ if(card&&!card.contains(e.relatedTarget))card.classList.remove('drag-over-top','drag-over-bottom');
+});
+$('#content').addEventListener('drop',async e=>{
+ if(!_dragProfileId)return;
+ const card=e.target.closest('.launcher-grid .card[data-profile-id]');
+ const fromId=_dragProfileId;
+ _dragProfileId=null;
+ document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('dragging','drag-over-top','drag-over-bottom'));
+ if(!card||card.dataset.profileId===fromId)return;
+ e.preventDefault();
+ const toId=card.dataset.profileId;
+ const rect=card.getBoundingClientRect();
+ const after=(e.clientY-rect.top)>(rect.height/2);
+ const ids=(state.profiles||[]).map(p=>p.id).filter(x=>x!==fromId);
+ let idx=ids.indexOf(toId);
+ if(idx<0)return;
+ if(after)idx+=1;
+ ids.splice(idx,0,fromId);
+ await api('profile-reorder',{order:ids});
+});
+$('#content').addEventListener('dragend',()=>{
+ _dragProfileId=null;
+ document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('dragging','drag-over-top','drag-over-bottom'));
+});
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='sidebarPlay'){const active=getActiveProfile();if(active){await launchWithCheck(active.id,{direct:true})}else{openSettingsLaunchers();toast('Add or find a launcher in Settings first.')}return}if(b.dataset.pick){const inp=b.closest('.path-row')?.querySelector('input');if(!inp)return;b.disabled=true;try{const chosen=await pickPath({kind:b.dataset.pick,title:b.dataset.pickTitle||'',initial:inp.value.trim(),filter:b.dataset.pickFilter||''});if(chosen){inp.value=chosen;inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}))}}catch(err){toast(err.message)}finally{b.disabled=false}return}if(b.dataset.deleteLauncher){openDeleteLauncher(b.dataset.deleteLauncher);return}if(b.id==='openManageLaunchers'){openSettingsLaunchers();return}if(b.dataset.setActive){setActiveProfile(b.dataset.setActive);toast('Active Play launcher updated.');return}if(b.dataset.page){page=b.dataset.page;render()}if(b.dataset.action){if(b.dataset.action==='launch')await launchWithCheck(b.dataset.id,{direct:Boolean(b.dataset.direct)});else await api(b.dataset.action,{id:b.dataset.id,...(b.dataset.direct?{direct:true}:{})})}if(b.dataset.edit)edit(b.dataset.edit);if(b.id==='add')edit('');if(b.id==='findLaunchers')$('#findDialog').showModal();if(b.id==='removeLauncher'){const id=$('#profileForm').elements.id.value;$('#editor').close();openDeleteLauncher(id)}if(b.id==='importZip')$('#zipFile').click();if(b.id==='data')await api('open-data');if(b.id==='capture'){options($('#saveForm select'));$('#saveDialog').showModal()}if(b.dataset.restore){options($('#restoreForm select'));$('#restoreForm').elements.snapshot.value=b.dataset.restore;$('#restoreDialog').showModal()}});
+$('#findForm').onsubmit=async e=>{e.preventDefault();if(await api('find-launchers',{folder:e.target.elements.folder.value})){$('#findDialog').close();toast(state.added?`Added ${state.added} launcher${state.added===1?'':'s'}.`:state.found?'Every launcher found is already in the hub.':'No supported launchers found. Try a specific folder, or use + Add launcher.')}};$('#profileForm').onsubmit=async e=>{e.preventDefault();const f=e.target;const args=Object.fromEntries(new FormData(f));args.includePrerelease=f.elements.includePrerelease.checked;if(await api('profile',args))$('#editor').close()};for(const [form,action,dialog]of [['saveForm','snapshot','saveDialog'],['restoreForm','restore','restoreDialog']])$('#'+form).onsubmit=async e=>{e.preventDefault();if(await api(action,Object.fromEntries(new FormData(e.target))))$('#'+dialog).close()};
 $('#zipFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;if(file.size>64*1024*1024){toast('Choose a ZIP smaller than 64 MB.');return}try{const r=await fetch('/api/import-zip',{method:'POST',headers:{'X-Hub-Token':state.token},body:file});const data=await r.json();if(!r.ok)throw Error(data.error);state=data;render();toast('ZIP imported into your save vault.')}catch(e){toast(e.message)}e.target.value=''};async function refresh(){try{const r=await fetch('/api/state');if(!r.ok)throw Error();state=await r.json();if(!busy&&!(['settings','browse','mods','recordings','fastermp'].includes(page)&&$('#content').children.length))render()}catch(e){toast('Hub is offline. Open Start Vicehub.cmd to reconnect.')}}refresh();setInterval(refresh,10000);
 document.addEventListener('pointermove',e=>{const el=e.target.closest('.card,.rec-card,.tl-clip-card,.stat,.row,.ie-media-card,.fmp-srv,.fmp-note');if(!el)return;if(!el.classList.contains('vh-glow-surface'))el.classList.add('vh-glow-surface');const r=el.getBoundingClientRect();el.style.setProperty('--mx',(e.clientX-r.left)+'px');el.style.setProperty('--my',(e.clientY-r.top)+'px')},{passive:true});
 document.addEventListener('pointerdown',e=>{const b=e.target.closest('button.primary,nav button,.rec-subnav button,.fmp-subnav button');if(!b||b.disabled)return;b.classList.add('vh-ripple-host');const r=b.getBoundingClientRect(),sz=Math.max(r.width,r.height)*2.2,sp=document.createElement('span');sp.className='vh-ripple';sp.style.cssText=`width:${sz}px;height:${sz}px;left:${e.clientX-r.left}px;top:${e.clientY-r.top}px`;b.appendChild(sp);sp.addEventListener('animationend',()=>sp.remove(),{once:true})},{passive:true});

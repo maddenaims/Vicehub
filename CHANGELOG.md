@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0
+
+- **Official GTA VI Artwork Theme Picker (Initial Setup & Post-Update)**: First-time users and anyone updating to a new version now get a welcome theme picker featuring six curated themes paired with official Grand Theft Auto VI artwork (*Vice City Glass*, *Vice Neon*, *Leonida Keys*, *Sunset Blvd*, *Grassrivers*, and *Mount Kalaga*), with instant live background preview, one-click apply or keep-current, and an artwork switcher anytime in **Hub settings**.
+- **Sidebar Play Button Alignment & Layout Fix**: Fixed the off-axis **Play** button in the sidebar with balanced vertical spacing, a flex-column sidebar layout that prevents nav/footer collisions, and an optically centered SVG play icon.
+- **Home Dashboard & Active Launcher Workflow**: Streamlined **Home** around your active launcher with one-click **Play ▶** in both the sidebar and hero card, quick shortcuts to FasterMP, Saves, Browse Mods, and Recordings, recent activity feed, and launcher reordering/deletion with Recycle Bin support in **Settings**.
+- **Cross-Launcher Session Sync (`session_sync.py`)**: Automatic pre-launch check when switching launchers to optionally import saves, game settings, and mods from your last played setup—with automatic backups before overwriting.
+- **FasterMP Improvements & VODKA Launch Reliability**: Expanded FasterMP server browsing, live status, and management tools, plus automatic `vodka.exe` CLI flag detection (`--prepare-mode` and console validation) for cleaner direct launches.
+
 ## 1.4.0
 
 - **FasterMP Multiplayer Hub**: Dedicated **FasterMP** tab with a live server browser (`fastermp.app`), 1-click direct boot into servers, an **RP Character Notes** tab (create, edit, pin, and search character bios/facts), one-click FasterMP DLL install/update/remove, stray DLL scanner & mover, host log diagnostics, and live client settings (display name, UI scale, favorites, and history).
