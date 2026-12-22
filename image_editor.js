@@ -78,10 +78,18 @@ let imgEdState = {
   alsoAddToBin: true,
   saving: false,
   // Studio tools & overlays
-  tool: 'select', // 'select' | 'brush' | 'glowbrush' | 'line' | 'magic' | 'eraser' | 'clone' | 'boxsel' | 'lassosel'
+  tool: 'select', // 'select' | 'brush' | 'glowbrush' | 'line' | 'magic' | 'genfill' | 'eraser' | 'clone' | 'boxsel' | 'lassosel'
   brushColor: '#ff2e93',
   brushSize: 16,
   magicSize: 48,
+  genPrompt: '',
+  genNeg: '',
+  genSize: 64,
+  genStrength: 88,
+  genSteps: 22,
+  genMaskCanvas: null,
+  genPreviewCanvas: null,
+  genTargetKey: null,
   eraserSize: 44,
   eraserSoftness: 35,
   cloneSize: 44,
@@ -831,6 +839,75 @@ async function imgEdRunMagicRemove(target, maskCanvas) {
   toast('Removed area with Built-in Patch Fill (Ctrl+Z to undo).');
 }
 
+function imgEdClearGenMask() {
+  imgEdState.genMaskCanvas = null;
+  imgEdState.genPreviewCanvas = null;
+  imgEdState.genTargetKey = null;
+}
+
+async function imgEdRunGenFill() {
+  if (imgEdState.inpaintBusy) return;
+  const prompt = (imgEdState.genPrompt || '').trim();
+  if (!prompt) {
+    toast('Type what you want to generate in the prompt box first (e.g., "neon palm tree").');
+    $('#ieGenPrompt')?.focus();
+    return;
+  }
+  const target = imgEdGetPixelTarget();
+  const built = imgEdCreateTargetCanvas(target);
+  let maskCanvas = imgEdState.genMaskCanvas;
+  if (!maskCanvas && imgEdState.selection) {
+    maskCanvas = imgEdBuildSelectionMask(built.canvas.width, built.canvas.height, imgEdState.selection, built.mapPt);
+  }
+  if (!maskCanvas) {
+    toast('Paint over the area you want to replace (or make a Box/Lasso selection) first.');
+    return;
+  }
+  imgEdState.inpaintBusy = true;
+  renderImageEditorView();
+  try {
+    const r = await fetch('/api/image-gen-inpaint', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Hub-Token': state.token },
+      body: JSON.stringify({
+        image: built.canvas.toDataURL('image/png'),
+        mask: maskCanvas.toDataURL('image/png'),
+        prompt,
+        negativePrompt: imgEdState.genNeg || '',
+        strength: (imgEdState.genStrength || 88) / 100,
+        steps: imgEdState.genSteps || 22,
+      }),
+    });
+    const d = await r.json();
+    if (d.needsInstall) {
+      toast('SDXL GPU engine is not installed yet — click "+ Install SDXL GPU" in the toolbar first.');
+      return;
+    }
+    if (!r.ok || !d.ok || !d.image) {
+      toast('AI Gen Fill failed: ' + (d.error || 'Unknown error'));
+      return;
+    }
+    imgEdPushUndo();
+    await new Promise(res => {
+      imgEdLoadImage(d.image, im => {
+        const out = document.createElement('canvas');
+        out.width = built.canvas.width; out.height = built.canvas.height;
+        out.getContext('2d').drawImage(im, 0, 0, out.width, out.height);
+        imgEdCommitTargetCanvas(target, out);
+        res();
+      });
+    });
+    imgEdClearGenMask();
+    imgEdState.selection = null;
+    toast(`AI Gen Fill complete (${((d.ms || 0) / 1000).toFixed(1)}s on ${(d.device || 'gpu').toUpperCase()}, Ctrl+Z to undo).`);
+  } catch (err) {
+    toast('AI Gen Fill error: ' + (err?.message || err));
+  } finally {
+    imgEdState.inpaintBusy = false;
+    renderImageEditorView();
+  }
+}
+
 function imgEdBuildSelectionMask(w, h, sel, mapPt) {
   const m = document.createElement('canvas');
   m.width = w; m.height = h;
@@ -1257,6 +1334,13 @@ function imgEdRenderToContext(ctx, withHandles) {
       ctx.drawImage(imgEdPixelOp.previewCanvas, 0, 0, IMG_ED_W, IMG_ED_H);
       ctx.restore();
     }
+    // Persistent AI Gen Fill mask preview
+    if (imgEdState.genPreviewCanvas) {
+      ctx.save();
+      ctx.globalAlpha = 0.52;
+      ctx.drawImage(imgEdState.genPreviewCanvas, 0, 0, IMG_ED_W, IMG_ED_H);
+      ctx.restore();
+    }
     // Active Box / Lasso Selection marching ants
     if (imgEdState.selection) {
       const sel = imgEdState.selection;
@@ -1292,11 +1376,11 @@ function imgEdRenderToContext(ctx, withHandles) {
       ctx.beginPath(); ctx.moveTo(sx - 16, sy); ctx.lineTo(sx + 16, sy); ctx.moveTo(sx, sy - 16); ctx.lineTo(sx, sy + 16); ctx.stroke();
       ctx.restore();
     }
-    // Live Brush / Eraser / Magic / Clone size ring
-    if (imgEdHoverPt && ['magic', 'eraser', 'clone'].includes(imgEdState.tool)) {
-      const r = (imgEdState.tool === 'magic' ? imgEdState.magicSize : (imgEdState.tool === 'eraser' ? imgEdState.eraserSize : imgEdState.cloneSize)) / 2;
+    // Live Brush / Eraser / Magic / GenFill / Clone size ring
+    if (imgEdHoverPt && ['magic', 'genfill', 'eraser', 'clone'].includes(imgEdState.tool)) {
+      const r = (imgEdState.tool === 'magic' ? imgEdState.magicSize : (imgEdState.tool === 'genfill' ? imgEdState.genSize : (imgEdState.tool === 'eraser' ? imgEdState.eraserSize : imgEdState.cloneSize))) / 2;
       ctx.save();
-      ctx.strokeStyle = imgEdState.tool === 'magic' ? '#ff2e93' : (imgEdState.tool === 'eraser' ? '#ff6b81' : '#bded94');
+      ctx.strokeStyle = imgEdState.tool === 'magic' ? '#ff2e93' : (imgEdState.tool === 'genfill' ? '#00e5ff' : (imgEdState.tool === 'eraser' ? '#ff6b81' : '#bded94'));
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(imgEdHoverPt.x, imgEdHoverPt.y, Math.max(4, r), 0, Math.PI * 2);
@@ -1584,6 +1668,7 @@ function renderImageEditorView() {
         <div class="ie-canvas-bar">
           <button type="button" data-ietool="select" class="${imgEdState.tool === 'select' ? 'ie-active' : ''}" title="Select & move layers">↖ Select</button>
           <button type="button" data-ietool="magic" class="${imgEdState.tool === 'magic' ? 'ie-active' : ''}" title="Magic Remove — brush over objects/HUD to remove & fill">🪄 Magic Remove</button>
+          <button type="button" data-ietool="genfill" class="${imgEdState.tool === 'genfill' ? 'ie-active' : ''}" title="AI Gen Fill — paint a region and describe what to generate (local SDXL GPU)">✨ AI Gen Fill</button>
           <button type="button" data-ietool="eraser" class="${imgEdState.tool === 'eraser' ? 'ie-active' : ''}" title="Pixel Eraser — erase image/background to transparency">⌫ Eraser</button>
           <button type="button" data-ietool="clone" class="${imgEdState.tool === 'clone' ? 'ie-active' : ''}" title="Clone Stamp — Alt+Click to sample, drag to paint over">🎯 Clone</button>
           <button type="button" data-ietool="boxsel" class="${imgEdState.tool === 'boxsel' ? 'ie-active' : ''}" title="Box Select — delete, magic fill, or crop region">⬚ Box Sel</button>
@@ -1644,6 +1729,21 @@ function renderImageEditorView() {
               <button type="button" data-ietool="select" style="margin-left:auto;padding:3px 8px;font-size:11px">Done</button>
             </div>`;
           }
+          if (t === 'genfill') {
+            const hasSdxl = !!(st?.sdxlAvailable || engMap.sdxl?.available);
+            const hasMask = !!(imgEdState.genMaskCanvas || imgEdState.selection);
+            return `<div class="ie-brush-bar" style="flex-wrap:wrap;gap:6px">
+              <strong style="font-size:11.5px;color:#00e5ff">✨ AI Gen Fill</strong>
+              <input type="text" id="ieGenPrompt" value="${esc(imgEdState.genPrompt)}" placeholder="Describe what to generate (e.g. neon palm tree, sports car, sunset sky)…" style="flex:1 1 240px;min-width:190px;padding:4px 8px;font-size:11.5px">
+              <label style="font-size:11px;display:flex;align-items:center;gap:4px">Brush <input type="range" id="ieGenSize" min="12" max="200" value="${imgEdState.genSize}" style="width:72px"><span>${imgEdState.genSize}px</span></label>
+              <label style="font-size:11px;display:flex;align-items:center;gap:4px" title="How strongly to replace original pixels">Str <input type="range" id="ieGenStrength" min="50" max="100" value="${imgEdState.genStrength}" style="width:60px"><span>${imgEdState.genStrength}%</span></label>
+              <label style="font-size:11px;display:flex;align-items:center;gap:4px" title="Denoising steps (higher = more detail)">Steps <input type="range" id="ieGenSteps" min="12" max="35" value="${imgEdState.genSteps}" style="width:55px"><span>${imgEdState.genSteps}</span></label>
+              <button type="button" data-iegenrun class="btn-primary" style="padding:4px 10px;font-size:11.5px" ${imgEdState.inpaintBusy ? 'disabled' : ''}>${imgEdState.inpaintBusy ? '⏳ Generating…' : '✨ Generate'}</button>
+              ${hasMask ? `<button type="button" data-iegenclr style="padding:3px 8px;font-size:11px" title="Clear painted mask">Clear Mask</button>` : ''}
+              ${instJob?.running ? `<span class="small" style="color:#00e5ff">⏳ ${esc(instJob.message || 'Installing SDXL…')}</span>` : (!hasSdxl ? `<button type="button" data-ieinstallinpaint="sdxl" style="padding:3px 8px;font-size:11px" title="One-time install of PyTorch CUDA + SDXL Inpainting for your RTX GPU">+ Install SDXL GPU</button>` : `<span class="small" style="color:#bded94">● SDXL GPU Ready</span>`)}
+              <button type="button" data-ietool="select" style="margin-left:auto;padding:3px 8px;font-size:11px">Done</button>
+            </div>`;
+          }
           if (t === 'eraser') {
             return `<div class="ie-brush-bar">
               <strong style="font-size:11.5px;color:#ff8787">⌫ Pixel Eraser</strong>
@@ -1671,10 +1771,11 @@ function renderImageEditorView() {
               ${hasSel ? `
                 <button type="button" data-ieseldel style="padding:3px 8px;font-size:11px" title="Erase selection to transparency (Delete)">🗑 Delete</button>
                 <button type="button" data-ieselmagic style="padding:3px 8px;font-size:11px" title="Content-aware fill selected area">🪄 Magic Fill</button>
+                <button type="button" data-ieselgen style="padding:3px 8px;font-size:11px" title="Replace selected area with AI prompt (SDXL GPU)">✨ AI Gen Fill</button>
                 <button type="button" data-ieselcrop style="padding:3px 8px;font-size:11px" title="Crop target to selection bounds">✂ Crop</button>
                 <button type="button" data-ieselinv style="padding:3px 8px;font-size:11px" title="Invert selection to delete background">⇄ Invert</button>
                 <button type="button" data-ieselclr style="padding:3px 8px;font-size:11px">✕ Clear</button>
-              ` : `<span class="small">Drag on the canvas to select a region, then Delete, Magic Fill, or Crop.</span>`}
+              ` : `<span class="small">Drag on the canvas to select a region, then Delete, Magic Fill, AI Gen Fill, or Crop.</span>`}
               <button type="button" data-ietool="select" style="margin-left:auto;padding:3px 8px;font-size:11px">Done</button>
             </div>`;
           }
@@ -1757,6 +1858,32 @@ function bindImageEditorCanvas() {
       mctx.fillStyle = '#ffffff'; mctx.beginPath(); mctx.arc(tp.x, tp.y, rT, 0, Math.PI * 2); mctx.fill();
       pctx.fillStyle = '#ff2e93'; pctx.beginPath(); pctx.arc(pt.x, pt.y, imgEdState.magicSize / 2, 0, Math.PI * 2); pctx.fill();
       imgEdPixelOp = { kind: 'magic', target, built, maskCanvas: maskC, previewCanvas: prevC, lastPt: pt, lastTPt: tp };
+      cv.setPointerCapture(e.pointerId);
+      imgEdDraw();
+      return;
+    }
+
+    // 1b. AI Gen Fill multi-stroke mask brush
+    if (tool === 'genfill') {
+      const target = imgEdGetPixelTarget();
+      const built = imgEdCreateTargetCanvas(target);
+      const tKey = `${target.kind}:${target.layer?.id || 'bg'}:${built.canvas.width}x${built.canvas.height}`;
+      if (!imgEdState.genMaskCanvas || imgEdState.genTargetKey !== tKey) {
+        const mc = document.createElement('canvas');
+        mc.width = built.canvas.width; mc.height = built.canvas.height;
+        const pc = document.createElement('canvas');
+        pc.width = IMG_ED_W; pc.height = IMG_ED_H;
+        imgEdState.genMaskCanvas = mc;
+        imgEdState.genPreviewCanvas = pc;
+        imgEdState.genTargetKey = tKey;
+      }
+      const mctx = imgEdState.genMaskCanvas.getContext('2d');
+      const pctx = imgEdState.genPreviewCanvas.getContext('2d');
+      const tp = built.mapPt(pt);
+      const rT = Math.max(4, (imgEdState.genSize / 2) * built.scaleAvg);
+      mctx.fillStyle = '#ffffff'; mctx.beginPath(); mctx.arc(tp.x, tp.y, rT, 0, Math.PI * 2); mctx.fill();
+      pctx.fillStyle = '#00e5ff'; pctx.beginPath(); pctx.arc(pt.x, pt.y, imgEdState.genSize / 2, 0, Math.PI * 2); pctx.fill();
+      imgEdPixelOp = { kind: 'genfill', target, built, lastPt: pt, lastTPt: tp };
       cv.setPointerCapture(e.pointerId);
       imgEdDraw();
       return;
@@ -1877,6 +2004,17 @@ function bindImageEditorCanvas() {
         imgEdDraw();
         return;
       }
+      if (op.kind === 'genfill' && imgEdState.genMaskCanvas && imgEdState.genPreviewCanvas) {
+        const tp = op.built.mapPt(pt);
+        const mctx = imgEdState.genMaskCanvas.getContext('2d'), pctx = imgEdState.genPreviewCanvas.getContext('2d');
+        mctx.strokeStyle = '#ffffff'; mctx.lineWidth = Math.max(8, imgEdState.genSize * op.built.scaleAvg); mctx.lineCap = 'round'; mctx.lineJoin = 'round';
+        mctx.beginPath(); mctx.moveTo(op.lastTPt.x, op.lastTPt.y); mctx.lineTo(tp.x, tp.y); mctx.stroke();
+        pctx.strokeStyle = '#00e5ff'; pctx.lineWidth = imgEdState.genSize; pctx.lineCap = 'round'; pctx.lineJoin = 'round';
+        pctx.beginPath(); pctx.moveTo(op.lastPt.x, op.lastPt.y); pctx.lineTo(pt.x, pt.y); pctx.stroke();
+        op.lastPt = pt; op.lastTPt = tp;
+        imgEdDraw();
+        return;
+      }
       if (op.kind === 'eraser') {
         const tp = op.built.mapPt(pt);
         const rT = Math.max(3, (imgEdState.eraserSize / 2) * op.built.scaleAvg);
@@ -1941,7 +2079,7 @@ function bindImageEditorCanvas() {
       return;
     }
     if (!imgEdDrag) {
-      if (['magic', 'eraser', 'clone'].includes(imgEdState.tool)) imgEdDraw();
+      if (['magic', 'genfill', 'eraser', 'clone'].includes(imgEdState.tool)) imgEdDraw();
       return;
     }
     const l = imgEdState.layers.find(x => x.id === imgEdDrag.id);
@@ -1988,6 +2126,8 @@ function bindImageEditorCanvas() {
       imgEdPixelOp = null;
       if (op.kind === 'magic') {
         imgEdRunMagicRemove(op.target, op.maskCanvas);
+      } else if (op.kind === 'genfill') {
+        renderImageEditorView();
       } else if (op.kind === 'eraser' || op.kind === 'clone') {
         imgEdCommitTargetCanvas(op.target, op.built.canvas);
       } else if (op.kind === 'boxsel' || op.kind === 'lassosel') {
@@ -2027,6 +2167,11 @@ document.addEventListener('paste', e => {
 
 document.addEventListener('keydown', e => {
   if (page !== 'recordings' || recSubTab !== 'image') return;
+  if (document.activeElement?.id === 'ieGenPrompt' && e.key === 'Enter') {
+    e.preventDefault();
+    imgEdRunGenFill();
+    return;
+  }
   const tag = (document.activeElement?.tagName || '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -2042,6 +2187,7 @@ document.addEventListener('keydown', e => {
     return;
   }
   if (e.key === 'Escape') {
+    if (imgEdState.genMaskCanvas) { imgEdClearGenMask(); renderImageEditorView(); return; }
     if (imgEdState.selection) { imgEdState.selection = null; renderImageEditorView(); return; }
     if (imgEdState.tool !== 'select') { imgEdState.tool = 'select'; renderImageEditorView(); return; }
   }
@@ -2105,14 +2251,23 @@ document.addEventListener('click', async e => {
   if (d.ietool) {
     imgEdState.tool = d.ietool;
     imgEdState.clonePicking = false;
-    if (['magic', 'boxsel', 'lassosel'].includes(d.ietool) && !imgEdState.inpaintStatus) imgEdFetchInpaintStatus();
+    if (['magic', 'genfill', 'boxsel', 'lassosel'].includes(d.ietool) && !imgEdState.inpaintStatus) imgEdFetchInpaintStatus();
     renderImageEditorView();
     return;
   }
   if (d.ieclonepick !== undefined) { imgEdState.clonePicking = !imgEdState.clonePicking; renderImageEditorView(); return; }
   if (d.ieinstallinpaint) { imgEdInstallInpaintEngine(d.ieinstallinpaint); return; }
+  if (d.iegenrun !== undefined) { imgEdRunGenFill(); return; }
+  if (d.iegenclr !== undefined) { imgEdClearGenMask(); renderImageEditorView(); return; }
   if (d.ieseldel !== undefined) { imgEdDeleteSelection(); return; }
   if (d.ieselmagic !== undefined) { imgEdMagicFillSelection(); return; }
+  if (d.ieselgen !== undefined) {
+    imgEdState.tool = 'genfill';
+    if (!imgEdState.inpaintStatus) imgEdFetchInpaintStatus();
+    renderImageEditorView();
+    setTimeout(() => $('#ieGenPrompt')?.focus(), 20);
+    return;
+  }
   if (d.ieselcrop !== undefined) { imgEdCropToSelection(); return; }
   if (d.ieselinv !== undefined) { if (imgEdState.selection) { imgEdState.selection.inverted = !imgEdState.selection.inverted; renderImageEditorView(); } return; }
   if (d.ieselclr !== undefined) { imgEdState.selection = null; renderImageEditorView(); return; }
@@ -2342,6 +2497,22 @@ document.addEventListener('input', e => {
   if (e.target.id === 'ieMagicSize') {
     imgEdState.magicSize = parseInt(e.target.value, 10) || 48;
     if (e.target.nextElementSibling) e.target.nextElementSibling.textContent = imgEdState.magicSize + 'px';
+    return;
+  }
+  if (e.target.id === 'ieGenPrompt') { imgEdState.genPrompt = e.target.value; return; }
+  if (e.target.id === 'ieGenSize') {
+    imgEdState.genSize = parseInt(e.target.value, 10) || 64;
+    if (e.target.nextElementSibling) e.target.nextElementSibling.textContent = imgEdState.genSize + 'px';
+    return;
+  }
+  if (e.target.id === 'ieGenStrength') {
+    imgEdState.genStrength = parseInt(e.target.value, 10) || 88;
+    if (e.target.nextElementSibling) e.target.nextElementSibling.textContent = imgEdState.genStrength + '%';
+    return;
+  }
+  if (e.target.id === 'ieGenSteps') {
+    imgEdState.genSteps = parseInt(e.target.value, 10) || 22;
+    if (e.target.nextElementSibling) e.target.nextElementSibling.textContent = String(imgEdState.genSteps);
     return;
   }
   if (e.target.id === 'ieEraserSize') {
