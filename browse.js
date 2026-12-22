@@ -4,8 +4,9 @@ let librarySearch='',libraryLauncher='',libraryStatus='all',libraryFramework='al
 let discoveredMods=null,discoveringMods=false;
 async function refreshDiscoveredMods(){discoveringMods=true;try{const r=await fetch("/api/mod-discover");const d=await r.json();if(!r.ok)throw Error(d.error);discoveredMods=d.mods}catch(e){discoveredMods=[];toast(e.message)}finally{discoveringMods=false;if(page==='mods')renderLibrary()}}
 const zipPicker=document.createElement('input');zipPicker.type='file';zipPicker.accept='.zip,.exe';zipPicker.hidden=true;document.body.append(zipPicker);
-zipPicker.onchange=async()=>{const f=zipPicker.files[0];if(!f)return;if(f.size>16*1024**3){toast('Mod file limit is 16 GB.');return}const isExe=/\.exe$/i.test(f.name);const name=prompt('Mod name:',detailPage?.name||f.name.replace(/\.(zip|exe)$/i,''));if(!name)return;try{const r=await fetch('/api/mod-upload?'+new URLSearchParams({name,filename:f.name,source:packageSource}),{method:'POST',headers:{'X-Hub-Token':state.token},body:f});const d=await r.json();if(!r.ok)throw Error(d.error);state=d;closeModDetail(true);page='mods';librarySelected=d.packages.at(-1)?.id||null;render();toast(isExe?'Added EXE installer to your mod library. Click Run installer when ready.':'Added to your mod library. Review it and choose a launcher to install.')}catch(e){toast(e.message)}finally{zipPicker.value=''}};
-function pickZIP(source=''){packageSource=source;zipPicker.click()}
+zipPicker.onchange=async()=>{const f=zipPicker.files[0];if(!f)return;if(f.size>16*1024**3){toast('Mod file limit is 16 GB.');return}const isExe=/\.exe$/i.test(f.name);const name=prompt('Mod name:',detailPage?.name||f.name.replace(/\.(zip|exe)$/i,''));if(!name)return;try{const r=await fetch('/api/mod-upload?'+new URLSearchParams({name,filename:f.name,source:packageSource}),{method:'POST',headers:{'X-Hub-Token':state.token},body:f});const d=await r.json();if(!r.ok)throw Error(d.error);state=d;if(zipAdded&&!isExe){await zipAdded(d.added);return}closeModDetail(true);page='mods';librarySelected=d.added||null;render();toast(isExe?'Added EXE installer to your mod library. Click Run installer when ready.':'Added to your mod library. Review it and choose a launcher to install.')}catch(e){toast(e.message)}finally{zipPicker.value=''}};
+let zipAdded=null;
+function pickZIP(source='',onAdded=null){packageSource=source;zipAdded=onAdded;zipPicker.value='';zipPicker.click()}
 
 // Apple-style 12-spoke radial preloader + expanding hovering mod detail panel
 function appleSpinnerHtml(){return `<span class="apple-spinner" aria-hidden="true">${Array.from({length:12},(_,i)=>`<i style="--i:${i}"></i>`).join('')}</span>`}
@@ -142,10 +143,12 @@ function renderBrowse(){
  const result=browseResults||{items:[],categories:[],pages:[]};
  const loadouts=state.modLoadouts||[];
  if(browseTargetLoadout&&!loadouts.some(l=>l.id===browseTargetLoadout))browseTargetLoadout='';
- $('#content').innerHTML=`<div class="catalogue-toolbar"><input id="browseQuery" placeholder="Search mods by name…" value="${esc(browseQuery)}"><button id="searchMods" class="primary">Search</button><button id="allMods">All mods</button><button id="uploadMod">Import ZIP / EXE</button><button id="addGithub">Add from GitHub</button></div><div class="sectionhead" style="gap:10px;flex-wrap:wrap"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="modCategory" style="max-width:300px"><option value="">Browse categories</option>${(result.categories||[]).map(c=>`<option value="${esc(c.url)}">${esc(c.url.includes('/jsf/')?c.url.split('/categories/')[1].split('/')[0]+' / ':'')}${esc(c.name)}</option>`).join('')}</select><select id="modSort" aria-label="Sort mods by" style="width:auto;min-width:165px"><option value="latest">Sort: Latest updates</option><option value="rating">Sort: Best rated</option><option value="likes">Sort: Most liked</option><option value="downloads">Sort: Downloads</option></select><select id="browseAddTarget" aria-label="Target for plus button" style="width:auto;min-width:195px" title="Choose where the + button adds mods"><option value="">+ Add to: Master Mod List</option>${loadouts.map(l=>`<option value="${esc(l.id)}">+ Add to: ${esc(l.name)} (${esc(l.launcher)})</option>`).join('')}</select></div><a href="https://gta6-mods.fr/en/mods/" target="_blank" rel="noopener noreferrer">Website ↗</a></div>${result.message?`<div class="notice">${esc(result.message)}</div>`:''}<div class="pagination" id="modPager"></div><div class="mod-grid">${browseLoading?'<div class="empty">Loading catalogue…</div>':''}</div><p class="small" id="modFoot"><span id="modCount"></span> · Select a mod to read its description, installation instructions and download options.</p>`;
+ $('#content').innerHTML=`<div class="catalogue-toolbar"><input id="browseQuery" placeholder="Search mods by name…" value="${esc(browseQuery)}"><button id="searchMods" class="primary">Search</button><button id="allMods">All mods</button><button id="uploadMod">Import ZIP / EXE</button><button id="addGithub">Add from GitHub</button></div><div class="sectionhead" style="gap:10px;flex-wrap:wrap"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="modCategory" style="max-width:300px"><option value="">Browse categories</option>${(result.categories||[]).map(c=>`<option value="${esc(c.url)}">${esc(c.url.includes('/jsf/')?c.url.split('/categories/')[1].split('/')[0]+' / ':'')}${esc(c.name)}</option>`).join('')}</select><select id="modSort" aria-label="Sort mods by" style="width:auto;min-width:165px"><option value="latest">Sort: Latest updates</option><option value="rating">Sort: Best rated</option><option value="likes">Sort: Most liked</option><option value="downloads">Sort: Downloads</option></select><select id="browseAddTarget" aria-label="Target for plus button" style="width:auto;min-width:195px" title="Choose where the plus button and imports add mods"><option value="">+ Add to: Master Mod List</option>${loadouts.map(l=>`<option value="${esc(l.id)}">+ Add to: ${esc(l.name)} (${esc(l.launcher)})</option>`).join('')}</select><button id="browseNewLoadout">New loadout</button><button id="browseApply" class="primary" ${browseTargetLoadout?'':'hidden'}>Review &amp; apply</button></div><a href="https://gta6-mods.fr/en/mods/" target="_blank" rel="noopener noreferrer">Website ↗</a></div>${result.message?`<div class="notice">${esc(result.message)}</div>`:''}<div class="pagination" id="modPager"></div><div class="mod-grid">${browseLoading?'<div class="empty">Loading catalogue…</div>':''}</div><p class="small" id="modFoot"><span id="modCount"></span> · Select a mod to read its description, installation instructions and download options.</p>`;
  $('#modSort').value=modSort;
  $('#browseAddTarget').value=browseTargetLoadout;
- $('#browseQuery').onkeydown=e=>{if(e.key==='Enter')searchMods()};$('#modCategory').onchange=e=>{if(e.target.value)searchMods(e.target.value)};$('#modSort').onchange=e=>{modSort=e.target.value;modHubPage=1;modFill()};$('#browseAddTarget').onchange=e=>{browseTargetLoadout=e.target.value;modFill();if(detailPage&&!modDetailOverlay.hidden)renderModPage()};modFill();
+ $('#browseNewLoadout').onclick=()=>openLoadoutBuilder();
+ $('#browseApply').onclick=()=>reviewLoadout(browseTargetLoadout);
+ $('#browseQuery').onkeydown=e=>{if(e.key==='Enter')searchMods()};$('#modCategory').onchange=e=>{if(e.target.value)searchMods(e.target.value)};$('#modSort').onchange=e=>{modSort=e.target.value;modHubPage=1;modFill()};$('#browseAddTarget').onchange=e=>{browseTargetLoadout=e.target.value;$('#browseApply').hidden=!browseTargetLoadout;modFill();if(detailPage&&!modDetailOverlay.hidden)renderModPage()};modFill();
  if(!browseResults&&!browseLoading)searchMods('https://gta6-mods.fr/en/mods/');
  if(detailPage&&!modDetailOverlay.hidden)renderModPage();
 }
@@ -358,10 +361,10 @@ function renderModLoadoutsPanel(){
  const profiles=state.profiles||[];
  if(!profiles.length)return '<div class="empty">Add a launcher on Home first to create mod loadouts.</div>';
  const allLoadouts=state.modLoadouts||[];
- const loadouts=libraryLauncher?allLoadouts.filter(l=>l.profile===libraryLauncher):allLoadouts;
+ const loadouts=allLoadouts;
  const activeProfileId=libraryLauncher||profiles[0]?.id||'';
  const fwBadge=l=>l.framework==='vise'?'<span class="fw-pill fw-vise">VISE</span>':l.framework==='vicehook'?'<span class="fw-pill fw-vh">ViceHook</span>':l.framework==='mixed'?'<span class="fw-pill fw-conflict" title="Mixes VISE-only and ViceHook-only mods">Mixed</span>':'';
- return `<div class="lib-toolbar"><select id="loadoutCaptureProfile">${profiles.map(p=>`<option value="${p.id}" ${p.id===activeProfileId?'selected':''}>${esc(p.name)}</option>`).join('')}</select><button type="button" id="newLoadoutBtn" class="primary">+ New loadout</button><button type="button" id="saveCurrentLoadout">Save current mods</button><button type="button" id="saveCleanLoadout">Save clean (0-mod)</button></div>${loadouts.length?`<div class="lib-list">${loadouts.map(l=>`<article class="lib-tile"><div class="lib-tile-main"><div class="lib-tile-top"><span class="lib-tile-dot${l.active?' is-installed':''}"></span><strong>${esc(l.name)}</strong>${fwBadge(l)}<span class="lib-chip">${esc(l.launcher)}</span>${l.active?'<span class="fw-pill fw-any">Active</span>':''}${l.pendingCount?`<span class="fw-pill fw-vise" title="Queued from Browse Mods">${l.pendingCount} queued</span>`:''}${l.missingCount?`<span class="fw-pill fw-conflict">${l.missingCount} missing</span>`:''}</div><div class="lib-tile-meta"><span>${l.count?l.count+' mod'+(l.count===1?'':'s')+' · '+l.mods.slice(0,5).map(x=>esc(x.name)).join(', ')+(l.mods.length>5?'…':''):'Vanilla / Clean (0 hub mods)'}</span></div></div><div class="lib-tile-actions"><button type="button" class="${l.active?'':'primary'}" data-applyloadout="${l.id}" ${!l.profileExists?'disabled':''}>${l.active?'Re-apply':'Apply'}</button><button type="button" data-editloadout="${l.id}">Edit</button><button type="button" data-renameloadout="${l.id}" data-loadoutname="${esc(l.name)}">Rename</button><button type="button" data-deleteloadout="${l.id}" data-loadoutname="${esc(l.name)}">Delete</button></div></article>`).join('')}</div>`:'<div class="empty">No loadouts saved yet. Click <strong>+ New loadout</strong> or save your currently installed setup.</div>'}`;
+ return `<div class="lib-toolbar"><label for="loadoutCaptureProfile">Apply or save on</label><select id="loadoutCaptureProfile">${profiles.map(p=>`<option value="${p.id}" ${p.id===activeProfileId?'selected':''}>${esc(p.name)}</option>`).join('')}</select><button type="button" id="newLoadoutBtn" class="primary">+ New loadout</button><button type="button" id="saveCurrentLoadout">Save current mods</button><button type="button" id="saveCleanLoadout">Save clean (0-mod)</button></div>${loadouts.length?`<div class="lib-list">${loadouts.map(l=>`<article class="lib-tile"><div class="lib-tile-main"><div class="lib-tile-top"><span class="lib-tile-dot${l.active?' is-installed':''}"></span><strong>${esc(l.name)}</strong>${fwBadge(l)}<span class="lib-chip">${esc(l.launcher)}</span>${l.active?'<span class="fw-pill fw-any">Active</span>':''}${l.pendingCount?`<span class="fw-pill fw-vise" title="Queued from Browse Mods">${l.pendingCount} queued</span>`:''}${l.missingCount?`<span class="fw-pill fw-conflict">${l.missingCount} missing</span>`:''}</div><div class="lib-tile-meta"><span>${l.count?l.count+' mod'+(l.count===1?'':'s')+' · '+l.mods.slice(0,5).map(x=>esc(x.name)).join(', ')+(l.mods.length>5?'…':''):'Vanilla / Clean (0 hub mods)'}</span></div></div><div class="lib-tile-actions"><button type="button" class="${l.active?'':'primary'}" data-applyloadout="${l.id}">${l.active?'Re-apply':'Apply'}</button><button type="button" data-editloadout="${l.id}">Edit</button><button type="button" data-renameloadout="${l.id}" data-loadoutname="${esc(l.name)}">Rename</button><button type="button" data-deleteloadout="${l.id}" data-loadoutname="${esc(l.name)}">Delete</button></div></article>`).join('')}</div>`:'<div class="empty">No loadouts saved yet. Click <strong>+ New loadout</strong> or save your currently installed setup.</div>'}`;
 }
 function renderMasterModListPanel(){
  const all=state.masterModList||[];
@@ -382,7 +385,7 @@ function openLoadoutBuilder(existingLoadoutId=''){
  const profiles=state.profiles||[];
  if(!profiles.length){toast('Add a launcher first.');return}
  const lo=existingLoadoutId?(state.modLoadouts||[]).find(x=>x.id===existingLoadoutId):null;
- const pid=lo?.profile||$('#loadoutCaptureProfile')?.value||libraryLauncher||profiles[0]?.id||'';
+ const pid=(lo?.profileExists?lo.profile:'')||$('#loadoutCaptureProfile')?.value||libraryLauncher||profiles[0]?.id||'';
  lbState={
   id:lo?.id||'',
   name:lo?.name||'',
@@ -483,7 +486,8 @@ $('#lbCancel').onclick=()=>lbDialog.close();
 $('#lbName').oninput=e=>{lbState.name=e.target.value};
 $('#lbProfile').onchange=e=>{lbState.profile=e.target.value;renderLoadoutBuilder()};
 $('#lbSourceSearch').oninput=e=>{lbState.search=e.target.value;renderLoadoutBuilder()};
-$('#lbBrowseMods').onclick=()=>{lbDialog.close();page='browse';render()};
+$('#lbBrowseMods').textContent='Save & browse mods';
+$('#lbBrowseMods').onclick=()=>saveBuilder(true);
 $('#lbClearAll').onclick=()=>{lbState.mods=[];renderLoadoutBuilder()};
 $('#lbFillInstalled').onclick=()=>{
  const pid=lbState.profile;
@@ -505,9 +509,10 @@ lbZone.addEventListener('dragleave',e=>{if(!lbZone.contains(e.relatedTarget))lbZ
 lbZone.addEventListener('drop',e=>{e.preventDefault();lbZone.classList.remove('is-dragover');if(lbDragItem){lbAddMod(lbDragItem);lbDragItem=null}});
 lbZone.addEventListener('click',e=>{
  const rm=e.target.closest('[data-lb-remove]');if(rm){lbRemoveMod(Number(rm.dataset.lbRemove));return}
- const vw=e.target.closest('[data-lb-openurl]');if(vw){lbDialog.close();openModPage(vw.dataset.lbOpenurl)}
+ const vw=e.target.closest('[data-lb-openurl]');if(vw)saveBuilder(true).then(ok=>{if(ok)openModPage(vw.dataset.lbOpenurl)})
 });
-$('#lbSave').onclick=async()=>{
+$('#lbSave').onclick=()=>saveBuilder(false);
+async function saveBuilder(browse){
  const name=$('#lbName').value.trim();
  if(!name){toast('Give the loadout a name.');$('#lbName').focus();return}
  const payload={profile:lbState.profile,name,mods:lbState.mods};
@@ -515,8 +520,13 @@ $('#lbSave').onclick=async()=>{
  if(await api('mod-loadout-save',payload)){
   toast((lbState.id?'Updated':'Created')+' loadout "'+name+'".');
   lbDialog.close();
+  if(browse||page==='browse'){
+   browseTargetLoadout=state.savedLoadoutId;
+   page='browse';render();
+  }
+  return true;
  }
-};
+}
 
 function renderFileConflictsPanel(){
  const all=state.modConflicts||[];
@@ -670,11 +680,14 @@ function updateInstallCompatBanner(){
  }
  refreshInstallDeps();
 }
-function invalidatePlan(){planned=false;$('#confirmInstall').disabled=true;updateInstallCompatBanner();$('#installPreview').textContent=$('#previewInstall').disabled?'Resolve the framework compatibility issue above to install.':'Preview the files before installing.'}
+let previewVersion=0,plannedFixes=[];
+function invalidatePlan(){previewVersion++;plannedFixes=[];planned=false;$('#confirmInstall').disabled=true;updateInstallCompatBanner();$('#installPreview').textContent=$('#previewInstall').disabled?'Resolve the framework compatibility issue above to install.':'Preview the files before installing.'}
 for(const id of ['installProfile','installMode','installPrefix','installAllowOverrides'])$('#'+id).oninput=invalidatePlan;
 $('#installAllowOverrides').onchange=invalidatePlan;
-$('#previewInstall').onclick=async()=>{invalidatePlan();if($('#previewInstall').disabled)return;try{const r=await fetch('/api/mod-plan?'+new URLSearchParams(installArgs()));const d=await r.json();if(!r.ok)throw Error(d.error);if(d.dependencies)renderInstallDeps(d.dependencies);const skipHtml=(d.skipped&&d.skipped.length)?`<div class="notice" style="margin:8px 0;padding:10px 12px">${d.skipped.map(s=>`Skipped ${esc(s.relative)} (${esc(s.reason)})`).join('<br>')}</div>`:'';$('#installPreview').innerHTML=`<p>${d.files.length} files · ${d.files.filter(f=>f.exists).length} replacements (backed up)</p>${skipHtml}`+d.files.map(f=>`<div class="small" style="padding:5px;overflow-wrap:anywhere">${f.exists?'Replace':'Add'}${f.conflictOwner?` · <span style="color:#ffbe76">Overrides ${esc(f.conflictOwner.name)}</span>`:''}${f.routed==='plugins'||f.routed==='scripts'?` · <span style="color:var(--accent)">→ ${esc(f.routed)}\\</span>`:''} · ${esc(f.target)}</div>`).join('');planned=true;$('#confirmInstall').disabled=false}catch(e){$('#installPreview').textContent=e.message}};
-$('#confirmInstall').onclick=async()=>{if(planned&&await api('mod-install',{...installArgs(),allowOverrides:Boolean($('#installAllowOverrides')?.checked)}))modDialog.close()};$('#cancelInstall').onclick=()=>modDialog.close();
+$('#previewInstall').onclick=async()=>{invalidatePlan();if($('#previewInstall').disabled)return;const version=previewVersion;try{const r=await fetch('/api/mod-plan?'+new URLSearchParams(installArgs()));const d=await r.json();if(!r.ok)throw Error(d.error);if(version!==previewVersion)return;plannedFixes=d.fixes||[];if(d.dependencies)renderInstallDeps(d.dependencies);const skipHtml=(d.skipped&&d.skipped.length)?`<div class="notice" style="margin:8px 0;padding:10px 12px">${d.skipped.map(s=>`Skipped ${esc(s.relative)} (${esc(s.reason)})`).join('<br>')}</div>`:'';$('#installPreview').innerHTML=`<p>${d.files.length} files · ${d.files.filter(f=>f.exists).length} replacements (backed up)</p>${skipHtml}`+d.files.map(f=>`<div class="small" style="padding:5px;overflow-wrap:anywhere">${f.exists?'Replace':'Add'}${f.conflictOwner?` · <span style="color:#ffbe76">Overrides ${esc(f.conflictOwner.name)}</span>`:''}${f.routed==='plugins'||f.routed==='scripts'?` · <span style="color:var(--accent)">→ ${esc(f.routed)}\\</span>`:''} · ${esc(f.target)}</div>`).join('');planned=true;$('#confirmInstall').disabled=false}catch(e){$('#installPreview').textContent=e.message}};
+$('#confirmInstall').onclick=async()=>{if(!planned)return;
+ if(plannedFixes.length&&!confirm('Install these required components with this mod?\n\n'+plannedFixes.map(x=>x.name+' ('+x.source+')').join('\n')))return;
+ if(await api('mod-install',{...installArgs(),installFixes:plannedFixes.length>0,allowOverrides:Boolean($('#installAllowOverrides')?.checked)}))modDialog.close()};$('#cancelInstall').onclick=()=>modDialog.close();
 
 const exeDialog=document.createElement('dialog');exeDialog.id='exeInstaller';exeDialog.style.width='680px';exeDialog.innerHTML=`<h2 id="exeTitle">Run mod installer</h2><p>Close the game and launcher first. Executables run directly on your PC — only run installers from authors you trust.</p><label for="exeProfile">Track changes in launcher</label><select id="exeProfile"></select><div id="exeModsPathRow" style="display:flex;gap:8px;align-items:center;margin-top:8px"><span id="exeModsPath" class="small" style="flex:1;overflow-wrap:anywhere"></span><button type="button" id="exeCopyPath" style="white-space:nowrap">Copy mods path</button></div><details style="margin-top:14px"><summary class="small" style="cursor:pointer">Advanced: command-line arguments (optional)</summary><input id="exeArgs" placeholder='Leave blank for normal window, e.g. --install --mods "{mods}"' style="margin-top:8px"><p class="small">Optional placeholders: <code>{mods}</code> (launcher mods folder) and <code>{launcher}</code> (launcher folder).</p></details><div class="actions"><button type="button" id="exeCancel">Cancel</button><button type="button" id="exeLaunch" class="primary">Run installer</button></div>`;document.body.append(exeDialog);
 let exeModId='';
@@ -690,7 +703,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   if(!pid)return;
   const orig=b.textContent;b.disabled=true;b.textContent='Installing…';
   try{
-   if(await api('mod-install-dep',{dep,profile:pid,packageId:pkg})){
+   if(await api('mod-install-dep',{dep,profile:pid,packageId:pkg,requiredBy:installMod})){
     const res=state.depInstall||{};
     toast(`Installed ${res.name||dep} into ${res.launcher||'launcher'} (${res.source||'hub'}).`);
     invalidatePlan();
@@ -707,12 +720,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   const nu=normModUrl(url);
   const findLibPkg=()=>((state.packages||[]).find(m=>m.kind!=='installer'&&normModUrl(m.source)===nu))||null;
   const refreshBrowseUi=()=>{if(page==='browse'&&!modDetailOverlay.hidden&&detailPage)renderModPage();if(page==='browse')modFill();if(lbDialog.open)renderLoadoutBuilder();};
-  const addPkgToLo=async(lo,pkg)=>{
-   const nextMods=(lo.mods||[]).map(e=>({mod:e.mod||'',name:e.name||'Mod',url:e.url||'',author:e.author||'',image:e.image||'',mode:e.mode||'mods',prefix:e.prefix||'',pendingDownload:!!e.pendingDownload}));
-   if(nextMods.some(e=>(pkg.id&&e.mod===pkg.id)||normModUrl(e.url)===nu))return true;
-   nextMods.push({mod:pkg.id||'',name:pkg.name||name,url:pkg.source||url,author,image,mode:'mods',prefix:'',pendingDownload:false});
-   return await api('mod-loadout-save',{id:lo.id,profile:lo.profile,name:lo.name,mods:nextMods});
-  };
+  const addPkgToLo=(lo,pkg)=>api('mod-loadout-member',{loadout:lo.id,mod:pkg.id,author,image});
+  const finishImport=browseImportTarget();
   const promptSource=(gitPreset='')=>{
    let dlg=document.getElementById('browseSourceDialog');
    if(!dlg){
@@ -723,17 +732,15 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
    dlg.querySelector('#bsTitle').textContent=`Add "${name}"`;
    dlg.querySelector('#bsMsg').textContent=`This mod can't be downloaded directly from Browse Mods. Link its Git repository (recommended so ViceHub can check for updates) or import its ZIP file. ViceHub keeps one shared copy in your library that your loadouts pull from.`;
    dlg.querySelector('#bsCancel').onclick=()=>dlg.close();
-   dlg.querySelector('#bsZip').onclick=()=>{dlg.close();pickZIP(url);};
+   dlg.querySelector('#bsZip').onclick=()=>{dlg.close();pickZIP(url,finishImport);};
    dlg.querySelector('#bsGit').onclick=()=>{
     dlg.close();
-    if(tgtLo){window._onGhAdded=async newId=>{const pkg=(state.packages||[]).find(m=>m.id===newId)||findLibPkg();if(pkg){await addPkgToLo(tgtLo,pkg);toast(`Added "${pkg.name||name}" to "${tgtLo.name}".`);}refreshBrowseUi();};}
-    ghOpen(null,gitPreset,name,url);
+    ghOpen(null,gitPreset,name,url,finishImport);
    };
    dlg.showModal();
   };
   if(tgtLo&&isUrlInLoadout(tgtLo,url)){
-   const nextMods=(tgtLo.mods||[]).filter(e=>normModUrl(e.url)!==nu).map(e=>({mod:e.mod||'',name:e.name||'Mod',url:e.url||'',author:e.author||'',image:e.image||'',mode:e.mode||'mods',prefix:e.prefix||'',pendingDownload:!!e.pendingDownload}));
-   if(await api('mod-loadout-save',{id:tgtLo.id,profile:tgtLo.profile,name:tgtLo.name,mods:nextMods})){
+   if(await api('mod-loadout-member',{loadout:tgtLo.id,url,remove:true})){
     toast(`Removed "${name}" from "${tgtLo.name}".`);
     refreshBrowseUi();
    }
@@ -775,7 +782,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
     toast(`Downloading "${name}"…`);
     if(await api('mod-download',{url:directDl.url,name,source:url})){
      const pkg=(state.added&&(state.packages||[]).find(m=>m.id===state.added))||findLibPkg();
-     if(tgtLo&&pkg){await addPkgToLo(tgtLo,pkg);toast(`Downloaded "${name}" & added to "${tgtLo.name}".`);}
+     if(tgtLo&&pkg){if(pkg.kind==='installer'){toast('Run the installer manually in Mod Library.');return}if(await addPkgToLo(tgtLo,pkg))toast(`Downloaded "${name}" & added to "${tgtLo.name}".`);}
      else{toast(`Downloaded "${name}" into your library.`);}
      refreshBrowseUi();
      return;
@@ -805,20 +812,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  }
  if(b.dataset.libview){libraryView=b.dataset.libview;renderLibrary();return}
  if(b.dataset.applyloadout){
-  const lid=b.dataset.applyloadout;
-  try{
-   const r=await fetch('/api/mod-loadout-preview?'+new URLSearchParams({id:lid}));
-   const d=await r.json();if(!r.ok)throw Error(d.error);
-   const fs=d.frameworkSwap;
-   const fwLine=fs?.willSwap?`\n• Framework swap: ${fs.fromLabel} → ${fs.toLabel} (incompatible DLLs stashed inside launcher${fs.hasStash?', restoring stashed '+fs.toLabel:fs.hasHubLoader?', auto-installing '+fs.toLabel+' from library':', install '+fs.toLabel+' if missing'})`:'';
-   const msg=`Switch ${d.launcher} to "${d.name}"?${fwLine}\n\n• Install (${d.toInstall.length}): ${d.toInstall.map(x=>x.name).join(', ')||'None'}\n• Remove (${d.toRemove.length}): ${d.toRemove.map(x=>x.name).join(', ')||'None'}\n• Keep (${d.kept.length}): ${d.kept.map(x=>x.name).join(', ')||'None'}`+(d.pendingDownload?.length?`\n• Queued from Browse (not downloaded): ${d.pendingDownload.map(x=>x.name).join(', ')}`:'')+(d.missing.length?`\n• Missing from hub: ${d.missing.map(x=>x.name).join(', ')}`:'')+(d.incompatible.length?`\n• Incompatible (skipped): ${d.incompatible.map(x=>x.name).join(', ')}`:'');
-   if(!confirm(msg))return;
-   if(await api('mod-loadout-apply',{loadout:lid})){
-    const res=state.loadoutResult||{};
-    const sw=res.frameworkSwap?` · ${res.frameworkSwap.targetFramework==='vise'?'VISE':'ViceHook'} active`:'';
-    toast(`Switched to "${res.name||d.name}": +${(res.installed||[]).length} installed, -${(res.removed||[]).length} removed${sw}.`);
-   }
-  }catch(err){toast(err.message)}
+  const lo=state.modLoadouts.find(x=>x.id===b.dataset.applyloadout);
+  await reviewLoadout(lo.id,$('#loadoutCaptureProfile')?.value||libraryLauncher||lo.profile);
   return;
  }
  if(b.dataset.renameloadout){
@@ -848,12 +843,12 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.id==='scanExistingMods'){try{const r=await fetch('/api/mod-discover');const d=await r.json();if(!r.ok)throw Error(d.error);discoveredMods=d.mods;renderLibrary()}catch(e){toast(e.message)}}
  if(b.dataset.adoptfile){if(await api('mod-adopt',{file:b.dataset.adoptfile,profile:b.dataset.profile})){const r=await fetch('/api/mod-discover');discoveredMods=(await r.json()).mods;await api('mod-check',{});renderLibrary()}}
  if(b.id==='searchMods')searchMods();if(b.id==='allMods'){browseQuery='';searchMods('https://gta6-mods.fr/en/mods/')}if(b.dataset.catalogue)searchMods(b.dataset.catalogue);
- if(b.id==='uploadMod')pickZIP();if(b.id==='importDetailZIP')pickZIP(detailPage?.url||'');
+ if(b.id==='uploadMod')pickZIP('',browseImportTarget());if(b.id==='importDetailZIP')pickZIP(detailPage?.url||'',browseImportTarget());
  if(b.dataset.detail)openModPage(b.dataset.detail,b.closest('.mod-tile'));
  if(b.id==='backCatalogue')closeModDetail();
  if(b.dataset.detailtab){detailTab=b.dataset.detailtab;renderModPage()}
  if(b.dataset.modimage){const hero=modModalBody.querySelector('#modHero')||$('#modHero');if(hero)hero.src=b.dataset.modimage}
- if(b.dataset.detaildownload!==undefined){const download=detailPage.downloads[Number(b.dataset.detaildownload)];toast('Downloading package…');await api('mod-download',{url:download.url,name:detailPage.name,source:detailPage.url})}
+ if(b.dataset.detaildownload!==undefined){const download=detailPage.downloads[Number(b.dataset.detaildownload)];const target=browseImportTarget();toast('Downloading package…');if(await api('mod-download',{url:download.url,name:detailPage.name,source:detailPage.url})&&target)await target(state.added)}
  if(b.dataset.librarymod){librarySelected=b.dataset.librarymod;modConfigsCache={mod:null,items:null,loading:false};renderLibrary()}
  if(b.dataset.openlib){closeModDetail(true);page='mods';librarySelected=b.dataset.openlib;modConfigsCache={mod:null,items:null,loading:false};render()}
  if(b.dataset.page){closeModDetail(true)}
@@ -1013,3 +1008,182 @@ document.addEventListener('click',e=>{const b=e.target.closest('button[data-refr
 const lbMasterCss=document.createElement('style');
 lbMasterCss.textContent=`.mod-tile-top{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}.mod-tile-top .title-button{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:14.5px;line-height:1.3}.mod-ver-pill{flex:0 0 auto;font-size:11px;font-weight:700;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);color:var(--text);font-family:ui-monospace,Consolas,monospace;line-height:1.25}.mod-tile-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:4px;font-size:11.5px;color:var(--muted);min-width:0}.mod-author{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mod-author b{font-weight:600;color:#b7c9d4}.mod-tile-stats{display:inline-flex;align-items:center;gap:8px;flex:0 0 auto;font-variant-numeric:tabular-nums}.mod-tile-stats span{display:inline-flex;align-items:center;gap:3px;white-space:nowrap}.mod-tile-stats svg{opacity:.72;flex:0 0 auto}.mod-fw-badge{position:absolute;top:9px;left:9px;z-index:3;backdrop-filter:blur(8px);box-shadow:0 4px 12px rgba(0,0,0,.35)}.mod-master-chip{position:absolute;top:8px;right:8px;z-index:3;width:36px!important;height:36px!important;padding:0!important;display:grid!important;place-items:center;font-size:22px!important;font-weight:700;line-height:1!important;border-radius:50%!important;background:rgba(12,16,22,.82)!important;backdrop-filter:blur(8px);border:1.5px solid rgba(255,255,255,.22)!important;color:var(--text)!important;box-shadow:0 4px 14px rgba(0,0,0,.38)}.mod-master-chip:hover{border-color:var(--accent)!important;color:var(--accent)!important;transform:scale(1.06)!important}.mod-master-chip.is-in{background:rgba(189,237,148,.95)!important;color:#142010!important;border-color:transparent!important;font-size:18px!important}.ml-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(275px,1fr));gap:10px}.ml-card{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#131820}.ml-card img,.ml-ico{width:46px;height:36px;border-radius:7px;object-fit:cover;flex:0 0 auto;background:#1e2630;display:grid;place-items:center;color:var(--accent);font-size:18px}.ml-info{min-width:0;flex:1}.ml-info strong{display:block;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ml-actions{display:flex;gap:6px;flex:0 0 auto}.ml-actions button{padding:5px 9px;font-size:12px}.lb-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;align-items:stretch}@media(max-width:780px){.lb-layout{grid-template-columns:1fr}}.lb-col{display:flex;flex-direction:column;min-width:0;background:#12171e;border:1px solid var(--line);border-radius:12px;padding:14px}.lb-fields{display:flex;gap:10px;flex-wrap:wrap}.lb-quickbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:12px 0 8px}.lb-quickbar button{padding:5px 10px;font-size:12px}.lb-dropzone{flex:1;min-height:280px;max-height:48vh;overflow:auto;padding:8px;border:2px dashed rgba(255,255,255,.14);border-radius:10px;background:#0d1218;display:flex;flex-direction:column;gap:7px;transition:border-color .15s ease,background .15s ease}.lb-dropzone.is-dragover{border-color:var(--accent);background:rgba(189,237,148,.07)}.lb-empty{margin:auto;text-align:center;color:var(--muted);font-size:13px;padding:24px 16px;display:flex;flex-direction:column;gap:5px}.lb-empty strong{color:var(--text)}.lb-item,.lb-src-item{display:flex;align-items:center;gap:9px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}.lb-src-item{cursor:grab}.lb-src-item:active{cursor:grabbing}.lb-src-item.is-added{opacity:.6;cursor:default}.lb-src-item.is-dragging{opacity:.4}.lb-grip{color:var(--muted);font-size:14px;line-height:1;user-select:none;flex:0 0 auto}.lb-item-main{min-width:0;flex:1}.lb-item-main strong{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.lb-item-acts{display:flex;align-items:center;gap:6px;flex:0 0 auto}.lb-item-acts button{padding:3px 9px;font-size:13px;line-height:1.2}.lb-tabs{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.lb-tab{padding:6px 12px;font-size:12.5px}.lb-tab.active{background:var(--accent);color:#142010;border-color:transparent;font-weight:700}.lb-sourcelist{flex:1;min-height:280px;max-height:48vh;overflow:auto;display:flex;flex-direction:column;gap:7px;padding-right:2px}`;
 document.head.append(lbMasterCss);
+
+
+function modReview(title,subtitle,rows,action='',other='',extras=[]){
+ const dlg=document.createElement('dialog');
+ dlg.className='mod-review';
+ dlg.innerHTML=`<form method="dialog">
+  <header><h2>${esc(title)}</h2><p class="small">${esc(subtitle)}</p></header>
+  <div class="mod-review-list">${rows.map(([label,value,warn])=>`<div ${warn?'class="needs-attention"':''}><strong>${esc(label)}</strong><span>${esc(value)}</span></div>`).join('')}</div>
+  <footer><button value="cancel">${action?'Cancel':'Close'}</button>${other?`<button value="other">${esc(other)}</button>`:''}${action?`<button class="primary" value="apply">${esc(action)}</button>`:''}</footer>
+ </form>`;
+ const footer=dlg.querySelector('footer');
+ extras.forEach((item,index)=>{
+  const b=document.createElement('button');
+  b.textContent=item.label;b.value='extra-'+index;
+  if(item.danger)b.className='danger';
+  footer.append(b);
+ });
+ document.body.append(dlg);
+ return new Promise(resolve=>{
+  dlg.onclose=()=>{
+   dlg.remove();
+   const extra=extras.find((_,index)=>dlg.returnValue==='extra-'+index);
+   if(extra){resolve(false);extra.run().catch(e=>toast(e.message));return}
+   resolve(dlg.returnValue==='other'?'other':dlg.returnValue==='apply')
+  };
+  dlg.showModal();
+ });
+}
+
+function removeOptions(loadout,profile,items){
+ const lo=state.modLoadouts.find(x=>x.id===loadout);
+ return items.flatMap(item=>{
+  const member=lo?.mods.find(m=>item.mod?m.mod===item.mod:item.url&&m.url===item.url);
+  if(member)return [{label:'Remove '+member.name+' from loadout',danger:true,run:async()=>{
+   if(!await modReview('Remove '+member.name+'?',lo.name,[['Library','Your package stays in the library. Review and apply the edited loadout to change installed files.']],'Remove from loadout'))return;
+   if(await api('mod-loadout-member',{loadout,mod:member.mod,url:member.url,remove:true}))await reviewLoadout(loadout,profile);
+  }}];
+  const pkg=state.packages.find(m=>m.id===item.mod&&m.installations.some(i=>i.profile===profile));
+  if(!pkg||pkg.compatibility?.isLoader)return [];
+  const launcher=state.profiles.find(p=>p.id===profile)?.name;
+  return [{label:'Remove '+pkg.name+' from launcher',danger:true,run:async()=>{
+   if(await modReview('Remove '+pkg.name+'?',launcher,[['Scope','Uninstall on this launcher only. Saved lists and the library copy stay intact.']],'Remove mod')){
+    if(await api('mod-remove',{profile,mod:pkg.id}))await verifyMods(profile,loadout);
+   }
+  }}];
+ });
+}
+
+async function dependencyHelp(data,args){
+ const dep=data.dependency;
+ const rows=[['Problem',data.error,true],['Repository',dep.repo||'No repository configured']];
+ const action=await modReview('Could not install '+dep.name,'Choose the release containing '+dep.name+'.',rows,
+  'Enter GitHub link','Import ZIP',removeOptions(args.loadout,args.profile,dep.requiredBy));
+ if(!action)return;
+ const retry=async id=>{
+  if(args.loadout)return reviewLoadout(args.loadout,args.profile);
+  if(await api('mod-install-dep',{profile:args.profile,dep:dep.id,packageId:id})){
+   if(modDialog.open)invalidatePlan();
+   toast(dep.name+' installed. Preview your mod again.');
+  }
+ };
+ if(action==='other'){pickZIP('',retry);return}
+ ghOpen(null,'',dep.name,'',retry);
+ $('#ghTitle').textContent='Find '+dep.name+' on GitHub or GTAHub';
+ $('#ghUrl').value=dep.repo?'https://github.com/'+dep.repo:'';
+ $('#ghUrl').focus();$('#ghUrl').select();
+}
+
+async function reviewLoadout(id,profile=''){
+ const vanilla=id==='__vanilla__';
+ try{
+  const r=await fetch('/api/mod-loadout-preview?'+new URLSearchParams({id,profile}));
+  const plan=await r.json();
+  if(!r.ok)throw Error(plan.error);
+  if(plan.alternatives){
+   const current=state.frameworks[plan.profile]?.framework;
+   const options=plan.alternatives.sort((a,b)=>Number(b.framework===current)-Number(a.framework===current)||b.mods.length-a.mods.length);
+   const rows=options.map(x=>[x.label+' · '+x.mods.length+' mods','Leaves out '+x.excluded.join(', '),true]);
+   const choice=await modReview('Two loaders required','Choose a compatible copy for '+plan.launcher+'. The original stays unchanged.',rows,options[0].label+' copy',options[1].label+' copy',removeOptions(id,plan.profile,state.modLoadouts.find(x=>x.id===id).mods.filter(m=>options.some(x=>x.excluded.includes(m.name)))));
+   if(!choice)return false;
+   const part=options[choice==='other'?1:0];
+   const name=plan.name.slice(0,65)+' · '+part.label;
+   if(!await api('mod-loadout-save',{profile:plan.profile,name,mods:part.mods,framework:part.framework}))return false;
+   return reviewLoadout(state.savedLoadoutId,plan.profile);
+  }
+  const problems=[...plan.missing,...plan.pendingDownload,...plan.incompatible];
+  if(problems.length){
+   const edit=await modReview('Review '+plan.name,'Nothing changed on '+plan.launcher+'.',
+    problems.map(x=>[x.name,x.reason||'Import the package or remove it from this loadout.',true]),'Edit loadout','',removeOptions(id,plan.profile,problems));
+   if(edit)openLoadoutBuilder(id);
+   return false;
+  }
+  const swap=plan.frameworkSwap,rows=[];
+  if(swap.willSwap)rows.push(['Loader',swap.fromLabel+' → '+swap.toLabel]);
+  for(const [label,items] of [['Install or repair',plan.toInstall],['Remove',plan.toRemove],['Keep',plan.kept]]){
+   if(items.length)rows.push([label,items.map(x=>x.name).join(', '),label==='Remove']);
+  }
+  for(const fix of plan.fixes){
+   const src=fix.source==='library'?'Use local package':fix.source==='stash'?'Restore saved files':'Download from GitHub · '+fix.source;
+   rows.push([fix.name,src+(fix.requiredBy?.length?' · Required by '+fix.requiredBy.map(x=>x.name).join(', '):'')]);
+  }
+  rows.push(['Existing files','Replacements are backed up. Unmanaged mods can remain active.']);
+  if(!await modReview(plan.name,'Apply to '+plan.launcher,rows,plan.fixes.length?'Install fixes and apply':'Apply loadout'))return false;
+  if(!await api('mod-loadout-apply',{profile:plan.profile,loadout:id,vanilla,revision:plan.revision,installFixes:true}))return false;
+  try{localStorage.setItem('vh_home_loadout_'+plan.profile,id)}catch{}
+  render();
+  toast(plan.name+' applied to '+plan.launcher+'.');
+  return true;
+ }catch(e){await modReview('Switch paused','No loadout applied.',[['Check setup',e.message,true]]);return false}
+}
+
+async function verifyMods(profile,loadout){
+ try{
+  const r=await fetch('/api/mod-health?'+new URLSearchParams({profile}));
+  const d=await r.json();
+  if(!r.ok)throw Error(d.error);
+  const conflict=d.framework.framework==='conflict';
+  const rows=[['Loader',conflict?d.framework.detail:d.framework.label,conflict]];
+  for(const row of d.rows)rows.push([row.name,row.issues.join(', ')||'✓ Files and known requirements checked',row.issues.length]);
+  if(d.external.length)rows.push(['Outside Vicehub',d.external.join(', ')]);
+  const repair=d.rows.some(x=>x.issues.length)&&state.modLoadouts.find(x=>x.id===loadout);
+  const name=state.profiles.find(p=>p.id===profile)?.name||'Launcher';
+  const files=conflict?[]:d.repairs||[];
+  if(files.length)rows.push(['Repair',files.map(x=>x.relative).join(', ')+'. Restore from your library and back up changed files first.']);
+  const actions=removeOptions(loadout,profile,d.rows.filter(x=>x.issues.length));
+  const seen=new Set();
+  if(!conflict&&!files.length&&!repair)for(const row of d.rows)for(const dep of row.missing||[]){
+   if(seen.has(dep.id))continue;
+   seen.add(dep.id);
+   actions.push({label:'Install '+dep.name,run:async()=>{
+    if(await api('mod-install-dep',{dep:dep.id,profile,packageId:dep.libraryId,requiredBy:row.mod}))await verifyMods(profile,loadout);
+   }});
+  }
+  const go=await modReview('Mod check · '+name,'This checks files on disk. Confirm behavior in game.',rows,
+    conflict?'Resolve loader conflict':files.length?'Repair files ('+files.length+')':repair?'Review repair · '+repair.name:'','',actions);
+  if(go&&conflict){
+   if(await api('mod-fix-conflict',{profile}))await verifyMods(profile,loadout);
+  }else if(go&&files.length){
+   if(await api('mod-repair-files',{profile,repairs:files}))await verifyMods(profile,loadout);
+  }else if(go&&repair)await reviewLoadout(loadout,profile);
+ }catch(e){toast(e.message)}
+}
+
+function browseImportTarget(){
+ const target=page==='browse'?browseTargetObj():null;
+ if(!target)return null;
+ return async id=>{
+  const pkg=state.packages.find(x=>x.id===id);
+  if(!pkg||pkg.kind==='installer'){toast('Run installers manually from Mod Library.');return}
+  if(await api('mod-loadout-member',{loadout:target.id,mod:id})){
+   toast('Added '+pkg.name+' to '+target.name+'.');
+   if(detailPage&&!modDetailOverlay.hidden)renderModPage();
+  }
+ };
+}
+
+const checkingPlay=new Set();
+async function reviewBeforePlay(profile){
+ if(checkingPlay.has(profile))return false;
+ checkingPlay.add(profile);
+ try{
+  const r=await fetch('/api/mod-health?'+new URLSearchParams({profile,quick:'1'}));
+  const d=await r.json();
+  if(!r.ok)throw Error(d.error);
+  const rows=d.rows.filter(x=>x.issues.length).map(x=>[x.name,x.issues.join(', '),true]);
+  if(d.framework.framework==='conflict')rows.unshift(['Loader',d.framework.detail,true]);
+  if(!rows.length)return true;
+  const choice=await modReview('Check mods before playing','Some mods may not load. You can review them or continue.',rows,'Review mods','Play anyway');
+  if(choice==='other')return true;
+  if(choice){
+   let last='';
+   try{last=localStorage.getItem('vh_home_loadout_'+profile)}catch{}
+   await verifyMods(profile,last);
+  }
+  return false;
+ }catch(e){
+  return Boolean(await modReview('Mod check unavailable','Checks could not finish.',[['Details',e.message,true]],'Play anyway'));
+ }finally{checkingPlay.delete(profile)}
+}

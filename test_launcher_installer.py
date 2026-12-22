@@ -116,7 +116,9 @@ class LauncherInstallerTests(unittest.TestCase):
         self.assertEqual(chosen[0]['name'], 'vodka-win64.zip')
 
     def test_game_dir_detection_and_set(self):
-        detected = launcher_installer.detect_game_dir(self.hub)
+        # Keep the PC's real AppData configuration out of the sandbox test.
+        with mock.patch.object(launcher_installer,'_vodka_config_path',return_value=self.tmp/'missing.json'):
+            detected = launcher_installer.detect_game_dir(self.hub)
         self.assertEqual(Path(detected).resolve(), self.game_dir.resolve())
 
         with self.assertRaises(ValueError):

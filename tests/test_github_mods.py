@@ -23,11 +23,12 @@ class GithubTests(unittest.TestCase):
         hub.DATA = self.root / 'data'; hub.DATA.mkdir(); hub.CONFIG = hub.DATA / 'state.json'; hub.LIB = hub.DATA / 'mods'; hub.LIB.mkdir()
         hub.state = dict(profiles=[], events=[], conflicts=[])
         self.releases, self.blobs = [], {}
-        def api(path):
+        def api(path, host='github.com'):
+            self.assertEqual(host,'github.com')
             if 'releases' in path: return self.releases
             if '/commits/' in path: return {'sha': 'a' * 40, 'commit': {'committer': {'date': '2026-01-01T00:00:00Z'}}}
             return {'default_branch': 'main'}
-        def download(url, folder, limit=0, zip_only=True):
+        def download(url, folder, limit=0, zip_only=True, allow_exe=False):
             p = Path(folder) / 'dl.partial'; p.write_bytes(self.blobs[url]); return p
         for target, name, fake in ((gm, 'api', api), (mm, 'download', download)):
             x = patch.object(target, name, fake); x.start(); self.addCleanup(x.stop)

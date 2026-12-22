@@ -8,7 +8,8 @@ ghDialog.innerHTML=`<h2 id="ghTitle">Add a mod from GitHub or GTAHub</h2><p>Mods
 document.body.append(ghDialog);
 let ghInfo=null,ghMod=null,ghChecking=false,ghPresetName='',ghPresetSource='';
 const ghDate=s=>{const t=Date.parse(s);return isNaN(t)?'':new Date(t).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'})};
-function ghOpen(mod=null,presetUrl='',presetName='',presetSource=''){
+function ghOpen(mod=null,presetUrl='',presetName='',presetSource='',onAdded=null){
+ window._onGhAdded=onAdded;
  ghMod=mod;ghInfo=null;ghPresetName=presetName||'';ghPresetSource=presetSource||'';
  $('#ghTitle').textContent=mod?'Choose version · '+mod.name:'Add a mod from GitHub or GTAHub';
  $('#ghAdd').textContent=mod?'Use this version':'Add to library';$('#ghAdd').disabled=true;$('#ghResult').innerHTML='';
@@ -81,13 +82,14 @@ function ghDetail(m){
 async function ghAutoCheck(){const mods=checkableMods();if(ghChecking||busy||!mods.length||mods.every(m=>Date.now()-Date.parse(m.latest?.checked||0)<6*3600e3))return;ghChecking=true;
  try{const r=await fetch('/api/mod-check',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:'{}'});const d=await r.json();if(r.ok&&!busy){state=d;if(page==='mods'&&document.activeElement?.id!=='librarySearch')renderLibrary()}}catch(e){}finally{setTimeout(()=>ghChecking=false,60000)}}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
- if(b.id==='addGithub')ghOpen();
+ if(b.id==='addGithub')ghOpen(null,'','','',browseImportTarget());
  if(b.dataset.ghchoose)ghOpen(state.packages.find(m=>m.id===b.dataset.ghchoose));
  if(b.dataset.ghconnect)ghOpen(state.packages.find(m=>m.id===b.dataset.ghconnect),b.dataset.ghurl||'');
- if(b.dataset.ghbrowse)ghOpen(null,b.dataset.ghbrowse,detailPage?.name||'',detailPage?.url||'');
+ if(b.dataset.ghbrowse)ghOpen(null,b.dataset.ghbrowse,detailPage?.name||'',detailPage?.url||'',browseImportTarget());
  if(b.dataset.ghquick){
+  const target=browseImportTarget();
   const ok=await ghPost('mod-github-add',{url:b.dataset.ghquick,name:detailPage?.name||'',source:detailPage?.url||''},'Installing from GitHub…');
-  if(ok){page='mods';librarySelected=state.added||null;render()}
+  if(ok&&target)await target(state.added);else if(ok){page='mods';librarySelected=state.added||null;render()}
  }
  if('modcheck' in b.dataset){
   const only=b.dataset.modcheck||'';

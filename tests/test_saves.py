@@ -1,5 +1,6 @@
 import importlib.util, json, os, shutil, struct, sys, tempfile, unittest, zipfile
 from pathlib import Path
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location('hub_saves', Path(__file__).resolve().parent.parent/'server.py')
 hub = importlib.util.module_from_spec(spec); sys.modules['hub_saves'] = hub; spec.loader.exec_module(hub)
@@ -189,7 +190,11 @@ class DirectPlayTests(unittest.TestCase):
             'launch': {'console': 'series-x', 'resolution': '2560x1440', 'skipIntro': True, 'prepareMode': 'full', 'dlssPreset': 'K', 'rt': 'hardware',
                        'lazyPipelines': False, 'perfOverlay': True, 'dsHaptics': False}, 'theme': {'preset': 'ember'}}))
         self.assertIsNone(sm.direct_command({'exe': str(vl)}))
-        argv, cwd, env, log = sm.direct_command({'exe': str(vl), 'settingsFiles': [str(cfg)]})
+        profile = {'exe': str(vl), 'settingsFiles': [str(cfg)]}
+        with patch.object(sm,'_vodka_flags',return_value=set()):
+            self.assertNotIn('--prepare-mode',sm.direct_command(profile)[0])
+        with patch.object(sm,'_vodka_flags',return_value={'--prepare-mode'}):
+            argv, cwd, env, log = sm.direct_command(profile)
         self.assertEqual(argv, [str(eng), 'run', str(title), '--execute', '--console', 'series-x', '--prepare-mode', 'full', '--', '-skipToIIS'])
         self.assertEqual((env['LARP_DATA_DIR'], env['LARP_RESOLUTION'], env['LARP_DLSS_PRESET'], env['LARP_PERF_OVERLAY'], env['LARP_LAZY_PIPELINES']), ('D', '2560x1440', 'k', '1', '0'))
         self.assertEqual(env['LARP_DLSS_PATH'], str(self.root/'vodka/dlss'))

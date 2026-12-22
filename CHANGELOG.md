@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.0
+
+- Create a loadout in Browse Mods, add packages, and review the destination launcher and required components before applying.
+- Choose a compatible copy when a list mixes VISE-only and ViceHook-only mods. Keep the original list intact.
+- Check installed files from Home. Repair from verified library copies, choose another GitHub or GTAHub release, import a ZIP, or remove a mod from the list.
+- Restore the VISE compatibility bridge when the library contains a matching core. Recognize Apple Music VI's bundled AppleRadio.dll without requesting standalone VI Radio.
+- Protect edited settings and existing files when switching launchers. Warn about shared folders, stale previews, and missing requirements before play.
+
+Close the game and Vicehub before upgrading. Keep your existing data folder. File checks cannot confirm in-game behavior.
+
 ## 2.6.3
 
 - **Preserve Active Framework Loader on Loadout Apply (`mod_profiles.py`)**: Fixed `apply_loadout()` uninstalling the active framework loader (`VISE` or `ViceHook`) when applying a loadout on the same framework (`framework_changed == False`) that does not explicitly list the loader package. The active loader is now kept intact whenever `target_fw` is `'any'` or matches the loader's framework.

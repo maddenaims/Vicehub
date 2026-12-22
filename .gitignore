@@ -34,3 +34,6 @@ clips-staging/
 # Standalone build outputs & bundled runtime
 /dist/
 /python/
+
+# Local PowerShell module cache
+/Microsoft/Windows/PowerShell/ModuleAnalysisCache

@@ -140,7 +140,9 @@ class ModCompatTests(unittest.TestCase):
         self.assertFalse((mods_conf / 'ViceHook.dll').exists())
 
         res = mod_manager.switch_framework(server, p_conf['id'], 'vicehook')
-        self.assertEqual(res['framework']['framework'], 'none')
+        self.assertEqual(res['framework']['framework'], 'vicehook')
+        self.assertTrue((mods_conf / 'ViceHook.dll').is_file())
+        self.assertFalse(res['missingLoader'])
         self.assertFalse((pdir_conf / 'vise_core.dll').exists())
         self.assertFalse((pdir_conf / 'xinput1_4.dll').exists())
 
@@ -185,8 +187,8 @@ class ModCompatTests(unittest.TestCase):
         a_targets = {e['relative']: Path(e['target']) for e in a_entries}
         self.assertEqual(a_targets['AppleMusicVI.asi'], bin_dir / 'plugins' / 'AppleMusicVI.asi')
         self.assertEqual(a_targets['AppleMusicVI/AppleRadio.dll'], bin_dir / 'plugins' / 'AppleMusicVI' / 'AppleRadio.dll')
-        self.assertEqual(a_targets['scripts/spotify_phone/icon.png'], bin_dir / 'scripts' / 'spotify_phone' / 'icon.png')
-        self.assertEqual(a_targets['README.md'], (pdir / 'mods') / 'README.md')
+        self.assertEqual(a_targets['scripts/spotify_phone/icon.png'], bin_dir / 'plugins' / 'scripts' / 'spotify_phone' / 'icon.png')
+        self.assertNotIn('README.md', a_targets)  # Generic docs stay in the retained package.
 
 
 if __name__ == '__main__':

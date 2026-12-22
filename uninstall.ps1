@@ -13,7 +13,7 @@ foreach ($folder in 'Programs', 'Desktop') {
 }
 $names = 'server.py', 'app_update.py', 'VERSION', 'CHANGELOG.md', 'update.js', 'settings_manager.py', 'mod_manager.py', 'mod_profiles.py', 'diagnostics.py', 'playtime.py', 'backup_manager.py', 'image_inpaint.py', 'github_mods.py', 'save_manager.py', 'session_sync.py', 'recordings.py', 'clips.py', 'projects.py', 'customize.py', 'site_browser.py', 'discovery.py', 'fastermp.py', 'launcher_updates.py', 'launcher_installer.py',
     'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'timeline.js', 'image_editor.js', 'customize.js', 'fastermp.js', 'launcher_updates.js', 'diagnostics.js', 'command_palette.js',
-    'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'README.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
+    'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'README.md', 'MOD-LOADOUTS.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md',
     'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'desktop-error.log', 'desktop-server-error.log', 'python-path.txt',
     'webview2', 'fonts', 'default-art', 'python', '__pycache__', 'uninstall.ps1'
 if ($RemoveData) { $names += 'data' }

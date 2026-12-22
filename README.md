@@ -2,7 +2,7 @@
 
 A Windows desktop launcher to organize Xbox compatibility layers, saves, mods, settings, and gameplay recordings in one place.
 
-Vicehub does not include or download any games, compatibility layers, or mods. It organizes what you already have installed on your PC.
+Vicehub does not include or download games. You can import mods and install supported launchers separately.
 
 ## Features
 
@@ -54,6 +54,12 @@ You can add any other `.exe`, `.cmd` or `.bat` compatibility layer launcher and 
 - **Recording automation is off by default.** The Recordings page has options to move each new OBS recording into a folder per setup, open OBS and CapFrameX on launch, and start FPS captures together with OBS. The last one moves CapFrameX's capture hotkey from F8 to Control+Shift+F8.
 - **The F8 message** expects F8 to be your recording hotkey in OBS. You can turn off the message, its sound, and the REC badge.
 - **Importing a save replaces that slot** in the target setup. Current saves are backed up in the hub first.
+
+## Mod loadouts
+
+Choose **New loadout** in **Browse Mods**, select a launcher, then use **Save & browse mods**. Add packages with the plus button and choose **Review & apply**. You can use the same list on another launcher from Home.
+
+See [Using mod loadouts](MOD-LOADOUTS.md) for dependency installation, file checks, and recovery.
 
 ## Mods from GitHub
 

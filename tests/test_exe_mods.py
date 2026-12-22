@@ -36,7 +36,8 @@ class ExeModTests(unittest.TestCase):
         mm._installer_sessions.clear()
         self.releases, self.blobs = [], {}
 
-        def api(path):
+        def api(path, host='github.com'):
+            self.assertEqual(host,'github.com')
             if 'releases' in path: return self.releases
             if '/commits/' in path: return {'sha': 'a' * 40, 'commit': {'committer': {'date': '2026-01-01T00:00:00Z'}}}
             return {'default_branch': 'main'}

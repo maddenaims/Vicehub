@@ -1,5 +1,5 @@
 """Retained ZIP/EXE packages, file ownership, reversible installs and website discovery."""
-import hashlib, io, json, os, re, shlex, shutil, subprocess, socket, ipaddress, tempfile, time, urllib.request, urllib.parse, uuid, zipfile
+import filecmp, hashlib, io, json, os, re, shlex, shutil, subprocess, socket, ipaddress, tempfile, time, urllib.request, urllib.parse, uuid, zipfile
 MAX_ZIP=16*1024**3          # largest mod archive the hub accepts (16 GB)
 MAX_UNPACKED=64*1024**3     # largest unpacked size (64 GB)
 MAX_FILES=200000
@@ -161,7 +161,7 @@ def _has_stash_files(profile,framework):
     d=framework_stash_dir(profile,framework)
     if not d or not d.is_dir():return False
     try:
-        return any(True for _ in d.iterdir())
+        return bool(_find_file_ci(d,'vise_core.dll' if framework=='vise' else 'ViceHook.dll'))
     except OSError:
         return False
 
@@ -174,14 +174,12 @@ def detect_framework(profile):
     for d in (bin_dir,root):
         if d and all(str(d).casefold()!=str(x).casefold() for x in vise_dirs):
             vise_dirs.append(d)
-    vise_core=None;vise_ini=None;vise_menu=None
+    vise_core=None
     for d in vise_dirs:
         vise_core=vise_core or _find_file_ci(d,'vise_core.dll')
-        vise_ini=vise_ini or _find_file_ci(d,'vise.ini')
-        vise_menu=vise_menu or _find_file_ci(d/'plugins','vise-menu.asi')
     if not vise_core:
         vise_core=_find_file_ci(mods_dir,'vise_core.dll')
-    has_vise=bool(vise_core or vise_ini or vise_menu)
+    has_vise=bool(vise_core)
     vh_dll=_find_file_ci(mods_dir,'ViceHook.dll')
     if not vh_dll and root and (not mods_dir or (root/'mods').resolve()!=mods_dir.resolve()):
         vh_dll=_find_file_ci(root/'mods','ViceHook.dll')
@@ -282,7 +280,9 @@ def check_compatibility(data,profile,assumed_framework=None):
     compat=list(comp.get('compat') or ['any'])
     is_loader=bool(comp.get('isLoader'))
     loader_fw=comp.get('loaderFramework') or ''
-    bundles_vh=bool(comp.get('bundlesViceHook'))
+    # Legacy manifests can predate bundled-loader detection.
+    bundles_vh=not is_loader and (bool(comp.get('bundlesViceHook')) or
+        any(Path(f).name.lower()=='vicehook.dll' for f in data.get('files',[])))
     lf=assumed_framework if assumed_framework in ('vicehook','vise','none') else fw['framework']
     if assumed_framework in ('vicehook','vise','none'):
         fw=dict(fw,framework=lf,label={'vicehook':'ViceHook','vise':'VISE','none':'No framework'}[lf])
@@ -332,6 +332,9 @@ def detect_dependencies(files,content_dir=None,name='',source='',kind='',compat=
     if has_luau:deps.append('viceluau')
     if has_lua:deps.append('vicelua')
     is_viradio_pkg=bool(base_set & {'vi_radio.asi','viradio.asi','vi_radio.dll'}) or ('vi_radio' in name_l and 'apple' not in name_l)
+    # Apple Music VI ships its own radio implementation and explicitly excludes standalone vi_radio.
+    if 'applemusicvi.asi' in base_set and 'appleradio.dll' in base_set:
+        return deps
     needs_viradio=False
     if not is_viradio_pkg:
         if any(b in ('applemusicvi.asi','appleradio.dll') for b in base_set):
@@ -348,7 +351,7 @@ def detect_dependencies(files,content_dir=None,name='',source='',kind='',compat=
                         if any(m in raw for m in _VI_RADIO_MARKERS):
                             needs_viradio=True;break
                     except OSError:pass
-                elif base.endswith(('.ini','.json','.toml','.txt','.md')) and fp.stat().st_size<256*1024:
+                elif base.endswith(('.ini','.json','.toml')) and fp.stat().st_size<256*1024:
                     try:
                         txt=fp.read_text(encoding='utf-8',errors='ignore').lower()
                         if 'vi_radio' in txt or 'viradio' in txt:
@@ -362,28 +365,71 @@ def _has_launcher_file(profile,filenames):
     exe=profile.get('exe') or ''
     root=Path(exe).parent if exe else None
     mods_dir=Path(profile['mods']) if profile.get('mods') else (root/'mods' if root else None)
-    search_dirs=[d for d in (mods_dir,root/'plugins' if root else None,root/'mods' if root else None,root) if d]
+    runner=runner_bin_dir(profile)
+    fw=detect_framework(profile)['framework']
+    search_dirs=[runner/'plugins'] if fw=='vise' and runner else [mods_dir] if fw=='vicehook' else []
     for d in search_dirs:
         for fn in filenames:
             if _find_file_ci(d,fn):return True
     return False
 
+def provides(item, dep):
+    if item.get('kind')=='installer': return False
+    names={Path(f).name.lower() for f in item.get('files', [])}
+    if dep in ('vise','vicehook'):
+        return (item.get('compatibility') or {}).get('loaderFramework')==dep and KNOWN_DEPENDENCIES[dep]['files'][0] in names
+    return bool(names.intersection(KNOWN_DEPENDENCIES[dep]['files']))
+
 def _find_dep_in_library(h,dep_id):
-    spec=KNOWN_DEPENDENCIES.get(dep_id)
-    if not spec:return None
-    want_files=set(spec['files'])
-    want_repo=(spec.get('repo') or '').lower()
-    for item in listing(h):
-        comp=item.get('compatibility') or {}
-        if dep_id in ('vicehook','vise') and comp.get('isLoader') and comp.get('loaderFramework')==dep_id:
-            return item
-        gh_repo=((item.get('github') or {}).get('repo') or '').lower()
-        if want_repo and gh_repo==want_repo:
-            return item
-        item_bases={str(f).replace('\\','/').rsplit('/',1)[-1].lower() for f in (item.get('files') or [])}
-        if want_files & item_bases:
-            return item
-    return None
+    return next((item for item in listing(h) if provides(item,dep_id)),None)
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
+
+_journal=ContextVar('loadout_changes',default=None)
+
+def remember(path):
+    journal=_journal.get()
+    if journal is None: return
+    folder, originals=journal
+    path=Path(path)
+    if path in originals: return
+    if any(x.is_symlink() or x.is_junction() for x in (path,*path.parents)):
+        raise ValueError('Linked path in loadout: '+str(path))
+    saved=folder/str(len(originals))
+    if path.exists(): shutil.copy2(path,saved)
+    originals[path]=saved
+
+@contextmanager
+def reversible_switch(h):
+    if _journal.get() is not None:
+        yield
+        return
+    folder=Path(tempfile.mkdtemp(dir=h.DATA,prefix='switch-'))
+    originals={}
+    state=deepcopy(h.state)
+    token=_journal.set((folder, originals))
+    errors=[]
+    try:
+        yield
+    except Exception as exc:
+        h.state.clear()
+        h.state.update(state)
+        for path,saved in reversed(originals.items()):
+            try:
+                if saved.exists():
+                    path.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copy2(saved,path)
+                else: path.unlink(missing_ok=True)
+            except OSError as err: errors.append(str(err))
+        if errors:
+            (folder/'paths.json').write_text(json.dumps({v.name:str(k) for k,v in originals.items()}))
+            raise ValueError(f'{exc}. Recovery incomplete. Copies in {folder}: {errors[0]}') from exc
+        raise
+    finally:
+        _journal.reset(token)
+        if not errors: shutil.rmtree(folder,ignore_errors=True)
 
 def _dep_repo_url(repo):
     return urllib.parse.urlunparse(('https','github.com','/'+repo,'','','')) if repo else ''
@@ -445,48 +491,106 @@ def check_dependencies(h,data,profile):
                 add_missing('vi_radio','Requires the vi_radio framework so custom radio stations can register in-game.')
     return dict(ok=len(missing)==0,launcherFramework=lf,missing=missing,satisfied=satisfied)
 
-def install_dependency(h,args):
-    """One-click install a missing prerequisite from launcher stash, local Mod Library, or GitHub."""
-    dep_id=str(args.get('dep') or '').strip().lower()
-    profile_id=str(args.get('profile') or '').strip()
-    pkg_id=str(args.get('packageId') or '').strip()
-    if dep_id not in KNOWN_DEPENDENCIES:
-        raise ValueError('Unknown dependency: '+dep_id)
-    p=next((x for x in h.state['profiles'] if x['id']==profile_id),None)
-    if not p:raise ValueError('Launcher not found.')
-    spec=KNOWN_DEPENDENCIES[dep_id]
-    if dep_id in ('vise','vicehook'):
-        cur_fw=detect_framework(p)['framework']
-        if cur_fw==dep_id:
-            return dict(ok=True,dep=dep_id,name=spec['name'],source='active',packageId='',launcher=p['name'])
-        if _has_stash_files(p,dep_id):
-            swap_launcher_framework(h,p,dep_id)
-            h.event(f"Enabled {spec['name']} on {p['name']} (restored from launcher stash)")
-            return dict(ok=True,dep=dep_id,name=spec['name'],source='stash',packageId='',launcher=p['name'])
-        other='vicehook' if dep_id=='vise' else 'vise'
-        if cur_fw in (other,'conflict'):
-            stash_framework_in_launcher(p,other)
-    lib=None
-    if pkg_id:
-        try:_,lib=package(h,pkg_id)
-        except ValueError:lib=None
-    if not lib:
-        lib=_find_dep_in_library(h,dep_id)
-    if lib:
-        if not any(i['profile']==profile_id for i in lib.get('installations') or []):
-            install(h,{'mod':lib['id'],'profile':profile_id,'mode':spec.get('installMode','mods'),'allowOverrides':True})
-        elif dep_id in ('vise','vicehook') and detect_framework(p)['framework']!=dep_id:
-            install(h,{'mod':lib['id'],'profile':profile_id,'mode':spec.get('installMode','mods'),'allowOverrides':True})
-        return dict(ok=True,dep=dep_id,name=spec['name'],source='library',packageId=lib['id'],launcher=p['name'])
-    repo=spec.get('repo')
-    if not repo:
-        raise ValueError(f'{spec["name"]} is not in your library and has no automatic GitHub source.')
+def validate_launcher(h,p):
+    """Never move a second launcher's loader or write through stale profile paths."""
+    runner=runner_bin_dir(p)
+    if not runner or not runner.is_dir():
+        raise ValueError('Launcher folder is missing. Edit '+p['name']+' on Home and locate the launcher.')
+    mods=Path(p['mods']).resolve() if p.get('mods') else None
+    for other in h.state['profiles']:
+        if other['id']==p['id']: continue
+        if ((other.get('exe') and runner_bin_dir(other).resolve()==runner.resolve()) or
+                (mods and other.get('mods') and Path(other['mods']).resolve()==mods)):
+            raise ValueError(p['name']+' shares launcher or mod files with '+other['name']+
+                             '. Set separate folders on Home before changing mods.')
+    roots=[Path(p['exe']).parent.resolve()]
+    if mods: roots.append(mods)
+    for pkg in listing(h):
+        if pkg.get('kind')=='installer': continue
+        for ins in pkg['installations']:
+            if ins['profile']!=p['id']: continue
+            for f in ins['files']:
+                path=Path(f['target'])
+                if not any(path.is_relative_to(base) for base in roots):
+                    raise ValueError(pkg['name']+' still points to '+str(path.parent)+
+                                     '. Restore the previous launcher paths before removing or moving it.')
+
+
+def dependency_present(profile, key):
+    info = detect_framework(profile)
+    if key in ('vise','vicehook'):
+        return info['framework']==key
+    if key=='vicelua':
+        return info['framework']=='vicehook' and info['hasViceLua']
+    if key=='viceluau':
+        return info['framework']=='vise' or (info['framework']=='vicehook' and info['hasViceLuau'])
+    return _has_launcher_file(profile,KNOWN_DEPENDENCIES[key]['files'])
+
+
+class DependencyError(ValueError):
+    def __init__(self,key,reason,required_by=None):
+        spec=KNOWN_DEPENDENCIES[key]
+        self.detail=dict(id=key,name=spec['name'],repo=spec.get('repo',''),requiredBy=required_by or [])
+        names=', '.join(x['name'] for x in self.detail['requiredBy'])
+        super().__init__((names+' needs ' if names else '')+spec['name']+' ('+(spec.get('repo') or 'no source')+'): '+str(reason))
+
+
+def fetch_dependency(h,key,required_by=None):
     import github_mods
-    report,added=github_mods.add(h,{'url':repo,'name':spec['name']})
-    if not added:
-        raise ValueError(f'Could not download {spec["name"]} from GitHub.')
-    install(h,{'mod':added,'profile':profile_id,'mode':spec.get('installMode','mods'),'allowOverrides':True})
-    return dict(ok=True,dep=dep_id,name=spec['name'],source='github',packageId=added,launcher=p['name'])
+    spec=KNOWN_DEPENDENCIES[key]
+    try:
+        if not spec.get('repo'): raise ValueError('No repository configured.')
+        _,mid=github_mods.add(h,dict(url=spec['repo'],name=spec['name']))
+        pkg=package(h,mid)[1]
+        if not provides(pkg,key):
+            raise ValueError('Release does not contain '+spec['files'][0]+'. Choose another release or import the ZIP.')
+        return pkg
+    except Exception as exc:
+        raise DependencyError(key,exc,required_by) from exc
+
+
+def install_dependency(h,args):
+    """Resolve the requested component before changing any launcher files."""
+    key=str(args.get('dep') or '').strip().lower()
+    if key not in KNOWN_DEPENDENCIES:
+        raise ValueError('Unknown dependency: '+key)
+    pid=args.get('profile')
+    p=next((x for x in h.state['profiles'] if x['id']==pid),None)
+    if not p: raise ValueError('Launcher not found.')
+    validate_launcher(h,p)
+    spec=KNOWN_DEPENDENCIES[key]
+    result=dict(ok=True,dep=key,name=spec['name'],source='active',packageId='',launcher=p['name'])
+    if dependency_present(p,key): return result
+    loader=key in ('vise','vicehook')
+    from_stash=loader and _has_stash_files(p,key)
+    if from_stash:
+        result['source']='stash'
+    else:
+        mid=args.get('packageId')
+        pkg=package(h,mid)[1] if mid else _find_dep_in_library(h,key)
+        if pkg:
+            result['source']='library'
+        else:
+            owner=package(h,args['requiredBy'])[1] if args.get('requiredBy') else None
+            required=[dict(mod=owner['id'],name=owner['name'])] if owner else []
+            pkg=fetch_dependency(h,key,required)
+            result['source']='github'
+        if not provides(pkg,key):
+            raise ValueError('Selected package does not supply '+spec['name']+'. Import the correct ZIP in Mod Library.')
+        result['packageId']=pkg['id']
+    if hasattr(h,'save_manager') and h.save_manager.running_game().get('running'):
+        raise ValueError('Close the game before installing dependencies.')
+    with reversible_switch(h):
+        if loader: swap_launcher_framework(h,p,key)
+        if not from_stash:
+            if any(i['profile']==pid for i in pkg['installations']):
+                raise ValueError('This component is already tracked. Reapply its loadout to repair missing files.')
+            install(h,dict(mod=pkg['id'],profile=pid,mode=spec['installMode']))
+        if not dependency_present(p,key):
+            raise ValueError('Could not verify '+spec['name']+'. Check the ZIP folder layout. Launcher changes reverted.')
+        h.event('Enabled '+spec['name']+' on '+p['name'])
+    return result
+
 
 def _backup_and_remove(h,path):
     p=Path(path)
@@ -501,11 +605,20 @@ def _backup_and_remove(h,path):
 def _move_path_safe(src,dest):
     src=Path(src);dest=Path(dest)
     if not src.exists() or src.is_symlink() or src.is_junction():return False
-    if any(x.is_symlink() or x.is_junction() for x in dest.parents):return False
+    if any(x.is_symlink() or x.is_junction() for x in (dest,*dest.parents,*src.parents)):raise ValueError('Linked framework path: '+str(dest))
     dest.parent.mkdir(parents=True,exist_ok=True)
-    if dest.exists():
-        if dest.is_dir() and not dest.is_symlink():shutil.rmtree(dest)
-        else:dest.unlink(missing_ok=True)
+    if src.is_dir():
+        for child in list(src.iterdir()):
+            if not _move_path_safe(child,dest/child.name):
+                raise ValueError('Cannot safely move '+str(child))
+        try: src.rmdir()
+        except OSError: pass
+        return True
+    if dest.exists() and (not dest.is_file() or not filecmp.cmp(src,dest,shallow=False)):
+        raise ValueError('Framework files differ. Move one copy aside first: '+str(dest))
+    remember(src)
+    remember(dest)
+    if dest.exists(): dest.unlink()
     shutil.move(str(src),str(dest))
     return True
 
@@ -530,12 +643,16 @@ def stash_framework_in_launcher(profile,framework):
                     moved.append(fp.name)
     else:
         vise_dirs=[]
-        for d in (bin_dir,root):
+        for d in (bin_dir,root,mods_dir):
             if d and d.is_dir() and all(str(d.resolve()).casefold()!=str(x.resolve()).casefold() for x in vise_dirs):
                 vise_dirs.append(d)
         for d in vise_dirs:
             has_vise_core=bool(_find_file_ci(d,'vise_core.dll') or _find_file_ci(d,'vise.ini'))
-            for fn in ('vise_core.dll','vise.ini','ViceHook.ini'):
+            if not has_vise_core: continue
+            files=['vise_core.dll','vise.ini','ViceHook.ini']
+            if _find_file_ci(d,'vise_core.dll') and d!=mods_dir:
+                files.append('ViceHook.dll')
+            for fn in files:
                 fp=_find_file_ci(d,fn)
                 if fp and _move_path_safe(fp,stash_dir/fp.name):
                     moved.append(fp.name)
@@ -592,8 +709,8 @@ def restore_framework_from_launcher(profile,framework):
                 except OSError:pass
         try:stash_dir.rmdir()
         except OSError:pass
-    except OSError:
-        pass
+    except OSError as exc:
+        raise ValueError('Could not restore loader files: '+str(exc)) from exc
     return restored
 
 def swap_launcher_framework(h,profile,target):
@@ -916,6 +1033,7 @@ def import_package(h,raw,name,filename='',source=''):
     raise ValueError('Unsupported mod file. Import a ZIP archive or a Windows EXE installer.')
 
 def save(root,data):
+    remember(root/'package.json')
     temp=root/'package.json.tmp';temp.write_text(json.dumps(data,indent=2),encoding='utf-8');temp.replace(root/'package.json')
 
 def exclude_managed(h,profile,entries):
@@ -927,20 +1045,53 @@ def exclude_managed(h,profile,entries):
     if 'conflicts' in h.state:
         h.state['conflicts']=[c for c in h.state['conflicts'] if not(c['profile']==profile['id'] and c['file'] in excluded)]
 
-def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=None,allow_overrides=False):
+def automatic_prefix(files):
+    """Recognize a bundled mods folder, a runner bin layout or one ZIP wrapper."""
+    if not files: return ''
+    for rel in files:
+        parts=rel.split('/')
+        low=[x.lower() for x in parts]
+        if not low[-1].endswith(('.asi','.luau','.vmod','.lua')): continue
+        if len(parts)>=3 and low[-3:-1] in (['bin','plugins'],['bin','scripts']):
+            return '/'.join(parts[:-2])
+        if len(parts) in (2,3) and low[-2]=='mods':
+            return '/'.join(parts[:-1])
+    first=files[0].split('/')[0]
+    if first.lower() in ('scripts','plugins','mods','bin'): return ''
+    if all(f.startswith(first+'/') for f in files) and any(
+            len(f.split('/'))==2 and f.lower().endswith('.asi') for f in files):
+        return first
+    return ''
+
+
+def package_document(path):
+    return '/' not in path and Path(path).stem.casefold() in {
+        'readme','license','licence','changelog','credits','install','notice'
+    } and Path(path).suffix.lower() in ('','.md','.txt','.html')
+
+
+def vise_plugin_path(low, parts, asi_stems):
+    # AppleMusicVI resolves phone assets relative to its ASI even under VISE.
+    return (low.endswith('.asi') or (len(parts)>1 and parts[0] in asi_stems)
+            or (len(parts)==1 and Path(low).stem in asi_stems and Path(low).suffix in ('.ini','.toml','.cfg','.json'))
+            or (parts[0]=='plugins' and len(parts)>1)
+            or ('applemusicvi' in asi_stems and low.startswith('scripts/spotify_phone/')))
+
+def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=None,allow_overrides=False,assumed_framework=None):
     """Plan installation with ViceHook/VISE compatibility checks, bundled ViceHook.dll stripping, and VISE routing."""
     root,data=package(h,pid)
     if data.get('kind')=='installer':raise ValueError('This mod is an EXE installer. Use Run installer instead.')
     comp=ensure_package_compatibility(root,data)
     p=next(p for p in h.state['profiles'] if p['id']==profile)
     if mode not in ('mods','root'):raise ValueError('Choose a destination.')
-    compat_info=check_compatibility(data,p)
+    compat_info=check_compatibility(data,p,assumed_framework)
     if not compat_info['compatible']:
         raise ValueError(compat_info['reason'])
     launcher_root=h.directory(str(Path(p['exe']).parent)) if p.get('exe') else None
     bin_path=runner_bin_dir(p)
     launcher_bin=h.directory(str(bin_path)) if bin_path else launcher_root
     is_vise_loader=bool(comp.get('isLoader') and comp.get('loaderFramework')=='vise')
+    if is_vise_loader: mode='root'
     target=h.directory(p['mods']) if mode=='mods' else (launcher_bin if is_vise_loader else launcher_root)
     if target is None:raise ValueError('Choose a destination.')
     prefix=prefix.replace('\\','/').strip('/')
@@ -955,6 +1106,14 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
                 if all(r.startswith(cand+'/') for r in raw_files):
                     prefix=cand
                     break
+    if not prefix and comp.get('loaderFramework')=='vicehook':
+        for rel in raw_files:
+            if Path(rel).name.lower()=='vicehook.dll' and '/' in rel:
+                wrapper=rel.rsplit('/',1)[0]
+                if all(r.startswith(wrapper+'/') for r in raw_files): prefix=wrapper
+                break
+    if not prefix and mode=='mods' and not comp.get('isLoader'):
+        prefix=automatic_prefix(raw_files)
     # Pre-scan mapped paths so VISE companion folders next to .asi plugins route together
     mapped_pairs=[]
     skipped=[]
@@ -966,6 +1125,12 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
             skipped.append(dict(source=rel,relative=mapped,reason='Bundled ViceHook.dll skipped to protect launcher framework'))
             continue
         mapped_pairs.append((rel,mapped))
+    if mode=='mods' and not comp.get('isLoader') and any(
+            mapped.lower().endswith(('.asi','.dll','.lua','.luau','.vmod')) for _,mapped in mapped_pairs):
+        # Generic top-level documentation belongs to the stored ZIP, never to a shared mod path.
+        skipped.extend(dict(source=rel,relative=mapped,reason='Documentation kept in library')
+                       for rel,mapped in mapped_pairs if package_document(mapped))
+        mapped_pairs=[(rel,mapped) for rel,mapped in mapped_pairs if not package_document(mapped)]
     vise_route=bool(mode=='mods' and compat_info.get('routeMode')=='vise' and launcher_bin)
     asi_stems={Path(m.rsplit('/',1)[-1]).stem.lower() for _,m in mapped_pairs if m.lower().endswith('.asi')}
     result=[];seen=set()
@@ -975,12 +1140,12 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
             if ins['id']==replacing:continue
             for f in ins['files']:
                 if f.get('overriddenBy'):continue
-                owned[str(Path(f['target']).resolve()).casefold()]=dict(mod=item['id'],name=item['name'])
+                owned[str(Path(f['target']).resolve()).casefold()]=dict(mod=item['id'],name=item['name'],profile=ins['profile'])
     for rel,mapped in mapped_pairs:
         dest_base=target;dest_rel=mapped;routed='mods' if mode=='mods' else 'root'
         if vise_route:
             low=mapped.lower();parts=low.split('/')
-            if low.endswith('.asi') or (len(parts)>1 and parts[0] in asi_stems) or (parts[0]=='plugins' and len(parts)>1):
+            if vise_plugin_path(low,parts,asi_stems):
                 dest_base=launcher_bin/'plugins';routed='plugins'
                 if parts[0]=='plugins' and len(parts)>1:dest_rel='/'.join(mapped.split('/')[1:])
             elif low.endswith(('.luau','.vmod')):
@@ -996,6 +1161,7 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
         if key in seen:raise ValueError('Duplicate destination path.')
         seen.add(key)
         conflict_owner=owned.get(key)
+        if conflict_owner and conflict_owner['profile']!=profile:raise ValueError('Another launcher owns '+mapped+'. Choose separate launcher and mods folders.')
         if conflict_owner and not allow_overrides:
             raise ValueError('Another hub-managed mod already owns '+mapped+'. Remove it first or allow file overrides.')
         if path.exists() and not path.is_file():raise ValueError('A directory occupies '+mapped)
@@ -1025,7 +1191,9 @@ def install(h,args):
             if dest.exists():shutil.copy2(dest,old)
             record=dict(target=str(dest),previous=str(old) if old.exists() else None,relative=e['relative'])
             if e.get('conflictOwner'):
+                record['previousOwner']=e['conflictOwner']['mod']
                 overridden_keys.add(str(dest.resolve()).casefold())
+            remember(dest)
             done.append(record)
             h.backup_copy(root/'content'/e['source'],dest)
             record['hash']=h.digest(dest)
@@ -1051,6 +1219,38 @@ def install(h,args):
             else:dest.unlink(missing_ok=True)
         raise
 
+def _unlink_override(h,profile,mid,record):
+    """Splice out an inactive file without resurrecting it when the owner is removed."""
+    path=Path(record['target'])
+    owner_id=record['overriddenBy']
+    owner_root,owner=package(h,owner_id)
+    top=next((f for ins in owner['installations'] if ins['profile']==profile
+              for f in ins['files'] if Path(f['target'])==path),None)
+    if top is None: raise ValueError('Missing owner for '+str(path))
+    previous=top.get('previous')
+    # Older records may have had their winner manually reassigned.
+    linked=top.get('previousOwner')==mid or (not top.get('previousOwner') and previous
+            and Path(previous).is_file() and h.digest(Path(previous))==record.get('hash'))
+    if linked:
+        prior=record.get('previous')
+        if prior:
+            dest=owner_root/'recovery'/uuid.uuid4().hex/'previous'
+            dest.parent.mkdir(parents=True)
+            shutil.copy2(prior,dest)
+            prior=str(dest)
+        top.update(previous=prior,previousOwner=record.get('previousOwner'))
+        save(owner_root,owner)
+    for item in listing(h):
+        changed=False
+        for ins in item['installations']:
+            if ins['profile']!=profile: continue
+            for f in ins['files']:
+                if f.get('overriddenBy')==mid and Path(f['target'])==path:
+                    f['overriddenBy']=owner_id
+                    changed=True
+        if changed: save(library(h)/item['id'],item)
+
+
 def remove(h,args):
     root,data=package(h,args['mod'])
     ins=next((i for i in data['installations'] if i['profile']==args['profile']),None)
@@ -1064,15 +1264,18 @@ def remove(h,args):
         path=Path(rec['target'])
         if any(x.is_symlink() or x.is_junction() for x in [path,*path.parents]):raise ValueError('Destination became a link. Removal stopped.')
         if path.exists() and h.digest(path)!=rec['hash']:raise ValueError('Local edits found in '+rec['relative']+'. Back up or move that file before removing this mod.')
-    completed=[]
-    rollback=root/'removal-recovery'/uuid.uuid4().hex;rollback.mkdir(parents=True)
     restored_keys=set()
-    try:
+    with reversible_switch(h):
         for i,rec in enumerate(ins['files']):
-            if rec.get('overriddenBy'):continue
-            path=Path(rec['target']);current=rollback/str(i)
-            if path.exists():shutil.copy2(path,current)
-            completed.append((path,current))
+            if rec.get('overriddenBy'):
+                _unlink_override(h,args['profile'],data['id'],rec)
+                continue
+            path=Path(rec['target'])
+            remember(path)
+            if data.get('kind')=='installer' and path.is_file():
+                recovery=root/'removal-recovery'/ins['id']/str(i)
+                recovery.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(path,recovery)
             if rec['previous']:h.backup_copy(Path(rec['previous']),path)
             else:path.unlink(missing_ok=True)
             restored_keys.add(str(path.resolve()).casefold())
@@ -1096,11 +1299,6 @@ def remove(h,args):
         profile=next((p for p in h.state['profiles'] if p['id']==args['profile']),None)
         if profile:exclude_managed(h,profile,ins['files'])
         h.event('Removed '+data['name']+' from '+ins['launcher']+'; hub copy retained')
-    except Exception:
-        for path,old in reversed(completed):
-            if old.exists():h.backup_copy(old,path)
-            else:path.unlink(missing_ok=True)
-        raise
 
 def _snapshot_mods(h,mods_dir):
     snap={}
@@ -1316,13 +1514,22 @@ def downloads(url):
     return dict(downloads=found[:30])
 
 def action(h,name,args):
+    if name in ('mod-switch-framework','mod-fix-conflict','mod-remove'):
+        if hasattr(h,'save_manager') and h.save_manager.running_game().get('running'):
+            raise ValueError('Close the game before changing mods.')
+        p=next((x for x in h.state['profiles'] if x['id']==args.get('profile')),None)
+        if not p: raise ValueError('Launcher not found.')
+        if not args.get('untrackOnly'): validate_launcher(h,p)
+        with reversible_switch(h):
+            if name=='mod-remove': return remove(h,args)
+            if name=='mod-fix-conflict': return fix_framework_conflict(h,args['profile'])
+            return switch_framework(h,args['profile'],args['target'])
     if name=='mod-adopt':adopt(h,args)
-    elif name=='mod-install':install(h,args)
-    elif name=='mod-remove':remove(h,args)
+    elif name=='mod-install':
+        import mod_profiles
+        mod_profiles.install_single(h,args)
     elif name=='mod-delete':delete(h,args['mod'])
     elif name=='mod-set-compat':set_compatibility(h,args)
-    elif name=='mod-fix-conflict':fix_framework_conflict(h,args['profile'])
-    elif name=='mod-switch-framework':switch_framework(h,args['profile'],args['target'])
     elif name=='mod-download':
         url=args['url'];path=download(url,library(h),allow_exe=True)
         try:import_package(h,path,args.get('name','Downloaded mod'),Path(urllib.parse.urlsplit(url).path).name,args.get('source',url))

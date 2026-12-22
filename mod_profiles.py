@@ -1,5 +1,5 @@
 """Mod loadouts (profiles), file-level conflict inspector/resolution, and inline mod config editor."""
-import json, re, shutil, uuid
+import hashlib, json, re, shutil, uuid
 from pathlib import Path
 import mod_manager
 import settings_manager
@@ -97,7 +97,7 @@ def _pkg_by_source(pkgs):
     by_src = {}
     for m in pkgs.values():
         src = _norm_url(m.get('source', ''))
-        if src:
+        if src and m.get('kind')!='installer':
             by_src[src] = m
     return by_src
 
@@ -399,13 +399,7 @@ def _infer_loadout_framework(resolved_entries, pkgs, explicit_fw=''):
 def _find_hub_loader_pkg(pkgs, framework):
     if framework not in ('vise', 'vicehook'):
         return None
-    for pkg in pkgs.values():
-        if pkg.get('kind') == 'installer':
-            continue
-        comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
-        if comp.get('isLoader') and comp.get('loaderFramework') == framework:
-            return pkg
-    return None
+    return next((pkg for pkg in pkgs.values() if mod_manager.provides(pkg,framework)),None)
 
 
 def _fw_label(fw):
@@ -434,6 +428,126 @@ def _default_vanilla_fw(want, pkgs, stashed_fws):
     return 'vise'
 
 
+def _missing_vise_bridge(h,runner):
+    """Match the exact installed core, never a standalone ViceHook download."""
+    if not runner or not (runner/'vise_core.dll').is_file(): return None
+    if any((d/'ViceHook.dll').exists() for d in (runner,runner/'compat',runner/'plugins')):
+        return None
+    for pkg in mod_manager.listing(h):
+        if not mod_manager.provides(pkg,'vise'): continue
+        content=mod_manager.library(h)/pkg['id']/'content'
+        for rel in pkg['files']:
+            if Path(rel).name.lower()!='vise_core.dll': continue
+            core=content/mod_manager.safe_name(rel)
+            bridge=core.parent/'ViceHook.dll'
+            if not core.is_file() or not bridge.is_file(): continue
+            if h.digest(core)==h.digest(runner/'vise_core.dll'):
+                return bridge
+    return None
+
+
+def health(h, profile_id, quick=False):
+    p = _profile_by_id(h,profile_id)
+    info = mod_manager.detect_framework(p)
+    rows = []
+    repairs = []
+    owned = set()
+    for pkg,ins in _installed_zip_mods_for_profile(h,profile_id):
+        comp = pkg['compatibility']
+        if comp.get('isLoader') and comp['loaderFramework'] in info['stashedFrameworks']:
+            continue
+        issues = []
+        if _misplaced(pkg,ins,p,info['framework']):
+            issues.append('Wrong folder for this loader. Reapply the loadout to move the files.')
+        for f in ins['files']:
+            path = Path(f['target'])
+            owned.add(path)
+            if mod_manager.package_document(f.get('relative','')) and f.get('overriddenBy'): continue
+            if f.get('overriddenBy'):
+                issues.append('Overridden by another mod: '+path.name)
+            elif not path.is_file() or (not quick and not _is_config_file(path) and h.digest(path)!=f.get('hash')):
+                issues.append(('Modified: ' if path.is_file() else 'Missing: ')+f['relative'])
+                if not quick and not path.is_symlink() and not path.is_junction():
+                    root = mod_manager.library(h)/pkg['id']
+                    source = _repair_source(h,root,pkg,ins,f)
+                    if source:
+                        repairs.append(dict(mod=pkg['id'],installation=ins['id'],relative=f['relative'],
+                                            revision=h.digest(path) if path.is_file() else None))
+        compat = mod_manager.check_compatibility(pkg,p)
+        if not compat['compatible']: issues.append(compat['reason'])
+        deps = mod_manager.check_dependencies(h,pkg,p)
+        if deps['missing']: issues.append('Needs '+ ' or '.join(x['name'] for x in deps['missing']))
+        rows.append(dict(mod=pkg['id'],name=pkg['name'],issues=issues,missing=deps['missing']))
+    outside = []
+    runner = mod_manager.runner_bin_dir(p)
+    if info['framework']=='vise' and runner and (runner/'ViceHook.dll') not in owned:
+        bridge=_missing_vise_bridge(h,runner)
+        if bridge:
+            rows.append(dict(name='VISE compatibility bridge',issues=['Missing ViceHook.dll beside vise_core.dll. ViceHook plugins cannot load.']))
+            repairs.append(dict(bridge=True,relative='VISE compatibility bridge (ViceHook.dll)',revision=h.digest(bridge)))
+    folders = [Path(p['mods'])] if p.get('mods') else []
+    if runner: folders.extend([runner/'scripts',runner/'plugins'])
+    for folder in set(folders) if not quick else ():
+        if folder.is_dir() and not folder.is_junction() and not folder.is_symlink():
+            outside.extend(x.name for x in folder.iterdir() if x.is_file() and x not in owned
+                           and x.suffix.lower() in ('.asi','.lua','.luau','.vmod','.dll'))
+    return dict(rows=rows, repairs=repairs, external=sorted(set(outside)), framework=info)
+
+
+def _repair_source(h,root,pkg,ins,rec):
+    # Do not substitute a different version or guess between similarly named assets.
+    src=_find_package_default(root,pkg,ins,rec['relative'])
+    if src and not src.is_symlink() and h.digest(src)==rec.get('hash'):
+        return src
+    if _is_config_file(rec['relative']):
+        saved=_saved_configs_dir(h)/ins['profile']/pkg['id']/mod_manager.safe_name(rec['relative'])
+        if saved.is_file() and h.digest(saved)==rec.get('hash'): return saved
+    return None
+
+
+def repair_files(h,args):
+    profile=_profile_by_id(h,args['profile'])
+    mod_manager.validate_launcher(h,profile)
+    if hasattr(h,'save_manager') and h.save_manager.running_game().get('running'):
+        raise ValueError('Close the game before repairing files.')
+    requested=args.get('repairs') or []
+    if not requested: raise ValueError('Check mods again to select missing or changed files.')
+    pkgs={pkg['id']:(pkg,ins) for pkg,ins in _installed_zip_mods_for_profile(h,profile['id'])}
+    info=mod_manager.detect_framework(profile)
+    with mod_manager.reversible_switch(h):
+        for item in requested:
+            if item.get('bridge'):
+                runner=mod_manager.runner_bin_dir(profile)
+                source=_missing_vise_bridge(h,runner)
+                if info['framework']!='vise' or not source or h.digest(source)!=item['revision']:
+                    raise ValueError('Loader changed. Check mods again.')
+                dest=runner/'ViceHook.dll'
+                mod_manager.remember(dest)
+                h.backup_copy(source,dest)
+                if h.digest(dest)!=item['revision']: raise ValueError('Bridge verification failed.')
+                continue
+            pkg,ins=pkgs[item['mod']]
+            comp=pkg['compatibility']
+            if comp.get('isLoader') and (comp['loaderFramework'] in info['stashedFrameworks'] or
+                    info['framework'] not in ('none',comp['loaderFramework'])):
+                raise ValueError('The loader is disabled. Apply its loadout to enable it.')
+            rec=next((f for f in ins['files'] if f['relative']==item['relative']),None)
+            if ins['id']!=item['installation'] or not rec or rec.get('overriddenBy'):
+                raise ValueError('Installation changed. Check mods again.')
+            dest=Path(rec['target'])
+            mod_manager.remember(dest)
+            if dest.exists():
+                if _is_config_file(dest) or h.digest(dest)!=item['revision']:
+                    raise ValueError('File changed since review. Check mods again.')
+            elif item['revision'] is not None:
+                raise ValueError('File moved since review. Check mods again.')
+            source=_repair_source(h,mod_manager.library(h)/pkg['id'],pkg,ins,rec)
+            if not source: raise ValueError('Original file unavailable. Reimport '+pkg['name']+'.')
+            h.backup_copy(source,dest)
+            if h.digest(dest)!=rec['hash']: raise ValueError('Could not verify '+dest.name)
+        h.event(f"Repaired {len(requested)} mod files on {profile['name']}")
+
+
 def loadouts_listing(h, profile_id=''):
     folder = _loadouts_dir(h)
     pkgs = {m['id']: m for m in mod_manager.listing(h)}
@@ -458,12 +572,28 @@ def loadouts_listing(h, profile_id=''):
         prof = next((p for p in h.state.get('profiles', []) if p['id'] == pid), None)
         resolved = [_resolve_loadout_entry(e, pkgs, by_src) for e in (data.get('mods') or [])]
         want_ids = {e['mod'] for e in resolved if e['mod']}
-        cur_ids = installed_by_profile.get(pid, set())
         missing = [e['name'] for e in resolved if e.get('missing')]
         pending = [e['name'] for e in resolved if e.get('pendingDownload')]
         lo_fw = _infer_loadout_framework(resolved, pkgs, data.get('framework', ''))
-        cur_fw = fw_by_profile.get(pid, 'none')
-        fw_matches = (lo_fw not in ('vise', 'vicehook')) or (cur_fw == lo_fw)
+        matches = []
+        if not missing and not pending and lo_fw!='mixed':
+            for target_id, framework in fw_by_profile.items():
+                if not resolved and framework!='none': continue
+                if framework=='conflict' or lo_fw in ('vise','vicehook') and lo_fw!=framework: continue
+                if framework=='none' and _loadout_needs_framework(resolved,pkgs): continue
+                current = installed_by_profile.get(target_id,set())
+                if not want_ids.issubset(current): continue
+                if any(i.get('mode','mods')!=e['mode'] or i.get('prefix','')!=e['prefix']
+                       for e in resolved if not pkgs[e['mod']]['compatibility'].get('isLoader')
+                       for i in pkgs[e['mod']]['installations'] if i['profile']==target_id): continue
+                extra = [pkgs[mid] for mid in current-want_ids if not pkgs[mid]['compatibility'].get('isLoader')]
+                target_profile = _profile_by_id(h,target_id)
+                deps = _requirements(h,resolved,pkgs,framework)
+                if not all(mod_manager.dependency_present(target_profile,k) for k in deps): continue
+                if any(not any(mod_manager.provides(m,k) for k in deps) for m in extra): continue
+                if any(_needs_repair(ins) or _misplaced(pkgs[mid],ins,target_profile,framework) for mid in want_ids for ins in pkgs[mid]['installations']
+                       if ins['profile']==target_id): continue
+                matches.append(target_id)
         items.append(dict(
             id=data['id'],
             name=data.get('name', 'Loadout'),
@@ -478,7 +608,7 @@ def loadouts_listing(h, profile_id=''):
             count=len(resolved),
             missingCount=len(missing),
             pendingCount=len(pending),
-            active=bool(prof) and (not pending) and (not missing) and (cur_ids == want_ids) and fw_matches,
+            active=pid in matches, matchingProfiles=matches,
         ))
     items.sort(key=lambda x: (not x['active'], x['launcher'].lower(), x['name'].lower()))
     return items
@@ -556,6 +686,10 @@ def capture_loadout(h, args):
                     author=author,
                     image=image,
                 ))
+            elif mid and not url:
+                if 'pkg:'+mid not in seen:
+                    seen.add('pkg:'+mid)
+                    entries.append(dict(mod=mid,name=rname or 'Missing mod',mode=mode,prefix=prefix,url=''))
             elif url:
                 key = 'url:' + _norm_url(url)
                 if key in seen:
@@ -573,7 +707,10 @@ def capture_loadout(h, args):
                 ))
     else:
         entries = []
+        current_fw = mod_manager.detect_framework(p)['framework']
         for pkg, ins in sorted(_installed_zip_mods_for_profile(h, p['id']), key=lambda x: x[0]['name'].lower()):
+            if pkg['compatibility'].get('isLoader') and pkg['compatibility']['loaderFramework'] != current_fw:
+                continue
             entries.append(dict(
                 mod=pkg['id'],
                 name=pkg['name'],
@@ -627,7 +764,8 @@ def delete_loadout(h, args):
 
 
 def preview_loadout(h, lid, profile_id=''):
-    _, data = _read_loadout(h, lid)
+    vanilla = lid == '__vanilla__'
+    data = dict(id=lid,name='Vanilla',profile=profile_id,mods=[]) if vanilla else _read_loadout(h,lid)[1]
     p = _profile_by_id(h, profile_id or data['profile'])
     pkgs = {m['id']: m for m in mod_manager.listing(h)}
     by_src = _pkg_by_source(pkgs)
@@ -639,13 +777,27 @@ def preview_loadout(h, lid, profile_id=''):
     cur_fw = fw_info['framework']
     stashed_fws = list(fw_info.get('stashedFrameworks') or [])
     target_fw = _infer_loadout_framework(want, pkgs, data.get('framework', ''))
+    if target_fw == 'mixed':
+        choices = []
+        for framework in ('vise','vicehook'):
+            include, exclude = [], []
+            for e in want:
+                pkg = pkgs.get(e['mod'])
+                compat = (pkg or {}).get('compatibility',{}).get('compat',[])
+                if pkg and ('any' in compat or framework in compat):
+                    include.append(e)
+                else:
+                    exclude.append(e['name'])
+            choices.append(dict(framework=framework,label=_fw_label(framework),mods=include,excluded=exclude))
+        return dict(id=lid,name=data['name'],profile=p['id'],launcher=p['name'],alternatives=choices)
     if target_fw == 'any' and cur_fw == 'none':
         effective_fw = _default_vanilla_fw(want, pkgs, stashed_fws)
     elif target_fw in ('vise', 'vicehook'):
         effective_fw = target_fw
     else:
         effective_fw = cur_fw
-    will_swap = bool(effective_fw in ('vise', 'vicehook') and effective_fw != cur_fw)
+    if vanilla or not want: effective_fw = 'none'
+    will_swap = effective_fw != cur_fw
 
     to_remove = [dict(mod=mid, name=pkg['name']) for mid, pkg in cur.items() if mid not in want_ids]
     to_install = []
@@ -663,7 +815,9 @@ def preview_loadout(h, lid, profile_id=''):
             missing.append(dict(mod=mid, name=e.get('name', 'Missing mod')))
             continue
         pkg = pkgs[mid]
-        if mid in cur and not will_swap:
+        ins = next((i for i in pkg['installations'] if i['profile']==p['id']), None)
+        if (ins and not will_swap and not _needs_repair(ins) and not _misplaced(pkg,ins,p,effective_fw) and
+                ins.get('mode','mods')==e['mode'] and ins.get('prefix','')==e['prefix']):
             kept.append(dict(mod=mid, name=pkg['name']))
         else:
             chk = mod_manager.check_compatibility(pkg, p, assumed_framework=assumed)
@@ -671,13 +825,17 @@ def preview_loadout(h, lid, profile_id=''):
                 incompatible.append(dict(mod=mid, name=pkg['name'], reason=chk['reason']))
             else:
                 to_install.append(dict(mod=mid, name=pkg['name']))
+    fixes = _fixes(h,p,want,pkgs,effective_fw)
+    protected = {x.get('mod') for x in fixes}
+    to_remove = [x for x in to_remove if x['mod'] not in protected and not pkgs[x['mod']]['compatibility'].get('isLoader')]
     has_stash = effective_fw in stashed_fws
     has_hub_loader = bool(_find_hub_loader_pkg(pkgs, effective_fw)) if effective_fw in ('vise', 'vicehook') else False
-    return dict(
+    plan = dict(
         id=data['id'],
         name=data['name'],
         profile=p['id'],
         launcher=p['name'],
+        fixes=fixes,
         toInstall=to_install,
         toRemove=to_remove,
         kept=kept,
@@ -695,12 +853,17 @@ def preview_loadout(h, lid, profile_id=''):
             missingLoader=bool(will_swap and not has_stash and not has_hub_loader),
         ),
     )
+    # Detect changes made in another window between preview and confirmation.
+    revision = [plan, want, p.get('exe'), p.get('mods'), sorted(cur)]
+    plan['revision'] = hashlib.sha256(json.dumps(revision,sort_keys=True).encode()).hexdigest()
+    return plan
 
 
 def _stash_edited_files_before_remove(h, profile_id, pkg_root, pkg_data, ins):
     """Back up any locally edited files (especially configs) so loadout switching never fails or loses user tweaks."""
     changed = False
     stash_base = _saved_configs_dir(h) / profile_id / pkg_data['id']
+    wrapper = _old_prefix(pkg_data,ins)
     for rec in ins.get('files', []):
         if rec.get('overriddenBy'):
             continue
@@ -708,11 +871,20 @@ def _stash_edited_files_before_remove(h, profile_id, pkg_root, pkg_data, ins):
         if not path.is_file() or path.is_symlink():
             continue
         cur_hash = h.digest(path)
+        if _is_config_file(path):
+            saved = stash_base / mod_manager.safe_name(rec['relative'].removeprefix(wrapper))
+            default = _find_package_default(pkg_root,pkg_data,ins,rec['relative'])
+            if default and h.digest(default)==cur_hash:
+                if saved.exists():
+                    mod_manager.remember(saved)
+                    saved.unlink()
+            else:
+                mod_manager.remember(saved)
+                saved.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(path,saved)
         if cur_hash != rec.get('hash'):
-            # Save the user's edited version so restoring this mod via a loadout brings their tweaks back.
-            dest = stash_base / mod_manager.safe_name(rec['relative'])
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, dest)
+            if not _is_config_file(path):
+                raise ValueError('Modified mod file. Move it aside to preserve it, then retry: '+str(path))
             rec['hash'] = cur_hash
             changed = True
     if changed:
@@ -733,7 +905,7 @@ def _restore_stashed_configs(h, profile_id, pkg_id):
         if rec.get('overriddenBy'):
             continue
         stashed = stash_base / mod_manager.safe_name(rec['relative'])
-        if stashed.is_file():
+        if stashed.is_file() and _is_config_file(stashed):
             target = Path(rec['target'])
             if target.is_file() and not target.is_symlink():
                 h.backup_copy(stashed, target)
@@ -743,137 +915,250 @@ def _restore_stashed_configs(h, profile_id, pkg_id):
         mod_manager.save(root, data)
 
 
+def _requirements(h, want, pkgs, framework):
+    required = set()
+    for entry in want:
+        pkg = pkgs.get(entry['mod'])
+        if not pkg: continue
+        keys = mod_manager.detect_dependencies(pkg['files'], mod_manager.library(h)/pkg['id']/'content',
+            pkg['name'], pkg.get('source',''), pkg.get('kind',''), pkg.get('compatibility'))
+        required.update(keys)
+    if framework == 'vise':
+        required.discard('viceluau')
+    return sorted(required - {'vise','vicehook','vicehook_or_vise'})
+
+
+def _fixes(h, p, want, pkgs, fw):
+    info = mod_manager.detect_framework(p)
+    keys = _requirements(h, want, pkgs, fw)
+    if fw in ('vise','vicehook'):
+        keys.insert(0,fw)
+    fixes = []
+    for key in keys:
+        spec = mod_manager.KNOWN_DEPENDENCIES[key]
+        owned = None
+        if any(mod_manager.provides(pkgs[e['mod']], key) for e in want if e['mod'] in pkgs):
+            continue
+        if key == fw:
+            if info['framework'] == fw:
+                damaged = next((m for m in pkgs.values() if mod_manager.provides(m,fw)
+                    and any(i['profile']==p['id'] and _needs_repair(i) for i in m['installations'])),None)
+                if not damaged: continue
+                fixes.append(dict(id=key,name=spec['name'],source='library',mod=damaged['id']))
+                continue
+            if fw in info['stashedFrameworks']:
+                fixes.append(dict(id=key,name=spec['name'],source='stash'))
+                continue
+        else:
+            # Managed providers must survive removal, even when already present.
+            owned = next((m for m in pkgs.values() if mod_manager.provides(m,key)
+                and any(i['profile']==p['id'] for i in m['installations'])), None)
+            if not owned and info['framework']==fw and mod_manager.dependency_present(p,key):
+                continue
+        if key in ('vicelua','viceluau') and fw=='vicehook':
+            hook = next((x for x in fixes if x['id']=='vicehook'),None)
+            if hook and hook['source']=='stash':
+                stash = mod_manager.framework_stash_dir(p,fw)
+                if mod_manager._find_file_ci(stash,spec['files'][0]): continue
+            if hook and hook.get('mod') and mod_manager.provides(pkgs[hook['mod']],key): continue
+        provider = owned or next((m for m in pkgs.values() if mod_manager.provides(m,key)),None)
+        fixes.append(dict(id=key,name=spec['name'],source='library' if provider else spec['repo'],
+                          mod=provider['id'] if provider else ''))
+    for fix in fixes:
+        owners = []
+        for e in want:
+            pkg = pkgs.get(e['mod'])
+            if not pkg: continue
+            if fix['id'] in ('vise','vicehook'):
+                needed = _loadout_needs_framework([e],pkgs)
+            else:
+                needed = fix['id'] in _requirements(h,[e],pkgs,fw)
+            if needed: owners.append(dict(mod=pkg['id'],name=pkg['name']))
+        fix['requiredBy'] = owners
+    return fixes
+
+
+def _ordered_removals(pairs):
+    remaining = {m['id']:(m,i) for m,i in pairs}
+    while remaining:
+        for mid,(pkg,ins) in remaining.items():
+            if all(f.get('overriddenBy') not in remaining for f in ins['files']):
+                break
+        else:
+            raise ValueError('File overrides prevent this switch. Remove the overriding mod first.')
+        yield remaining.pop(mid)
+
+
+def _old_prefix(pkg,ins):
+    """Return the extra wrapper installed by older versions of the ZIP planner."""
+    if ins.get('prefix') or ins.get('mode','mods')!='mods' or pkg['compatibility'].get('isLoader'):
+        return ''
+    prefix=mod_manager.automatic_prefix(pkg['files'])
+    if prefix and any(f['relative'].startswith(prefix+'/') for f in ins['files']):
+        return prefix+'/'
+    return ''
+
+
+def _misplaced(pkg,ins,profile,fw):
+    if _old_prefix(pkg,ins): return True
+    if ins.get('mode','mods')!='mods' or pkg['compatibility'].get('isLoader'): return False
+    runner=mod_manager.runner_bin_dir(profile)
+    if fw not in ('vise','vicehook') or not runner: return False
+    for f in ins['files']:
+        target=Path(f['target'])
+        if target.suffix.lower()!='.asi': continue
+        if fw=='vise' and not target.is_relative_to(runner/'plugins'): return True
+        if fw=='vicehook' and profile.get('mods') and not target.is_relative_to(Path(profile['mods'])): return True
+    return False
+
+
+def _needs_repair(ins):
+    return any(not f.get('overriddenBy') and not Path(f['target']).is_file() for f in ins['files'])
+
+
+def _prepare_fixes(h,args,fixes,want,pkgs):
+    for fix in fixes:
+        if fix['source']=='stash': continue
+        mid = fix['mod'] or next((e['mod'] for e in want if mod_manager.provides(pkgs[e['mod']],fix['id'])), '')
+        if not mid:
+            if not args.get('installFixes'):
+                raise ValueError('Approve the dependency download first: '+fix['name'])
+            pkg = mod_manager.fetch_dependency(h,fix['id'],fix.get('requiredBy'))
+            mid = pkg['id']
+            pkgs[mid] = pkg
+        if not mod_manager.provides(pkgs[mid],fix['id']):
+            raise ValueError(f"{fix['source']} did not provide {fix['name']}. Import its ZIP in Mod Library.")
+        if not any(e['mod']==mid for e in want):
+            want.insert(0,dict(mod=mid,name=fix['name'],mode='mods',prefix=''))
+
+
+def single_plan(h,p,pkg):
+    pkgs = {m['id']:m for m in mod_manager.listing(h)}
+    want = [dict(mod=pkg['id'])]
+    info = mod_manager.detect_framework(p)
+    target = _infer_loadout_framework(want,pkgs)
+    if target == 'any':
+        target = info['framework']
+        if target == 'none':
+            target = _default_vanilla_fw(want,pkgs,info['stashedFrameworks'])
+    return target, _fixes(h,p,want,pkgs,target)
+
+
+def install_single(h,args):
+    p = _profile_by_id(h,args['profile'])
+    mod_manager.validate_launcher(h,p)
+    pkgs = {m['id']:m for m in mod_manager.listing(h)}
+    pkg = pkgs[args['mod']]
+    check = mod_manager.check_compatibility(pkg,p)
+    if not check['compatible']: raise ValueError(check['reason'])
+    target,fixes = single_plan(h,p,pkg)
+    if fixes and not args.get('installFixes'):
+        raise ValueError('Preview again to approve the required components.')
+    want = []
+    _prepare_fixes(h,args,fixes,want,pkgs)
+    if hasattr(h,'save_manager') and h.save_manager.running_game().get('running'):
+        raise ValueError('Close the game before installing mods.')
+    with mod_manager.reversible_switch(h):
+        if any(f['source']=='stash' for f in fixes):
+            mod_manager.swap_launcher_framework(h,p,target)
+        for e in sorted(want,key=lambda e:not pkgs[e['mod']]['compatibility'].get('isLoader')):
+            provider = pkgs[e['mod']]
+            if any(i['profile']==p['id'] for i in provider['installations']): continue
+            mode = 'root' if provider['compatibility'].get('loaderFramework')=='vise' else 'mods'
+            mod_manager.install(h,dict(profile=p['id'],mod=e['mod'],mode=mode))
+        mod_manager.install(h,args)
+        if mod_manager.detect_framework(p)['framework']!=target or not mod_manager.check_dependencies(h,pkg,p)['ok']:
+            raise ValueError('Verification failed. Check the loader and dependency ZIP folders. Changes reverted.')
+
+
 def apply_loadout(h, args):
-    is_vanilla = bool(args.get('vanilla') and args.get('profile'))
-    if is_vanilla:
-        p = _profile_by_id(h, args['profile'])
-        data = dict(id='', name='Vanilla (no mods)', profile=p['id'], launcher=p['name'], framework='none', mods=[])
-    else:
-        _, data = _read_loadout(h, args['loadout'])
-        p = _profile_by_id(h, args.get('profile') or data['profile'])
-    if hasattr(h, 'save_manager'):
-        rg = h.save_manager.running_game()
-        if isinstance(rg, dict) and rg.get('running'):
-            raise ValueError('Close the running game before switching mod loadouts.')
-
-    pkgs = {m['id']: m for m in mod_manager.listing(h)}
+    vanilla = bool(args.get('vanilla'))
+    data = dict(id='', name='Vanilla', mods=[], profile=args.get('profile')) if vanilla else _read_loadout(h,args['loadout'])[1]
+    p = _profile_by_id(h,args.get('profile') or data['profile'])
+    pid = p['id']
+    mod_manager.validate_launcher(h,p)
+    if hasattr(h,'save_manager') and h.save_manager.running_game().get('running'):
+        raise ValueError('Close the game before switching loadouts.')
+    pkgs = {m['id']:m for m in mod_manager.listing(h)}
     by_src = _pkg_by_source(pkgs)
-    cur_list = _installed_zip_mods_for_profile(h, p['id'])
-    cur_ids = {pkg['id'] for pkg, _ in cur_list}
-    want = [_resolve_loadout_entry(e, pkgs, by_src) for e in (data.get('mods') or [])]
-    want_ids = {e['mod'] for e in want if e.get('mod')}
-
-    fw_info = mod_manager.detect_framework(p)
-    cur_fw = fw_info['framework']
-    stashed_fws = list(fw_info.get('stashedFrameworks') or [])
-    if is_vanilla:
-        target_fw = 'none'
-    else:
-        target_fw = _infer_loadout_framework(want, pkgs, data.get('framework', ''))
-        if target_fw == 'any' and cur_fw == 'none':
-            target_fw = _default_vanilla_fw(want, pkgs, stashed_fws)
-    framework_changed = bool(
-        (is_vanilla and cur_fw != 'none')
-        or (target_fw in ('vise', 'vicehook') and target_fw != cur_fw)
-    )
-
-    removed = []
-    installed = []
-    kept = []
-    skipped = []
-    fw_swap = None
-
-    # 1. Remove mods not in the target loadout — or all non-loader mods when flipping frameworks so shared mods re-route cleanly.
-    # Framework loader packages are stashed/swapped intact in Step 2 so user vise.ini / ViceHook.ini edits stay preserved in .vicehub-stash.
-    for pkg, ins in cur_list:
-        comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
-        if comp.get('isLoader') and (framework_changed or target_fw in ('any', comp.get('loaderFramework'))):
-            if not framework_changed:
+    want = [_resolve_loadout_entry(e,pkgs,by_src) for e in data['mods']]
+    info = mod_manager.detect_framework(p)
+    target = 'none'
+    fixes = []
+    preview = preview_loadout(h,'__vanilla__' if vanilla else data['id'],pid)
+    if args.get('revision') and args['revision']!=preview.get('revision'):
+        raise ValueError('The launcher or loadout changed. Review the updated switch before applying.')
+    if not vanilla:
+        if preview.get('alternatives'):
+            raise ValueError('This loadout needs two different loaders. Create a compatible copy first.')
+        issues = preview['missing'] + preview['pendingDownload'] + preview['incompatible']
+        if issues:
+            raise ValueError('Resolve these mods before switching: '+', '.join(x['name'] for x in issues))
+        target = preview['frameworkSwap']['toFramework']
+        fixes = preview['fixes']
+    if target == 'conflict':
+        raise ValueError('Resolve the duplicate loaders in Mod Library before applying.')
+    _prepare_fixes(h,args,fixes,want,pkgs)
+    if hasattr(h,'save_manager') and h.save_manager.running_game().get('running'):
+        raise ValueError('Close the game before switching loadouts.')
+    changing = target != info['framework']
+    wanted = {e['mod']:e for e in want}
+    remove, kept, installed, removed = [], [], [], []
+    active = set()
+    for pkg,ins in _installed_zip_mods_for_profile(h,pid):
+        mid = pkg['id']
+        entry = wanted.get(mid)
+        comp = pkg['compatibility']
+        if comp.get('isLoader') and comp.get('loaderFramework') != info['framework'] and comp.get('loaderFramework') in info['stashedFrameworks']:
+            continue
+        if comp.get('isLoader') and mid in wanted and _needs_repair(ins):
+            remove.append((pkg,ins))
+            continue
+        if comp.get('isLoader') and (changing or comp.get('loaderFramework') == target):
+            if not changing:
+                active.add(mid)
                 kept.append(pkg['name'])
             continue
-        if pkg['id'] in want_ids and not framework_changed:
+        if (entry and not changing and not _needs_repair(ins) and not _misplaced(pkg,ins,p,target)
+                and ins.get('mode','mods')==entry['mode'] and ins.get('prefix','')==entry['prefix']):
+            active.add(mid)
             kept.append(pkg['name'])
-            continue
-        root, fresh = mod_manager.package(h, pkg['id'])
-        fresh_ins = next((i for i in fresh.get('installations', []) if i['profile'] == p['id']), None)
-        if fresh_ins:
-            _stash_edited_files_before_remove(h, p['id'], root, fresh, fresh_ins)
-            mod_manager.remove(h, {'mod': pkg['id'], 'profile': p['id']})
-            cur_ids.discard(pkg['id'])
-            if pkg['id'] not in want_ids:
-                removed.append(pkg['name'])
-
-    # 2. Swap framework DLLs inside <launcher>\.vicehub-stash\ when switching between ViceHook, VISE, or Vanilla.
-    if framework_changed:
-        fw_swap = mod_manager.swap_launcher_framework(h, p, target_fw)
-        if fw_swap.get('missingLoader') and target_fw in ('vise', 'vicehook'):
-            loader_pkg = _find_hub_loader_pkg(pkgs, target_fw)
-            if loader_pkg and loader_pkg['id'] not in want_ids:
-                try:
-                    mod_manager.install(h, {
-                        'mod': loader_pkg['id'],
-                        'profile': p['id'],
-                        'mode': 'root' if target_fw == 'vise' else 'mods',
-                        'prefix': '',
-                        'allowOverrides': True,
-                    })
-                    fw_swap['framework'] = mod_manager.detect_framework(p)
-                    fw_swap['missingLoader'] = bool(fw_swap['framework']['framework'] != target_fw)
-                    fw_swap['autoInstalledLoader'] = loader_pkg['name']
-                except Exception:
-                    pass
-
-    # 3. Install mods in the target loadout that aren't currently installed.
-    for entry in want:
-        if entry.get('pendingDownload'):
-            skipped.append(dict(name=entry.get('name', 'Queued mod'), reason='Queued from Browse — download to install'))
-            continue
-        mid = entry['mod']
-        if mid in cur_ids:
-            continue
-        if mid not in pkgs:
-            skipped.append(dict(name=entry.get('name', 'Missing mod'), reason='Package was deleted from hub'))
-            continue
-        pkg = pkgs[mid]
-        comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
-        if comp.get('isLoader') and fw_swap and not fw_swap.get('missingLoader') and comp.get('loaderFramework') == target_fw:
-            kept.append(pkg['name'])
-            continue
-        chk = mod_manager.check_compatibility(pkg, p)
-        if not chk['compatible']:
-            skipped.append(dict(name=pkg['name'], reason=chk['reason']))
-            continue
-        try:
-            inst_mode = entry.get('mode', 'mods')
-            if comp.get('isLoader') and comp.get('loaderFramework') == 'vise':
-                inst_mode = 'root'
-            mod_manager.install(h, {
-                'mod': mid,
-                'profile': p['id'],
-                'mode': inst_mode,
-                'prefix': entry.get('prefix', ''),
-                'allowOverrides': True,
-            })
-            _restore_stashed_configs(h, p['id'], mid)
+        else:
+            remove.append((pkg,ins))
+    swap = None
+    with mod_manager.reversible_switch(h):
+        for pkg,_ in _ordered_removals(remove):
+            mid = pkg['id']
+            root,fresh = mod_manager.package(h,mid)
+            ins = next(i for i in fresh['installations'] if i['profile']==pid)
+            _stash_edited_files_before_remove(h,pid,root,fresh,ins)
+            mod_manager.remove(h,dict(mod=mid,profile=pid))
+            if mid not in wanted: removed.append(pkg['name'])
+        if changing:
+            swap = mod_manager.swap_launcher_framework(h,p,target)
+        for mid,entry in sorted(wanted.items(),key=lambda pair: not pkgs[pair[0]]['compatibility'].get('isLoader')):
+            pkg = pkgs[mid]
+            comp = pkg['compatibility']
+            if mid in active: continue
+            if comp.get('isLoader') and mod_manager.detect_framework(p)['framework']==target:
+                kept.append(pkg['name'])
+                continue
+            mode = 'root' if comp.get('loaderFramework')=='vise' else entry['mode']
+            mod_manager.install(h,dict(mod=mid,profile=pid,mode=mode,prefix=entry['prefix']))
+            _restore_stashed_configs(h,pid,mid)
             installed.append(pkg['name'])
-        except Exception as exc:
-            skipped.append(dict(name=pkg['name'], reason=str(exc)))
-
-    swap_note = ''
-    if fw_swap:
-        swap_note = f", framework {_fw_label(fw_swap['previousFramework'])} -> {_fw_label(fw_swap['targetFramework'])} (stashed {len(fw_swap['stashed'])}, restored {len(fw_swap['restored'])})"
-    h.event(f"Applied mod loadout '{data['name']}' on {p['name']} (+{len(installed)} installed, -{len(removed)} removed, {len(kept)} kept{swap_note})")
-    return dict(
-        id=data['id'],
-        name=data['name'],
-        profile=p['id'],
-        launcher=p['name'],
-        installed=installed,
-        removed=removed,
-        kept=kept,
-        skipped=skipped,
-        frameworkSwap=fw_swap,
-    )
+        actual = mod_manager.detect_framework(p)
+        if actual['framework'] != target:
+            raise ValueError('Loader verification failed. Check the ZIP folder layout and reinstall the loader.')
+        if swap: swap.update(framework=actual,missingLoader=False)
+        for mid in wanted:
+            pkg = pkgs[mid]
+            missing = mod_manager.check_dependencies(h,pkg,p)['missing']
+            if missing:
+                raise ValueError(pkg['name']+' still needs '+', '.join(d['name'] for d in missing)+'. Check the dependency ZIP layout.')
+        h.event(f"Applied {data['name']} on {p['name']}")
+    return dict(id=data['id'],name=data['name'],profile=pid,launcher=p['name'],installed=installed,
+                removed=removed,kept=kept,skipped=[],frameworkSwap=swap)
 
 
 # ------------------------------------------------------------------ File-Level Conflict Inspector
@@ -903,12 +1188,16 @@ def _simulate_package_targets(h, pkg, profile):
     launcher_bin = mod_manager.runner_bin_dir(profile)
     vise_route = bool(chk.get('routeMode') == 'vise' and launcher_bin)
     raw_files = list(pkg.get('files') or [])
+    prefix = mod_manager.automatic_prefix(raw_files)
     mapped_pairs = []
     for rel in raw_files:
         base = rel.rsplit('/', 1)[-1].lower()
         if chk.get('stripViceHook') and base == 'vicehook.dll':
             continue
-        mapped_pairs.append((rel, rel))
+        if prefix and not rel.startswith(prefix+'/'): continue
+        mapped = rel[len(prefix)+1:] if prefix else rel
+        if mod_manager.package_document(mapped): continue
+        mapped_pairs.append((rel,mapped))
     asi_stems = {Path(m.rsplit('/', 1)[-1]).stem.lower() for _, m in mapped_pairs if m.lower().endswith('.asi')}
     out = []
     for _, mapped in mapped_pairs:
@@ -917,7 +1206,7 @@ def _simulate_package_targets(h, pkg, profile):
         if vise_route:
             low = mapped.lower()
             parts = low.split('/')
-            if low.endswith('.asi') or (len(parts) > 1 and parts[0] in asi_stems) or (parts[0] == 'plugins' and len(parts) > 1):
+            if mod_manager.vise_plugin_path(low, parts, asi_stems):
                 dest_base = launcher_bin / 'plugins'
                 if parts[0] == 'plugins' and len(parts) > 1:
                     dest_rel = '/'.join(mapped.split('/')[1:])
@@ -1018,6 +1307,34 @@ def resolve_conflict(h, args):
         src_file = win_root / 'content' / mod_manager.safe_name(match)
 
     dest = Path(win_rec['target'])
+    # Promote the selected copy while keeping the displaced owner's file and original backup.
+    if win_rec.get('overriddenBy'):
+        owner = win_rec['overriddenBy']
+        if any(rec.get('overriddenBy') == owner for m,i in _installed_zip_mods_for_profile(h,p['id'])
+               if m['id'] != winner_id for rec in i['files'] if Path(rec['target'])==dest):
+            raise ValueError('Resolve the other overrides for this file first.')
+        owner_root,owner_data = mod_manager.package(h,owner)
+        owner_rec = next(rec for i in owner_data['installations'] if i['profile']==p['id']
+                         for rec in i['files'] if Path(rec['target'])==dest)
+        if owner_rec.get('overriddenBy'):
+            raise ValueError('Choose the next mod in the override order first.')
+        if any(rec.get('overriddenBy') == winner_id for m,i in _installed_zip_mods_for_profile(h,p['id'])
+               for rec in i['files'] if Path(rec['target'])==dest):
+            raise ValueError('Resolve the lower overrides for this file first.')
+        if win_rec.get('previous'):
+            original = owner_root/'recovery'/uuid.uuid4().hex/'original'
+            original.parent.mkdir(parents=True)
+            shutil.copy2(win_rec['previous'],original)
+            owner_rec['previous'] = str(original)
+        else:
+            owner_rec['previous'] = None
+        owner_rec.pop('previousOwner',None)
+        previous = win_root/'recovery'/uuid.uuid4().hex/'previous'
+        previous.parent.mkdir(parents=True)
+        shutil.copy2(dest,previous)
+        win_rec.update(previous=str(previous),previousOwner=owner)
+        mod_manager.save(owner_root,owner_data)
+    mod_manager.remember(dest)
     h.backup_copy(src_file, dest)
     win_rec['hash'] = h.digest(dest)
     win_rec.pop('overriddenBy', None)
@@ -1291,7 +1608,39 @@ def reset_mod_config(h, args):
     return read_mod_config(h, mod_id, profile_id, entry['relative'])
 
 
+def edit_membership(h,args):
+    """Apply one Browse action to the latest saved loadout, including in-flight imports."""
+    _,data = _read_loadout(h,args['loadout'])
+    entries = list(data['mods'])
+    if args.get('remove'):
+        url = _norm_url(args.get('url',''))
+        mid = args.get('mod')
+        if not url and not mid: raise ValueError('Choose the mod to remove.')
+        pkgs = {m['id']:m for m in mod_manager.listing(h)}
+        by_src = _pkg_by_source(pkgs)
+        def selected(e):
+            resolved = _resolve_loadout_entry(e,pkgs,by_src)
+            if mid: return resolved.get('mod')==mid
+            return _norm_url(resolved.get('url',''))==url
+        entries = [e for e in entries if not selected(e)]
+        if len(entries)==len(data['mods']): raise ValueError('Mod is no longer in this loadout.')
+    else:
+        _,pkg = mod_manager.package(h,args['mod'])
+        if pkg.get('kind')=='installer':
+            raise ValueError('Run EXE installers manually from Mod Library.')
+        url = _norm_url(pkg.get('source',''))
+        if any(e.get('mod')==pkg['id'] for e in entries): return data
+        entries = [e for e in entries if not url or _norm_url(e.get('url',''))!=url]
+        entries.append(dict(mod=pkg['id'],name=pkg['name'],url=pkg.get('source',''),
+                            author=args.get('author',''),image=args.get('image','')))
+    return capture_loadout(h,dict(data,mods=entries))
+
+
 def action(h, name, args):
+    if name == 'mod-repair-files':
+        return repair_files(h,args)
+    if name == 'mod-loadout-member':
+        return edit_membership(h,args)
     if name == 'mod-loadout-save':
         return capture_loadout(h, args)
     if name == 'mod-loadout-rename':
@@ -1306,7 +1655,8 @@ def action(h, name, args):
     if name == 'mod-master-remove':
         return master_list_remove(h, args)
     if name == 'mod-conflict-resolve':
-        return resolve_conflict(h, args)
+        with mod_manager.reversible_switch(h):
+            return resolve_conflict(h, args)
     if name == 'mod-config-save':
         return save_mod_config(h, args)
     if name == 'mod-config-reset':

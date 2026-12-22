@@ -135,7 +135,7 @@ try {
     if ($InstallDir -ne $source) {
         $files = 'server.py', 'app_update.py', 'VERSION', 'update.js', 'settings_manager.py', 'mod_manager.py', 'mod_profiles.py', 'diagnostics.py', 'playtime.py', 'backup_manager.py', 'image_inpaint.py', 'github_mods.py', 'save_manager.py', 'session_sync.py', 'recordings.py', 'clips.py', 'projects.py', 'customize.py', 'site_browser.py', 'discovery.py', 'fastermp.py', 'launcher_updates.py', 'launcher_installer.py',
             'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'timeline.js', 'image_editor.js', 'customize.js', 'fastermp.js', 'launcher_updates.js', 'diagnostics.js', 'command_palette.js',
-            'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'uninstall.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
+            'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'uninstall.ps1', 'README.md', 'MOD-LOADOUTS.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
         if (Test-Path (Join-Path $InstallDir 'server.py')) {
             # Keep the current app files until the new version is in place. Data, python, and anything else in the folder is not touched.
             $undo = Join-Path ([IO.Path]::GetTempPath()) ('Vicehub-undo-' + [Guid]::NewGuid().ToString('N'))
@@ -146,7 +146,7 @@ try {
         foreach ($name in $files) {
             $from = Join-Path $source $name
             if (Test-Path $from) { Copy-Item $from $InstallDir -Force }
-            elseif ($name -notin 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { throw "$name is missing. Download Vicehub again and extract the whole ZIP." }
+            elseif ($name -notin 'README.md', 'MOD-LOADOUTS.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md') { throw "$name is missing. Download Vicehub again and extract the whole ZIP." }
         }
         foreach ($folder in 'webview2', 'fonts', 'default-art') {
             $srcDir = Join-Path $source $folder

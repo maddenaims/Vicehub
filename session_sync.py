@@ -192,6 +192,24 @@ def _check_settings(hub, source, target):
     }
 
 
+def _loose_mods(hub, source, target, src_root, dst_root):
+    # Managed files need the destination loader's routing and ownership records.
+    diff = _compare_dirs(hub, src_root, dst_root, ignore_transient=True)
+    protected = set()
+    for pkg in hub.mod_manager.listing(hub):
+        for ins in pkg['installations']:
+            for profile, root in ((source,src_root),(target,dst_root)):
+                if ins['profile'] != profile['id']: continue
+                for rec in ins['files']:
+                    path = Path(rec['target'])
+                    if path.is_relative_to(root):
+                        protected.add(path.relative_to(root).as_posix().lower())
+    protected.update(name.lower() for name in hub.mod_manager._VICEHOOK_LOADER_FILES)
+    protected.update(('vise_core.dll','vise.ini'))
+    return tuple([rel for rel in group if Path(rel).as_posix().lower() not in protected]
+                 for group in diff[:3]) + diff[3:]
+
+
 def _check_mods(hub, source, target):
     src_raw = str(source.get('mods') or '').strip()
     dst_raw = str(target.get('mods') or '').strip()
@@ -218,7 +236,7 @@ def _check_mods(hub, source, target):
             'addedList': [], 'modifiedList': [], 'removedList': [],
             'summary': f"{source['name']} has no mods folder yet.",
         }
-    added, modified, removed, _, _ = _compare_dirs(hub, src_root, dst_root, ignore_transient=True)
+    added, modified, removed, _, _ = _loose_mods(hub, source, target, src_root, dst_root)
     changed = bool(added or modified or removed)
     if changed:
         parts = []
@@ -333,7 +351,7 @@ def import_session(
         src_root = hub.directory(source['mods'])
         dst_root = hub.directory(target['mods'], create=True)
         if not _same_dir(src_root, dst_root):
-            added, modified, removed, src_map, dst_map = _compare_dirs(hub, src_root, dst_root, ignore_transient=True)
+            added, modified, removed, src_map, dst_map = _loose_mods(hub, source, target, src_root, dst_root)
             for rel in added + modified:
                 _, src_path = src_map[rel.lower()]
                 hub.backup_copy(src_path, dst_root / rel)

@@ -53,6 +53,9 @@ class UpdateTests(unittest.TestCase):
     def test_every_app_file_is_installed(self):
         script = (ROOT / 'install.ps1').read_text(encoding='utf-8'); gone = (ROOT / 'uninstall.ps1').read_text(encoding='utf-8')
         for f in [*ROOT.glob('*.py'), *ROOT.glob('*.js'), ROOT / 'VERSION']:
+            if f.name.startswith('test_'):
+                self.assertNotIn("'" + f.name + "'", script)
+                continue
             self.assertIn("'" + f.name + "'", script); self.assertIn("'" + f.name + "'", gone)
 
     def test_standalone_bundled_python_can_self_update(self):

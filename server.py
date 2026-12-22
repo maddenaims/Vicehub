@@ -354,13 +354,21 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/mod-plan':
                 with LOCK:
                     hub=sys.modules[__name__]
-                    _,data,p,entries,compat_info,skipped=mod_manager.plan_with_compat(hub,query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0],allow_overrides=(query.get('allowOverrides',[''])[0]=='1'))
+                    p=next((x for x in state['profiles'] if x['id']==query['profile'][0]),None)
+                    if not p: raise ValueError('Launcher not found.')
+                    _,pkg=mod_manager.package(hub,query['mod'][0])
+                    chk=mod_manager.check_compatibility(pkg,p)
+                    if not chk['compatible']: raise ValueError(chk['reason'])
+                    target,fixes=mod_profiles.single_plan(hub,p,pkg)
+                    _,data,p,entries,compat_info,skipped=mod_manager.plan_with_compat(hub,query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0],allow_overrides=(query.get('allowOverrides',[''])[0]=='1'),assumed_framework=target)
                     deps=mod_manager.check_dependencies(hub,data,p)
-                    return self.respond({'files':entries,'compatibility':compat_info,'skipped':skipped,'dependencies':deps})
+                    return self.respond({'files':entries,'compatibility':compat_info,'skipped':skipped,'dependencies':deps,'fixes':fixes})
             if route.path=='/api/launcher-update-preview':
                 return self.respond(launcher_updates.preview_update(sys.modules[__name__],query['id'][0],query.get('asset',[''])[0]))
             if route.path=='/api/launcher-rollbacks':
                 with LOCK: return self.respond({'rollbacks':launcher_updates.list_rollbacks(sys.modules[__name__],query.get('id',[''])[0])})
+            if route.path=='/api/mod-health':
+                with LOCK: return self.respond(mod_profiles.health(sys.modules[__name__],query['profile'][0],quick=query.get('quick')==['1']))
             if route.path=='/api/mod-loadout-preview':
                 with LOCK: return self.respond(mod_profiles.preview_loadout(sys.modules[__name__],query['id'][0],query.get('profile',[''])[0]))
             if route.path=='/api/mod-patchnotes':
@@ -422,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
                             if not chunk:raise ValueError('The upload stopped early. Try again.')
                             out.write(chunk);left-=len(chunk)
                     with LOCK:
-                        mod_manager.import_package(sys.modules[__name__],tmp,query.get('name',['Imported mod'])[0],query.get('filename',[''])[0],query.get('source',[''])[0]);persist();return self.respond(view())
+                        pkg=mod_manager.import_package(sys.modules[__name__],tmp,query.get('name',['Imported mod'])[0],query.get('filename',[''])[0],query.get('source',[''])[0]);persist();return self.respond(dict(view(),added=pkg['id']))
                 finally:tmp.unlink(missing_ok=True)
             if self.path=='/api/import-zip':
                 if length<=0 or length>64*1024*1024: raise ValueError('Choose a ZIP smaller than 64 MB.')
@@ -485,7 +493,7 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK: return self.respond(dict(view(),launcherRollback=res))
             if action=='mod-install-dep':
                 hub=sys.modules[__name__]
-                res=mod_manager.install_dependency(hub,args)
+                with LOCK: res=mod_manager.install_dependency(hub,args)
                 with LOCK: persist(); return self.respond(dict(view(),depInstall=res))
             if action=='github-token-save':
                 st=mod_manager.set_github_token(args.get('token',''))
@@ -562,11 +570,12 @@ class Handler(BaseHTTPRequestHandler):
                 p=next((p for p in state['profiles'] if p['id']==args.get('id')),None)
                 if action=='save-launch':
                     save_manager.prepare_launch(sys.modules[__name__],p,args); action='launch'
-                if action in ('mod-loadout-save','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-master-add','mod-master-remove','mod-conflict-resolve','mod-config-save','mod-config-reset'):
+                if action in ('mod-repair-files','mod-loadout-save','mod-loadout-member','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-master-add','mod-master-remove','mod-conflict-resolve','mod-config-save','mod-config-reset'):
                     res=mod_profiles.action(sys.modules[__name__],action,args)
                     persist()
                     extra={}
-                    if action=='mod-loadout-apply': extra['loadoutResult']=res
+                    if action=='mod-loadout-save': extra['savedLoadoutId']=res['id']
+                    elif action=='mod-loadout-apply': extra['loadoutResult']=res
                     elif action in ('mod-config-save','mod-config-reset'): extra['configResult']=res
                     elif action=='mod-conflict-resolve': extra['conflictResult']=res
                     self.respond(dict(view(), **extra)); return
@@ -663,6 +672,8 @@ class Handler(BaseHTTPRequestHandler):
                 elif action=='open-data': os.startfile(str(DATA))
                 else: raise ValueError('Unknown action.')
                 persist(); self.respond(view())
+        except mod_manager.DependencyError as e:
+            self.respond(dict(error=str(e),dependency=e.detail),400)
         except Exception as e: self.respond({'error':str(e)},400)
 
 if __name__=='__main__':

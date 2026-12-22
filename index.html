@@ -174,6 +174,19 @@ button.is-running:hover{background:#dc4f4f!important;box-shadow:0 6px 18px rgba(
 .home-loadout-select{flex:1;min-width:0;width:auto!important;margin:0!important;padding:4px 8px!important;font-size:12.5px!important;border-radius:6px!important;background:rgba(16,22,30,.75)!important;border:1px solid rgba(255,255,255,.08)!important;color:var(--text)!important;cursor:pointer}
 .home-loadout-select:focus{outline:none;border-color:rgba(189,237,148,.5)!important}
 .home-loadout-status{font-size:11.5px;color:var(--muted);margin-top:4px;padding-left:2px;line-height:1.3;min-height:15px}
+
+.home-loadout-status{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+.home-loadout-status button{font-size:12px;padding:4px 8px;color:var(--accent);background:transparent}
+.mod-review{width:min(520px,92vw);padding:0;overflow:hidden}
+.mod-review form{display:flex;flex-direction:column;max-height:82vh}
+.mod-review header,.mod-review footer{padding:18px 22px;overflow-wrap:anywhere}
+.mod-review h2,.mod-review p{margin:0 0 6px}
+.mod-review footer{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.mod-review-list{overflow:auto;background:#080f1844;padding:0 22px}
+.mod-review-list>div{display:grid;grid-template-columns:minmax(92px,1fr) 2fr;gap:14px;font-size:13px;line-height:1.5;padding:13px 0;overflow-wrap:anywhere}
+.mod-review-list>div+div{border-top:1px solid #ffffff15}
+.mod-review-list span{color:var(--muted)}
+.mod-review-list .needs-attention span{color:#ffd084}
 .home-loadout-status.is-ready{color:#bded94}
 .home-loadout-status.is-busy{color:#d8e2ec}
 .home-loadout-status.is-warn{color:#f5c56b}
@@ -241,7 +254,10 @@ async function pickPath({kind='folder',title='',initial='',filter=''}={}){
 }
 let _lastPage=null,_pendingLaunch=null,_pendingDeleteId=null,_dragProfileId=null;
 function toast(s){const el=$('#toast');el.textContent=s;el.classList.remove('show');void el.offsetWidth;el.classList.add('show');clearTimeout(window.tt);window.tt=setTimeout(()=>el.classList.remove('show'),6500)}
-async function api(action,args={}){if(busy)return;busy=true;document.body.style.cursor='progress';try{const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify(args)});const data=await r.json();if(!r.ok)throw Error(data.error);state=data;render();toast('Done');return true}catch(e){toast(e.message);return false}finally{busy=false;document.body.style.cursor=''}}
+async function api(action,args={}){if(busy)return;busy=true;document.body.style.cursor='progress';try{const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify(args)});const data=await r.json();if(!r.ok&&data.dependency){
+ busy=false;document.body.style.cursor='';
+ await dependencyHelp(data,args);return false
+}if(!r.ok)throw Error(data.error);state=data;render();toast('Done');return true}catch(e){if(['mod-repair-files','mod-loadout-apply','mod-install','mod-install-dep'].includes(action))await modReview('Could not complete setup','Review the issue before retrying.',[['Details',e.message,true]]);else toast(e.message);return false}finally{busy=false;document.body.style.cursor=''}}
 function vhAnimateEnter(el){if(!el)return;el.classList.remove('vh-enter');void el.offsetWidth;el.classList.add('vh-enter')}
 function getActiveProfile(){const profiles=state?.profiles||[];if(!profiles.length)return null;try{const saved=localStorage.getItem('vh_active_profile');if(saved){const found=profiles.find(p=>p.id===saved);if(found)return found}}catch(_){}return profiles[0]}
 function setActiveProfile(id,silent=false){try{if(id)localStorage.setItem('vh_active_profile',id);else localStorage.removeItem('vh_active_profile')}catch(_){}if(!silent)render()}
@@ -288,6 +304,7 @@ function hideLaunchSplash(){
 }
 window.showLaunchSplash=showLaunchSplash;window.hideLaunchSplash=hideLaunchSplash;
 async function executeLaunch(args){
+ if(!await reviewBeforePlay(args.id))return false;
  if(args.direct)await showLaunchSplash(args.id);
  const ok=await api('launch',args);
  if(!ok&&args.direct)hideLaunchSplash();
@@ -316,7 +333,7 @@ async function launchWithCheck(profileId,opts={}){
   const c=info.changes||{};
   const optRow=(name,label,data,extraHtml='')=>{
    const dis=!data.available;
-   const chk=data.available&&data.changed;
+   const chk=name!=='importMods'&&data.available&&data.changed;
    const badge=data.changed?'<span class="li-badge">Changed</span>':'';
    return `<label class="li-opt${dis?' disabled':''}"><input type="checkbox" name="${name}"${chk?' checked':''}${dis?' disabled':''}><div class="li-opt-body"><div class="li-opt-title">${label}${badge}</div><div class="li-opt-desc">${esc(data.summary||'')}</div>${extraHtml}</div></label>`;
   };
@@ -331,7 +348,7 @@ async function launchWithCheck(profileId,opts={}){
   $('#liOptions').innerHTML=
    optRow('importSaves','Saves',c.saves||{})+
    optRow('importSettings','Settings',c.settings||{})+
-   optRow('importMods','Mod changes',c.mods||{},modExtra);
+   optRow('importMods','Unmanaged mod files only',c.mods||{},modExtra);
   const modChk=$('#liOptions input[name="importMods"]'),remChk=$('#liOptions input[name="removeExtraMods"]');
   if(modChk&&remChk){
    const syncSub=()=>{remChk.disabled=!modChk.checked;if(!modChk.checked)remChk.checked=false};
@@ -459,6 +476,7 @@ async function launchFromHome(profileId,opts={}){
   const upd=await window.checkUpdateBeforePlay(profileId);
   if(upd==='cancel')return false;
  }
+ if(!await reviewBeforePlay(profileId))return false;
  setActiveProfile(profileId,true);
  await showLaunchSplash(profileId);
  const ok=await api('save-launch',{id:profileId,direct:true,...quickPayload});
@@ -636,8 +654,8 @@ if(page==='launchers'){
   const lastLoKey='vh_home_loadout_'+p.id;
   let lastLoId='';try{lastLoId=localStorage.getItem(lastLoKey)||''}catch{}
   const matchedLast=lastLoId&&lastLoId!=='__vanilla__'?allLoadouts.find(l=>l.id===lastLoId):null;
-  const activeLoadout=pLoadouts.find(l=>l.active)||matchedLast;
-  const isVanillaActive=!activeLoadout&&installedCount===0&&curFw==='none';
+  const activeLoadout=matchedLast?.matchingProfiles?.includes(p.id)?matchedLast:pLoadouts.find(l=>l.active&&l.count);
+  const isVanillaActive=!activeLoadout&&curFw==='none'&&!state.packages.some(m=>!m.compatibility?.isLoader&&m.installations?.some(i=>i.profile===p.id));
   const loCurVal=activeLoadout?activeLoadout.id:(isVanillaActive?'__vanilla__':'__custom__');
   const fmtLoOpt=l=>`<option value="${esc(l.id)}" ${l.id===loCurVal?'selected':''}>${esc(l.name)}</option>`;
   const loOpts=(loCurVal==='__custom__'?`<option value="__custom__" selected disabled>Custom</option>`:'')
@@ -646,8 +664,8 @@ if(page==='launchers'){
    +(otherLoadouts.length?`<optgroup label="Other launchers' loadouts">${otherLoadouts.map(l=>fmtLoOpt(l)).join('')}</optgroup>`:'')
    +`<option value="__manage__">+ Create / edit loadouts…</option>`;
   const loStatusCls=activeLoadout||isVanillaActive?' is-ready':'';
-  const loStatusTxt=activeLoadout?'✓ All mods loaded successfully':(isVanillaActive?'✓ Ready to launch (Vanilla)':`Custom (${installedCount} active)`);
-  const loadoutRow=`<div class="home-loadout-row"><span class="home-loadout-lbl">Loadout</span><select class="home-loadout-select" data-home-loadout="${p.id}" data-prev-val="${esc(loCurVal)}" aria-label="Mod loadout for ${esc(p.name)}" ${isRun?'disabled':''}>${loOpts}</select></div><div class="home-loadout-status${loStatusCls}" data-loadout-status="${p.id}">${loStatusTxt}</div>`;
+  const loStatusTxt=activeLoadout?'Loadout matched':(isVanillaActive?'No managed mods enabled':'Custom setup');
+  const loadoutRow=`<div class="home-loadout-row"><span class="home-loadout-lbl">Loadout</span><select class="home-loadout-select" data-home-loadout="${p.id}" data-prev-val="${esc(loCurVal)}" aria-label="Mod loadout for ${esc(p.name)}" ${isRun?'disabled':''}>${loOpts}</select></div><div class="home-loadout-status${loStatusCls}" data-loadout-status="${p.id}">${loStatusTxt} <button type="button" data-verify-mods="${p.id}">Check mods</button></div>`;
   return `<article class="card home-launcher-card" draggable="true" data-profile-id="${p.id}"><span class="home-card-badge home-play-badge${isRun?' is-running':''}" data-base-label="${baseLabel}">${isRun?'● RUNNING':baseLabel}</span><button type="button" class="home-card-trash" data-delete-launcher="${p.id}" data-tip="Delete launcher and its data" title="Delete launcher and its data" aria-label="Delete launcher and its data">${TRASH_SVG}</button><div class="art a${i%4}"><span class="catalog-art-code">${shortCode}</span></div><div class="body"><div class="lc-info"><div class="lc-title-row"><h2>${esc(p.name)}</h2>${lastPill}</div><div class="lc-pills">${verPill}${fwPill}${savePill}${ptPill}</div><div class="lc-meta">${meta}</div>${loadoutRow}</div><div class="actions">${fixBtn}${safeBtn}<button class="home-play-btn ${isRun?'danger is-running':'primary'}" data-home-play="1" data-action="${isRun?'stop-game':'launch'}" data-direct="1" data-id="${p.id}" title="${isRun?'Stop game':'Start the game directly'}">${isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>')}</button></div></div></article>`;
  }).join('');
  const hasOneClickCatalog=catalog.some(c=>c.oneClick);
@@ -671,6 +689,16 @@ if(page==='launchers'){
    if(clr)clr.hidden=!sel.value;
   };
  }
+ document.querySelectorAll('[data-verify-mods]').forEach(btn=>{
+  btn.onclick=e=>{
+   e.stopPropagation();
+   const pid=btn.dataset.verifyMods;
+   let last='';
+   try{last=localStorage.getItem('vh_home_loadout_'+pid)}catch{}
+   const selected=btn.closest('article')?.querySelector('.home-loadout-select')?.value;
+   verifyMods(pid,selected&&!selected.startsWith('__')?selected:last);
+  };
+ });
  document.querySelectorAll('.home-loadout-select').forEach(ls=>{
   ls.addEventListener('mousedown',e=>e.stopPropagation());
   ls.addEventListener('click',e=>e.stopPropagation());
@@ -683,36 +711,9 @@ if(page==='launchers'){
     if(typeof libraryView!=='undefined')libraryView='loadouts';
     page='mods';render();return;
    }
-   const stEl=document.querySelector(`.home-loadout-status[data-loadout-status="${pid}"]`);
-   const setSt=(cls,txt,tip='')=>{if(!stEl)return;stEl.className='home-loadout-status'+(cls?' '+cls:'');stEl.textContent=txt;stEl.title=tip;};
-   const saveLast=v=>{try{if(v)localStorage.setItem('vh_home_loadout_'+pid,v);else localStorage.removeItem('vh_home_loadout_'+pid);}catch{}};
-   if(val==='__vanilla__'){
-    const cnt=(state.packages||[]).filter(m=>m.kind!=='installer'&&(m.installations||[]).some(ins=>ins.profile===pid)).length;
-    const fw=(state.frameworks||{})[pid]?.framework||'none';
-    if(!cnt&&fw==='none'){saveLast('__vanilla__');ls.dataset.prevVal=val;setSt('is-ready','✓ Ready to launch (Vanilla)');toast('Ready to launch (Vanilla).');return}
-    ls.disabled=true;setSt('is-busy','Switching to Vanilla…');
-    const ok=await api('mod-loadout-apply',{profile:pid,vanilla:true});
-    if(ok){saveLast('__vanilla__');toast('Ready to launch (Vanilla).');}
-    else{ls.value=prev;ls.disabled=false;setSt('is-warn','Could not switch to Vanilla');}
-    return;
-   }
-   ls.disabled=true;setSt('is-busy','Applying loadout…');
-   try{
-    const ok=await api('mod-loadout-apply',{loadout:val,profile:pid});
-    if(ok){
-     saveLast(val);
-     const res=state.loadoutResult||{};
-     const skipped=res.skipped||[];
-     if(skipped.length){
-      const tip=skipped.map(s=>`${s.name}: ${s.reason}`).join('\n');
-      toast(`${res.name||'Loadout'} loaded (${skipped.length} skipped).`);
-      const el2=document.querySelector(`.home-loadout-status[data-loadout-status="${pid}"]`);
-      if(el2){el2.className='home-loadout-status is-warn';el2.textContent=`⚠ Ready (${skipped.length} skipped)`;el2.title=tip;}
-     }else{
-      toast('All mods loaded successfully — ready to launch.');
-     }
-    }else{ls.value=prev;ls.disabled=false;setSt('is-warn','Could not apply loadout');}
-   }catch(err){toast(err.message);ls.value=prev;ls.disabled=false;setSt('is-warn',err.message||'Could not apply loadout');}
+   ls.disabled=true;
+   try{if(!await reviewLoadout(val,pid))ls.value=prev}
+   finally{ls.disabled=false}
   };
  });
 }
