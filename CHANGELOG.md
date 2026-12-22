@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.1
+
+- **ViceHook / VISE Mod Framework Compatibility System**: Automatically detects each launcher's active script framework (`ViceHook`, `VISE`, `Conflict`, or `None`) and classifies imported mods and loaders by binary and file markers (`ViceHook`, `VISE`, `ViceHook + VISE`, or `Universal`), with a manual per-mod compatibility override and reset in the Mod Library.
+- **Conflict Detection, One-Click Fix & Framework Switching**: Surfaces framework badges on Home launcher cards and conflict banners in the Mod Library when duplicate loaders coexist, with one-click **Fix conflict** (backs up and removes duplicate `ViceHook.dll` from `mods\`) and safe framework switching.
+- **Install-Time Compatibility Guard & Smart Routing**: Blocks incompatible mod installs and loader conflicts before extraction, automatically strips bundled `ViceHook.dll` when routing to a `VISE` setup, and adds framework filter pills to the Mod Library.
+
 ## 2.2.0
 
 - **One-Click Launcher Installer & Hardware-Recommended Presets**: Install supported compatibility layers (Larp More Better and VODKA) directly from the Home dashboard with automatic Windows DXGI GPU/VRAM detection that selects recommended presets on fresh installs only—never modifying existing launcher configs or updates.
