@@ -390,3 +390,25 @@ class Workflow(unittest.TestCase):
         self.assertFalse((runner/'ViceHook.dll').exists())
         mm.swap_launcher_framework(hub,self.a,'vise')
         self.assertEqual((runner/'ViceHook.dll').read_text(),'bridge')
+
+    def test_vise_script_library_repair_and_loadout(self):
+        runner=self.mods.parent
+        (runner/'vise_core.dll').write_text('core')
+        library=runner/'scripts/lib'
+        library.mkdir(parents=True)
+        (library/'custom.luau').write_text('user')
+        self.add('VISE',{'bundle/vise_core.dll':'core','bundle/scripts/lib/custom.luau':'different',
+                         'bundle/scripts/lib/ui_kit.luau':'kit','bundle/scripts/lib/ui_kit_atlas.png':'atlas',
+                         'bundle/scripts/examples/demo.luau':'example'})
+        repairs=[x for x in mp.health(hub,'one',quick=True)['repairs'] if 'viseLibrary' in x]
+        self.assertEqual(len(repairs[0]['viseLibrary']),2)
+        mp.repair_files(hub,dict(profile='one',repairs=repairs))
+        self.assertEqual((library/'custom.luau').read_text(),'user')
+        self.assertEqual((library/'ui_kit_atlas.png').read_text(),'atlas')
+        self.assertFalse((runner/'scripts/examples/demo.luau').exists())
+        (library/'ui_kit.luau').unlink()
+        lid=self.save(self.add('Menu',{'menu.luau':'test'}))
+        self.assertEqual(len(mp.preview_loadout(hub,lid)['viseLibrary']),1)
+        self.apply(lid)
+        self.assertEqual((library/'ui_kit.luau').read_text(),'kit')
+        self.assertEqual((library/'custom.luau').read_text(),'user')

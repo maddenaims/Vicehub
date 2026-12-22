@@ -446,6 +446,49 @@ def _missing_vise_bridge(h,runner):
     return None
 
 
+def _missing_vise_library(h, runner):
+    """Use only the library shipped alongside an identical VISE core."""
+    if not runner or not (runner/'vise_core.dll').is_file(): return {}
+    for pkg in mod_manager.listing(h):
+        if not mod_manager.provides(pkg,'vise'): continue
+        content=mod_manager.library(h)/pkg['id']/'content'
+        for rel in pkg['files']:
+            if Path(rel).name.lower()!='vise_core.dll': continue
+            core=content/mod_manager.safe_name(rel)
+            lib=core.parent/'scripts'/'lib'
+            if not core.is_file() or not lib.is_dir(): continue
+            if h.digest(core)!=h.digest(runner/'vise_core.dll'): continue
+            missing={}
+            for name in pkg['files']:
+                source=content/mod_manager.safe_name(name)
+                if not source.is_relative_to(lib) or source.suffix.lower() not in ('.luau','.png'): continue
+                relative=source.relative_to(core.parent).as_posix()
+                if (runner/relative).exists(): continue
+                if source.is_file() and not any(x.is_symlink() or x.is_junction() for x in (source,*source.parents)):
+                    missing[relative]=source
+            return missing
+    return {}
+
+
+def _vise_library_plan(h,runner,owned):
+    missing=_missing_vise_library(h,runner)
+    return {rel:h.digest(src) for rel,src in missing.items() if runner/rel not in owned}
+
+
+def _restore_vise_library(h,runner,plan):
+    available=_missing_vise_library(h,runner)
+    for rel,revision in plan.items():
+        source=available.get(rel)
+        if not source or h.digest(source)!=revision:
+            raise ValueError('VISE files changed. Check mods again before restoring scripts.')
+        dest=runner/rel
+        mod_manager.remember(dest)
+        dest.parent.mkdir(parents=True,exist_ok=True)
+        with source.open('rb') as src, dest.open('xb') as out:
+            shutil.copyfileobj(src,out)
+        if h.digest(dest)!=revision: raise ValueError('Could not verify '+rel)
+
+
 def health(h, profile_id, quick=False):
     p = _profile_by_id(h,profile_id)
     info = mod_manager.detect_framework(p)
@@ -485,6 +528,13 @@ def health(h, profile_id, quick=False):
         if bridge:
             rows.append(dict(name='VISE compatibility bridge',issues=['Missing ViceHook.dll beside vise_core.dll. ViceHook plugins cannot load.']))
             repairs.append(dict(bridge=True,relative='VISE compatibility bridge (ViceHook.dll)',revision=h.digest(bridge)))
+    if info['framework']=='vise' and runner:
+        scripts=_vise_library_plan(h,runner,owned)
+        if scripts:
+            label=f"VISE shared library ({len(scripts)} missing files)"
+            names=[Path(rel).name for rel in scripts]
+            rows.append(dict(name=label,issues=[', '.join(names[:5])+(' and more' if len(names)>5 else '')]))
+            repairs.append(dict(viseLibrary=scripts,relative=label))
     folders = [Path(p['mods'])] if p.get('mods') else []
     if runner: folders.extend([runner/'scripts',runner/'plugins'])
     for folder in set(folders) if not quick else ():
@@ -516,6 +566,10 @@ def repair_files(h,args):
     info=mod_manager.detect_framework(profile)
     with mod_manager.reversible_switch(h):
         for item in requested:
+            if item.get('viseLibrary'):
+                if info['framework']!='vise': raise ValueError('VISE is no longer enabled.')
+                _restore_vise_library(h,mod_manager.runner_bin_dir(profile),item['viseLibrary'])
+                continue
             if item.get('bridge'):
                 runner=mod_manager.runner_bin_dir(profile)
                 source=_missing_vise_bridge(h,runner)
@@ -854,6 +908,10 @@ def preview_loadout(h, lid, profile_id=''):
         ),
     )
     # Detect changes made in another window between preview and confirmation.
+    if cur_fw==effective_fw=='vise':
+        owned={Path(f['target']) for pkg in cur.values() for ins in pkg['installations']
+               if ins['profile']==p['id'] for f in ins['files']}
+        plan['viseLibrary']=_vise_library_plan(h,mod_manager.runner_bin_dir(p),owned)
     revision = [plan, want, p.get('exe'), p.get('mods'), sorted(cur)]
     plan['revision'] = hashlib.sha256(json.dumps(revision,sort_keys=True).encode()).hexdigest()
     return plan
@@ -1127,6 +1185,8 @@ def apply_loadout(h, args):
             remove.append((pkg,ins))
     swap = None
     with mod_manager.reversible_switch(h):
+        if preview.get('viseLibrary'):
+            _restore_vise_library(h,mod_manager.runner_bin_dir(p),preview['viseLibrary'])
         for pkg,_ in _ordered_removals(remove):
             mid = pkg['id']
             root,fresh = mod_manager.package(h,mid)

@@ -2,6 +2,8 @@
 
 ## 2.7.0
 
+- Check mods and the loadout preview now detect missing VISE shared scripts and UI assets when the library contains a matching VISE core.
+- Restore missing files from the local bundle while preserving existing scripts and custom assets. This fixes missing menu and prompt helpers for mods such as VICEHUSTLING and Agii's Euphoria.
 - Create a loadout in Browse Mods, add packages, and review the destination launcher and required components before applying.
 - Choose a compatible copy when a list mixes VISE-only and ViceHook-only mods. Keep the original list intact.
 - Check installed files from Home. Repair from verified library copies, choose another GitHub or GTAHub release, import a ZIP, or remove a mod from the list.

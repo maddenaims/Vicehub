@@ -1105,12 +1105,14 @@ async function reviewLoadout(id,profile=''){
   for(const [label,items] of [['Install or repair',plan.toInstall],['Remove',plan.toRemove],['Keep',plan.kept]]){
    if(items.length)rows.push([label,items.map(x=>x.name).join(', '),label==='Remove']);
   }
+  const libraryCount=Object.keys(plan.viseLibrary||{}).length;
+  if(libraryCount)rows.push(['Repair VISE','Restore '+libraryCount+' missing script library files from the matching local bundle.']);
   for(const fix of plan.fixes){
    const src=fix.source==='library'?'Use local package':fix.source==='stash'?'Restore saved files':'Download from GitHub · '+fix.source;
    rows.push([fix.name,src+(fix.requiredBy?.length?' · Required by '+fix.requiredBy.map(x=>x.name).join(', '):'')]);
   }
   rows.push(['Existing files','Replacements are backed up. Unmanaged mods can remain active.']);
-  if(!await modReview(plan.name,'Apply to '+plan.launcher,rows,plan.fixes.length?'Install fixes and apply':'Apply loadout'))return false;
+  if(!await modReview(plan.name,'Apply to '+plan.launcher,rows,(libraryCount||plan.fixes.length)?'Install fixes and apply':'Apply loadout'))return false;
   if(!await api('mod-loadout-apply',{profile:plan.profile,loadout:id,vanilla,revision:plan.revision,installFixes:true}))return false;
   try{localStorage.setItem('vh_home_loadout_'+plan.profile,id)}catch{}
   render();
