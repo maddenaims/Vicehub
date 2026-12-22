@@ -620,8 +620,6 @@ def loadouts_listing(h, profile_id=''):
             data = json.loads(f.read_text(encoding='utf-8'))
         except (OSError, ValueError):
             continue
-        if profile_id and data.get('profile') != profile_id:
-            continue
         pid = data.get('profile', '')
         prof = next((p for p in h.state.get('profiles', []) if p['id'] == pid), None)
         resolved = [_resolve_loadout_entry(e, pkgs, by_src) for e in (data.get('mods') or [])]
@@ -662,7 +660,7 @@ def loadouts_listing(h, profile_id=''):
             count=len(resolved),
             missingCount=len(missing),
             pendingCount=len(pending),
-            active=pid in matches, matchingProfiles=matches,
+            active=profile_id in matches if profile_id else bool(matches), matchingProfiles=matches,
         ))
     items.sort(key=lambda x: (not x['active'], x['launcher'].lower(), x['name'].lower()))
     return items
@@ -677,8 +675,21 @@ def _read_loadout(h, lid):
     return path, json.loads(path.read_text(encoding='utf-8'))
 
 
+def _loadout_named(h, name):
+    for path in _loadouts_dir(h).glob('*.json'):
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if str(data.get('name', '')).strip().casefold() == name.casefold():
+            yield path.stem
+
+
 def capture_loadout(h, args):
-    p = _profile_by_id(h, args['profile'])
+    # Only snapshots need a source launcher. Library lists have no install target.
+    p = _profile_by_id(h, args['profile']) if args.get('profile') else None
+    if not p and not (args.get('empty') or isinstance(args.get('mods'), list)):
+        raise ValueError('Choose a launcher to copy installed mods.')
     name = str(args.get('name') or '').strip()
     if not name:
         raise ValueError('Give the mod loadout a name.')
@@ -687,6 +698,10 @@ def capture_loadout(h, args):
 
     existing_id = str(args.get('id') or '').strip()
     now = h.time.strftime('%Y-%m-%d %H:%M:%S')
+    matches = list(_loadout_named(h, name))
+    if len(matches) > 1 or (existing_id and matches and existing_id not in matches):
+        raise ValueError('Another loadout already has that name. Choose a different name.')
+    existing_id = existing_id or next(iter(matches), '')
     if existing_id:
         path, prev = _read_loadout(h, existing_id)
         lid = prev['id']
@@ -730,7 +745,7 @@ def capture_loadout(h, args):
                 if key in seen:
                     continue
                 seen.add(key)
-                ins = next((i for i in pkg.get('installations', []) if i['profile'] == p['id']), None)
+                ins = next((i for i in pkg.get('installations', []) if i['profile'] == p['id']), None) if p else None
                 entries.append(dict(
                     mod=mid,
                     name=pkg['name'],
@@ -783,8 +798,8 @@ def capture_loadout(h, args):
     data = dict(
         id=lid,
         name=name,
-        profile=p['id'],
-        launcher=p['name'],
+        profile=p['id'] if p else '',
+        launcher=p['name'] if p else '',
         framework=explicit_fw,
         created=created,
         updated=now,
@@ -793,7 +808,7 @@ def capture_loadout(h, args):
     tmp = path.with_suffix('.json.tmp')
     tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
     tmp.replace(path)
-    h.event(f"Saved mod loadout '{name}' for {p['name']} ({len(entries)} mod{'s' if len(entries) != 1 else ''})")
+    h.event(f"Saved mod loadout '{name}' ({len(entries)} mod{'s' if len(entries) != 1 else ''})")
     return data
 
 
@@ -802,6 +817,8 @@ def rename_loadout(h, args):
     name = str(args.get('name') or '').strip()
     if not name:
         raise ValueError('Give the mod loadout a name.')
+    if any(mid != data['id'] for mid in _loadout_named(h, name[:80])):
+        raise ValueError('Another loadout already has that name.')
     data['name'] = name[:80]
     data['updated'] = h.time.strftime('%Y-%m-%d %H:%M:%S')
     tmp = path.with_suffix('.json.tmp')
@@ -1693,6 +1710,8 @@ def edit_membership(h,args):
         entries = [e for e in entries if not url or _norm_url(e.get('url',''))!=url]
         entries.append(dict(mod=pkg['id'],name=pkg['name'],url=pkg.get('source',''),
                             author=args.get('author',''),image=args.get('image','')))
+    if not any(p['id'] == data.get('profile') for p in h.state.get('profiles', [])):
+        data['profile'] = ''
     return capture_loadout(h,dict(data,mods=entries))
 
 

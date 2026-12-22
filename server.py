@@ -267,7 +267,7 @@ def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
     hub = sys.modules[__name__]
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),modLoadouts=mod_profiles.loadouts_listing(hub),masterModList=mod_profiles.master_list_view(hub),modConflicts=mod_profiles.scan_conflicts(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),loadoutIntroPending=not (DATA/'loadout-intro-seen').exists(),modLoadouts=mod_profiles.loadouts_listing(hub),masterModList=mod_profiles.master_list_view(hub),modConflicts=mod_profiles.scan_conflicts(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -449,6 +449,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
             if action=='pick-path':
                 return self.respond({'path':pick_path(args.get('kind','folder'),args.get('title',''),args.get('initial',''),args.get('filter',''))})
+            if action=='loadout-intro-seen':
+                (DATA/'loadout-intro-seen').touch()
+                return self.respond({'ok':True})
             if action=='app-update-dismiss': app_update.dismiss(sys.modules[__name__]); return self.respond({'ok':True})
             if action=='app-update-install': return self.respond({'version':app_update.install(sys.modules[__name__])})
             if action=='stop-game':

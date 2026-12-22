@@ -30,10 +30,25 @@ class Workflow(unittest.TestCase):
         return mm.import_zip(hub, buf.getvalue(), name, url)['id']
 
     def save(self, *mods):
-        return mp.capture_loadout(hub, dict(profile='one', name='Test', mods=list(mods)))['id']
+        return mp.capture_loadout(hub, dict(profile='one', name=f'Test {len(mp.loadouts_listing(hub))}', mods=list(mods)))['id']
 
     def apply(self, lid, pid='one', **kw):
         return mp.apply_loadout(hub, dict(loadout=lid, profile=pid, **kw))
+
+    def test_portable_loadout_updates_by_name(self):
+        a = self.add('A', {'a.ini':'a'})
+        first = mp.capture_loadout(hub, dict(name='Main', mods=[]))
+        saved = mp.capture_loadout(hub, dict(name=' main ', mods=[a]))
+        self.assertEqual(saved['id'], first['id'])
+        self.assertEqual(saved['created'], first['created'])
+        self.assertFalse(saved['profile'])
+        self.assertEqual(len(mp.loadouts_listing(hub)), 1)
+        for pid in ('one', 'two'):
+            self.apply(saved['id'], pid)
+            self.assertTrue(mp.loadouts_listing(hub, pid)[0]['active'])
+        other = mp.capture_loadout(hub, dict(name='Other', mods=[]))
+        with self.assertRaises(ValueError):
+            mp.rename_loadout(hub, dict(loadout=other['id'], name='Main'))
 
     def test_external_files_and_edits(self):
         old = self.mods/'test.ini'

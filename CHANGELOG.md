@@ -1,6 +1,10 @@
 # Changelog
 
-## 2.7.0
+## 2.7.1
+
+- Correct the release version mismatch that prevented in-app updates from older versions, including 2.2.0.
+- A one-time invitation explains loadouts and automatic dependency checks. Choose Create loadout to open your mod library.
+- Use the same list on any launcher. Saving the same name updates the list, including compatible VISE and ViceHook copies.
 
 - Check mods and the loadout preview now detect missing VISE shared scripts and UI assets when the library contains a matching VISE core.
 - Restore missing files from the local bundle while preserving existing scripts and custom assets. This fixes missing menu and prompt helpers for mods such as VICEHUSTLING and Agii's Euphoria.

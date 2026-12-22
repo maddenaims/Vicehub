@@ -143,7 +143,7 @@ function renderBrowse(){
  const result=browseResults||{items:[],categories:[],pages:[]};
  const loadouts=state.modLoadouts||[];
  if(browseTargetLoadout&&!loadouts.some(l=>l.id===browseTargetLoadout))browseTargetLoadout='';
- $('#content').innerHTML=`<div class="catalogue-toolbar"><input id="browseQuery" placeholder="Search mods by name…" value="${esc(browseQuery)}"><button id="searchMods" class="primary">Search</button><button id="allMods">All mods</button><button id="uploadMod">Import ZIP / EXE</button><button id="addGithub">Add from GitHub</button></div><div class="sectionhead" style="gap:10px;flex-wrap:wrap"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="modCategory" style="max-width:300px"><option value="">Browse categories</option>${(result.categories||[]).map(c=>`<option value="${esc(c.url)}">${esc(c.url.includes('/jsf/')?c.url.split('/categories/')[1].split('/')[0]+' / ':'')}${esc(c.name)}</option>`).join('')}</select><select id="modSort" aria-label="Sort mods by" style="width:auto;min-width:165px"><option value="latest">Sort: Latest updates</option><option value="rating">Sort: Best rated</option><option value="likes">Sort: Most liked</option><option value="downloads">Sort: Downloads</option></select><select id="browseAddTarget" aria-label="Target for plus button" style="width:auto;min-width:195px" title="Choose where the plus button and imports add mods"><option value="">+ Add to: Master Mod List</option>${loadouts.map(l=>`<option value="${esc(l.id)}">+ Add to: ${esc(l.name)} (${esc(l.launcher)})</option>`).join('')}</select><button id="browseNewLoadout">New loadout</button><button id="browseApply" class="primary" ${browseTargetLoadout?'':'hidden'}>Review &amp; apply</button></div><a href="https://gta6-mods.fr/en/mods/" target="_blank" rel="noopener noreferrer">Website ↗</a></div>${result.message?`<div class="notice">${esc(result.message)}</div>`:''}<div class="pagination" id="modPager"></div><div class="mod-grid">${browseLoading?'<div class="empty">Loading catalogue…</div>':''}</div><p class="small" id="modFoot"><span id="modCount"></span> · Select a mod to read its description, installation instructions and download options.</p>`;
+ $('#content').innerHTML=`<div class="catalogue-toolbar"><input id="browseQuery" placeholder="Search mods by name…" value="${esc(browseQuery)}"><button id="searchMods" class="primary">Search</button><button id="allMods">All mods</button><button id="uploadMod">Import ZIP / EXE</button><button id="addGithub">Add from GitHub</button></div><div class="sectionhead" style="gap:10px;flex-wrap:wrap"><div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><select id="modCategory" style="max-width:300px"><option value="">Browse categories</option>${(result.categories||[]).map(c=>`<option value="${esc(c.url)}">${esc(c.url.includes('/jsf/')?c.url.split('/categories/')[1].split('/')[0]+' / ':'')}${esc(c.name)}</option>`).join('')}</select><select id="modSort" aria-label="Sort mods by" style="width:auto;min-width:165px"><option value="latest">Sort: Latest updates</option><option value="rating">Sort: Best rated</option><option value="likes">Sort: Most liked</option><option value="downloads">Sort: Downloads</option></select><select id="browseAddTarget" aria-label="Target for plus button" style="width:auto;min-width:195px" title="Choose where the plus button and imports add mods"><option value="">+ Add to: Master Mod List</option>${loadouts.map(l=>`<option value="${esc(l.id)}">+ Add to: ${esc(l.name)}</option>`).join('')}</select><button id="browseNewLoadout">New loadout</button><button id="browseApply" class="primary" ${browseTargetLoadout?'':'hidden'}>Review &amp; apply</button></div><a href="https://gta6-mods.fr/en/mods/" target="_blank" rel="noopener noreferrer">Website ↗</a></div>${result.message?`<div class="notice">${esc(result.message)}</div>`:''}<div class="pagination" id="modPager"></div><div class="mod-grid">${browseLoading?'<div class="empty">Loading catalogue…</div>':''}</div><p class="small" id="modFoot"><span id="modCount"></span> · Select a mod to read its description, installation instructions and download options.</p>`;
  $('#modSort').value=modSort;
  $('#browseAddTarget').value=browseTargetLoadout;
  $('#browseNewLoadout').onclick=()=>openLoadoutBuilder();
@@ -359,12 +359,12 @@ function masterItemKey(e){
 let masterListSearch='';
 function renderModLoadoutsPanel(){
  const profiles=state.profiles||[];
- if(!profiles.length)return '<div class="empty">Add a launcher on Home first to create mod loadouts.</div>';
  const allLoadouts=state.modLoadouts||[];
- const loadouts=allLoadouts;
+
  const activeProfileId=libraryLauncher||profiles[0]?.id||'';
+ const loadouts=allLoadouts.map(l=>({...l,active:l.matchingProfiles?.includes(activeProfileId)}));
  const fwBadge=l=>l.framework==='vise'?'<span class="fw-pill fw-vise">VISE</span>':l.framework==='vicehook'?'<span class="fw-pill fw-vh">ViceHook</span>':l.framework==='mixed'?'<span class="fw-pill fw-conflict" title="Mixes VISE-only and ViceHook-only mods">Mixed</span>':'';
- return `<div class="lib-toolbar"><label for="loadoutCaptureProfile">Apply or save on</label><select id="loadoutCaptureProfile">${profiles.map(p=>`<option value="${p.id}" ${p.id===activeProfileId?'selected':''}>${esc(p.name)}</option>`).join('')}</select><button type="button" id="newLoadoutBtn" class="primary">+ New loadout</button><button type="button" id="saveCurrentLoadout">Save current mods</button><button type="button" id="saveCleanLoadout">Save clean (0-mod)</button></div>${loadouts.length?`<div class="lib-list">${loadouts.map(l=>`<article class="lib-tile"><div class="lib-tile-main"><div class="lib-tile-top"><span class="lib-tile-dot${l.active?' is-installed':''}"></span><strong>${esc(l.name)}</strong>${fwBadge(l)}<span class="lib-chip">${esc(l.launcher)}</span>${l.active?'<span class="fw-pill fw-any">Active</span>':''}${l.pendingCount?`<span class="fw-pill fw-vise" title="Queued from Browse Mods">${l.pendingCount} queued</span>`:''}${l.missingCount?`<span class="fw-pill fw-conflict">${l.missingCount} missing</span>`:''}</div><div class="lib-tile-meta"><span>${l.count?l.count+' mod'+(l.count===1?'':'s')+' · '+l.mods.slice(0,5).map(x=>esc(x.name)).join(', ')+(l.mods.length>5?'…':''):'Vanilla / Clean (0 hub mods)'}</span></div></div><div class="lib-tile-actions"><button type="button" class="${l.active?'':'primary'}" data-applyloadout="${l.id}">${l.active?'Re-apply':'Apply'}</button><button type="button" data-editloadout="${l.id}">Edit</button><button type="button" data-renameloadout="${l.id}" data-loadoutname="${esc(l.name)}">Rename</button><button type="button" data-deleteloadout="${l.id}" data-loadoutname="${esc(l.name)}">Delete</button></div></article>`).join('')}</div>`:'<div class="empty">No loadouts saved yet. Click <strong>+ New loadout</strong> or save your currently installed setup.</div>'}`;
+ return `<div class="lib-toolbar"><label for="loadoutCaptureProfile">Apply to / copy from</label><select id="loadoutCaptureProfile">${profiles.map(p=>`<option value="${p.id}" ${p.id===activeProfileId?'selected':''}>${esc(p.name)}</option>`).join('')}</select><button type="button" id="newLoadoutBtn" class="primary">+ New loadout</button><button type="button" id="saveCurrentLoadout">Save current mods</button><button type="button" id="saveCleanLoadout">Save clean (0-mod)</button></div>${loadouts.length?`<div class="lib-list">${loadouts.map(l=>`<article class="lib-tile"><div class="lib-tile-main"><div class="lib-tile-top"><span class="lib-tile-dot${l.active?' is-installed':''}"></span><strong>${esc(l.name)}</strong>${fwBadge(l)}${l.active?'<span class="fw-pill fw-any">Active</span>':''}${l.pendingCount?`<span class="fw-pill fw-vise" title="Queued from Browse Mods">${l.pendingCount} queued</span>`:''}${l.missingCount?`<span class="fw-pill fw-conflict">${l.missingCount} missing</span>`:''}</div><div class="lib-tile-meta"><span>${l.count?l.count+' mod'+(l.count===1?'':'s')+' · '+l.mods.slice(0,5).map(x=>esc(x.name)).join(', ')+(l.mods.length>5?'…':''):'Vanilla / Clean (0 hub mods)'}</span></div></div><div class="lib-tile-actions"><button type="button" class="${l.active?'':'primary'}" data-applyloadout="${l.id}">${l.active?'Re-apply':'Apply'}</button><button type="button" data-editloadout="${l.id}">Edit</button><button type="button" data-renameloadout="${l.id}" data-loadoutname="${esc(l.name)}">Rename</button><button type="button" data-deleteloadout="${l.id}" data-loadoutname="${esc(l.name)}">Delete</button></div></article>`).join('')}</div>`:'<div class="empty">No loadouts saved yet. Click <strong>+ New loadout</strong> or save your currently installed setup.</div>'}`;
 }
 function renderMasterModListPanel(){
  const all=state.masterModList||[];
@@ -377,28 +377,24 @@ function renderMasterModListPanel(){
 const lbDialog=document.createElement('dialog');
 lbDialog.id='loadoutBuilderDialog';
 lbDialog.style.cssText='width:min(1040px,96vw);max-height:90vh;padding:22px 24px';
-lbDialog.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px"><div><h2 id="lbTitle" style="margin:0">New Mod Loadout</h2><p class="small" style="margin:3px 0 0">Drag mods from the Master Mod List (or click +) into your loadout on the left.</p></div><button type="button" id="lbClose" aria-label="Close loadout builder" style="padding:5px 11px;font-size:16px;line-height:1">×</button></div><div class="lb-layout"><section class="lb-col"><div class="lb-fields"><div style="flex:1;min-width:160px"><label for="lbName" style="margin:0 0 4px">Loadout name</label><input id="lbName" maxlength="80" placeholder="e.g. Story Enhanced, Clean RP"></div><div style="min-width:170px"><label for="lbProfile" style="margin:0 0 4px">Launcher</label><select id="lbProfile"></select></div></div><div class="lb-quickbar"><span id="lbCount" class="small" style="font-weight:600">0 mods</span><div style="display:flex;gap:6px"><button type="button" id="lbFillInstalled">Copy installed</button><button type="button" id="lbClearAll">Clear (Vanilla)</button></div></div><div id="lbDropZone" class="lb-dropzone" aria-label="Loadout mods drop zone"></div><div class="actions" style="margin-top:12px;justify-content:flex-end"><button type="button" id="lbCancel">Cancel</button><button type="button" id="lbSave" class="primary">Save loadout</button></div></section><section class="lb-col"><div class="lb-tabs"><button type="button" class="lb-tab active" data-lbtab="master">Master Mod List</button><button type="button" class="lb-tab" data-lbtab="library">All Library Mods</button><button type="button" id="lbBrowseMods" style="margin-left:auto;padding:5px 10px;font-size:12px">Browse mods ↗</button></div><input id="lbSourceSearch" placeholder="Search mods to drag or add…" style="margin:8px 0"><div id="lbSourceList" class="lb-sourcelist"></div></section></div>`;
+lbDialog.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px"><div><h2 id="lbTitle" style="margin:0">New Mod Loadout</h2><p class="small" style="margin:3px 0 0">Add mods from your library. Choose a launcher when you apply this loadout.</p></div><button type="button" id="lbClose" aria-label="Close loadout builder" style="padding:5px 11px;font-size:16px;line-height:1">×</button></div><div class="lb-layout"><section class="lb-col"><div class="lb-fields"><div style="flex:1;min-width:160px"><label for="lbName" style="margin:0 0 4px">Loadout name</label><input id="lbName" maxlength="80" placeholder="e.g. Story Enhanced, Clean RP"></div></div><div class="lb-quickbar"><span id="lbCount" class="small" style="font-weight:600">0 mods</span><div style="display:flex;gap:6px"><button type="button" id="lbFillInstalled">Copy installed</button><button type="button" id="lbClearAll">Clear (Vanilla)</button></div></div><div id="lbDropZone" class="lb-dropzone" aria-label="Loadout mods drop zone"></div><div class="actions" style="margin-top:12px;justify-content:flex-end"><button type="button" id="lbCancel">Cancel</button><button type="button" id="lbSave" class="primary">Save loadout</button></div></section><section class="lb-col"><div class="lb-tabs"><button type="button" class="lb-tab active" data-lbtab="master">Master Mod List</button><button type="button" class="lb-tab" data-lbtab="library">All Library Mods</button><button type="button" id="lbBrowseMods" style="margin-left:auto;padding:5px 10px;font-size:12px">Browse mods ↗</button></div><input id="lbSourceSearch" placeholder="Search mods to drag or add…" style="margin:8px 0"><div id="lbSourceList" class="lb-sourcelist"></div></section></div>`;
 document.body.append(lbDialog);
-let lbState={id:'',name:'',profile:'',mods:[],tab:'master',search:''};
+let lbState={id:'',name:'',framework:'',mods:[],tab:'library',search:''};
 let lbDragItem=null;
 function openLoadoutBuilder(existingLoadoutId=''){
- const profiles=state.profiles||[];
- if(!profiles.length){toast('Add a launcher first.');return}
  const lo=existingLoadoutId?(state.modLoadouts||[]).find(x=>x.id===existingLoadoutId):null;
- const pid=(lo?.profileExists?lo.profile:'')||$('#loadoutCaptureProfile')?.value||libraryLauncher||profiles[0]?.id||'';
  lbState={
   id:lo?.id||'',
   name:lo?.name||'',
-  profile:pid,
+  framework:lo?.framework||'',
   mods:lo?(lo.mods||[]).map(e=>({mod:e.mod||'',name:e.name||'Mod',url:e.url||'',author:e.author||'',image:e.image||'',mode:e.mode||'mods',prefix:e.prefix||'',pendingDownload:!!e.pendingDownload,missing:!!e.missing})):[],
-  tab:'master',
+  tab:'library',
   search:'',
  };
  $('#lbTitle').textContent=lo?'Edit Loadout · '+lo.name:'New Mod Loadout';
  $('#lbName').value=lbState.name;
- $('#lbProfile').innerHTML=profiles.map(p=>`<option value="${p.id}" ${p.id===lbState.profile?'selected':''}>${esc(p.name)}</option>`).join('');
  $('#lbSourceSearch').value='';
- lbDialog.querySelectorAll('.lb-tab').forEach(t=>t.classList.toggle('active',t.dataset.lbtab==='master'));
+ lbDialog.querySelectorAll('.lb-tab').forEach(t=>t.classList.toggle('active',t.dataset.lbtab===lbState.tab));
  renderLoadoutBuilder();
  if(!lbDialog.open)lbDialog.showModal();
 }
@@ -484,13 +480,13 @@ function renderLoadoutBuilder(){
 $('#lbClose').onclick=()=>lbDialog.close();
 $('#lbCancel').onclick=()=>lbDialog.close();
 $('#lbName').oninput=e=>{lbState.name=e.target.value};
-$('#lbProfile').onchange=e=>{lbState.profile=e.target.value;renderLoadoutBuilder()};
 $('#lbSourceSearch').oninput=e=>{lbState.search=e.target.value;renderLoadoutBuilder()};
 $('#lbBrowseMods').textContent='Save & browse mods';
 $('#lbBrowseMods').onclick=()=>saveBuilder(true);
 $('#lbClearAll').onclick=()=>{lbState.mods=[];renderLoadoutBuilder()};
 $('#lbFillInstalled').onclick=()=>{
- const pid=lbState.profile;
+ const pid=$('#loadoutCaptureProfile')?.value||libraryLauncher;
+ if(!pid){toast('Select a launcher in Loadouts to copy installed mods.');return}
  const inst=(state.packages||[]).filter(p=>p.kind!=='installer'&&(p.installations||[]).some(i=>i.profile===pid));
  lbState.mods=inst.map(p=>({mod:p.id,name:p.name,url:p.source||'',mode:'mods',prefix:'',pendingDownload:false,missing:false}));
  renderLoadoutBuilder();
@@ -515,10 +511,11 @@ $('#lbSave').onclick=()=>saveBuilder(false);
 async function saveBuilder(browse){
  const name=$('#lbName').value.trim();
  if(!name){toast('Give the loadout a name.');$('#lbName').focus();return}
- const payload={profile:lbState.profile,name,mods:lbState.mods};
+ const existing=(state.modLoadouts||[]).find(l=>l.name.trim().toLowerCase()===name.toLowerCase());
+ const payload={name,mods:lbState.mods,framework:lbState.framework};
  if(lbState.id)payload.id=lbState.id;
  if(await api('mod-loadout-save',payload)){
-  toast((lbState.id?'Updated':'Created')+' loadout "'+name+'".');
+  toast((lbState.id||existing?'Updated':'Created')+' loadout "'+name+'".');
   lbDialog.close();
   if(browse||page==='browse'){
    browseTargetLoadout=state.savedLoadoutId;
@@ -628,7 +625,7 @@ function renderLibrary(){
  if($('#libraryOrder'))$('#libraryOrder').value=libraryOrder;
  if($('#librarySearch'))$('#librarySearch').oninput=e=>{const cursor=e.target.selectionStart;librarySearch=e.target.value;renderLibrary();const el=$('#librarySearch');if(el){el.focus();el.setSelectionRange(cursor,cursor)}};
  if($('#masterListSearch'))$('#masterListSearch').oninput=e=>{const cursor=e.target.selectionStart;masterListSearch=e.target.value;renderLibrary();const el=$('#masterListSearch');if(el){el.focus();el.setSelectionRange(cursor,cursor)}};
- for(const [id,set]of [['libraryLauncher',v=>libraryLauncher=v],['libraryFramework',v=>libraryFramework=v],['libraryStatus',v=>libraryStatus=v],['libraryOrder',v=>libraryOrder=v]]){const el=$('#'+id);if(el)el.onchange=e=>{set(e.target.value);renderLibrary()}}
+ for(const [id,set]of [['loadoutCaptureProfile',v=>libraryLauncher=v],['libraryLauncher',v=>libraryLauncher=v],['libraryFramework',v=>libraryFramework=v],['libraryStatus',v=>libraryStatus=v],['libraryOrder',v=>libraryOrder=v]]){const el=$('#'+id);if(el)el.onchange=e=>{set(e.target.value);renderLibrary()}}
 }
 function renderLibraryDetail(m){
  const isExe=m.kind==='installer',comp=modCompatInfo(m),curOverride=comp.manualOverride?modCompatCode(m):'auto';
@@ -803,8 +800,9 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   }
  }
  if(b.id==='saveCurrentLoadout'||b.id==='saveCleanLoadout'){
-  const pid=$('#loadoutCaptureProfile')?.value||libraryLauncher||state.profiles[0]?.id;if(!pid)return;
   const isClean=b.id==='saveCleanLoadout';
+  const pid=isClean?'':$('#loadoutCaptureProfile')?.value;
+  if(!isClean&&!pid){toast('Choose a launcher to copy installed mods.');return}
   const name=prompt(isClean?'Name for clean (0-mod) loadout:':'Name for current mod loadout:',isClean?'Clean / FasterMP':'My Mod Loadout');
   if(!name)return;
   if(await api('mod-loadout-save',{profile:pid,name:name.trim(),empty:isClean}))toast('Saved loadout "'+name.trim()+'".');
@@ -813,7 +811,9 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.libview){libraryView=b.dataset.libview;renderLibrary();return}
  if(b.dataset.applyloadout){
   const lo=state.modLoadouts.find(x=>x.id===b.dataset.applyloadout);
-  await reviewLoadout(lo.id,$('#loadoutCaptureProfile')?.value||libraryLauncher||lo.profile);
+  const pid=$('#loadoutCaptureProfile')?.value;
+  if(!pid){toast('Choose a launcher to apply this loadout.');return}
+  await reviewLoadout(lo.id,pid);
   return;
  }
  if(b.dataset.renameloadout){
@@ -1086,11 +1086,11 @@ async function reviewLoadout(id,profile=''){
    const current=state.frameworks[plan.profile]?.framework;
    const options=plan.alternatives.sort((a,b)=>Number(b.framework===current)-Number(a.framework===current)||b.mods.length-a.mods.length);
    const rows=options.map(x=>[x.label+' · '+x.mods.length+' mods','Leaves out '+x.excluded.join(', '),true]);
-   const choice=await modReview('Two loaders required','Choose a compatible copy for '+plan.launcher+'. The original stays unchanged.',rows,options[0].label+' copy',options[1].label+' copy',removeOptions(id,plan.profile,state.modLoadouts.find(x=>x.id===id).mods.filter(m=>options.some(x=>x.excluded.includes(m.name)))));
+   const choice=await modReview('Two loaders required','Save or update a compatible copy for '+plan.launcher+'. The original stays unchanged.',rows,options[0].label+' copy',options[1].label+' copy',removeOptions(id,plan.profile,state.modLoadouts.find(x=>x.id===id).mods.filter(m=>options.some(x=>x.excluded.includes(m.name)))));
    if(!choice)return false;
    const part=options[choice==='other'?1:0];
    const name=plan.name.slice(0,65)+' · '+part.label;
-   if(!await api('mod-loadout-save',{profile:plan.profile,name,mods:part.mods,framework:part.framework}))return false;
+   if(!await api('mod-loadout-save',{name,mods:part.mods,framework:part.framework}))return false;
    return reviewLoadout(state.savedLoadoutId,plan.profile);
   }
   const problems=[...plan.missing,...plan.pendingDownload,...plan.incompatible];

@@ -18,7 +18,9 @@ function buildCommands(){
   items.push({label:`Launch ${p.name} in Safe Mode (No Mods)`,meta:'Safe Mode',run:()=>api('launch',{id:p.id,direct:true,safeMode:true})});
  }
  for(const l of (state?.modLoadouts||[])){
-  items.push({label:`Switch loadout: ${l.name} (${l.launcher})`,meta:'Mod Loadout',run:async()=>{if(confirm(`Switch ${l.launcher} to loadout "${l.name}"?`))await api('mod-loadout-apply',{loadout:l.id})}});
+  for(const p of state.profiles||[]){
+   items.push({label:`Switch loadout: ${l.name} (${p.name})`,meta:'Mod Loadout',run:()=>reviewLoadout(l.id,p.id)});
+  }
  }
  for(const [pg,lbl] of [['home','Go to Home'],['saves','Go to Saves'],['mods','Go to Mod Library'],['browse','Go to Browse Mods'],['settings','Go to Settings'],['recordings','Go to Recordings'],['fastermp','Go to FasterMP'],['tools','Go to Tools, Health & Benchmarks']]){
   items.push({label:lbl,meta:'Page',run:()=>{page=pg;render()}});

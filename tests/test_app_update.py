@@ -37,6 +37,12 @@ class UpdateTests(unittest.TestCase):
         self.assertTrue(self.url.endswith('/maddenaims/Vicehub/zip/refs/tags/v1.10.0')); self.assertIn('-Update', cmd)
         self.assertTrue(Path(cmd[cmd.index('-File') + 1]).is_file()); self.assertEqual(cmd[cmd.index('-InstallDir') + 1], str(self.root))
 
+    def test_skip_mistagged_release(self):
+        self.tags = ['v2.6.3', 'v2.7.0']
+        self.assertEqual(up.latest(), '2.6.3')
+        self.tags.append('v2.7.1')
+        self.assertEqual(up.latest(), '2.7.1')
+
     def test_bad_downloads_are_refused(self):
         for change in ({'VERSION': '1.0.0'}, {'install.ps1': None}, {'../../evil.py': 'x'}):
             files = dict(self.files, **change); self.files, keep = {k: v for k, v in files.items() if v is not None}, self.files

@@ -38,7 +38,8 @@ def _read(path):
 def latest():
     """Newest version tag, e.g. '1.2.0'. Tags that are not plain versions (betas) are ignored."""
     tags = json.loads(mm.fetch('https://api.github.com/repos/' + REPO + '/tags?per_page=100'))
-    versions = [number(t.get('name')) for t in tags]
+    # The published v2.7.0 tag points to the 2.6.3 archive.
+    versions = [number(t.get('name')) for t in tags if t.get('name') != 'v2.7.0']
     return '.'.join(map(str, max(v for v in versions if v))) if any(versions) else ''
 
 
@@ -78,7 +79,10 @@ def extract(path, folder, version):
             with z.open(i) as src, target.open('wb') as out: shutil.copyfileobj(src, out)
     missing = [n for n in NEEDED if not (folder / n).is_file()]
     if missing: raise ValueError('The update is incomplete: ' + ', '.join(missing) + ' is missing.')
-    if number((folder / 'VERSION').read_text(encoding='utf-8')) != number(version): raise ValueError('The update has the wrong version number.')
+    packaged = number((folder / 'VERSION').read_text(encoding='utf-8'))
+    if not packaged or packaged != number(version):
+        found = '.'.join(map(str, packaged)) if packaged else 'an invalid version'
+        raise ValueError(f'Expected ViceHub {version}, but the download contains {found}. Nothing was installed. Check for updates again later.')
 
 
 def install(h):
