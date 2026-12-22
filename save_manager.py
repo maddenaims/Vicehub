@@ -7,7 +7,7 @@ Save layout (shared by every runtime here):
 The runtime loads the highest complete v<N>. Blob `0` starts with an `ASAV`
 header: UTF-16 mission name at 0x28 and the completion percentage as a
 little-endian float at 0x158."""
-import io, json, math, os, re, shutil, struct, subprocess, threading, time, uuid, zipfile
+import hashlib, io, json, math, os, re, shutil, struct, subprocess, threading, time, uuid, zipfile
 from pathlib import Path
 
 SLOT = re.compile(r'^SARC(\d{4})~[0-9A-Fa-f]{1,32}$')
@@ -273,7 +273,7 @@ def listing(h):
             launchers.append({'id': p['id'], 'name': p['name'], 'folder': p.get('saves') or '', 'slots': [], 'backups': [], 'error': str(e)})
     if len(_cache) > 4000:
         _cache.clear()
-    return {'launchers': launchers, 'vault': vault_slots(h), 'recent': recent(h, launchers)}
+    return {'launchers': launchers, 'vault': vault_slots(h), 'recent': recent(h, launchers), 'autoGrab': auto_grab_status(h)}
 
 
 def _arc_prefix(parts):
@@ -358,9 +358,14 @@ def import_slot(h, args):
             count = _zip_version_dir(out, root / key, key, slot)
     if not count:
         raise ValueError('The save had no files to import.')
+    data = buf.getvalue()
+    fp = _zip_bytes_fingerprint(data)
     name = valid_name(args.get('name') or _default_name(slot))
-    sid = _write_vault(h, buf.getvalue(), dict(name=name, profile=origin, files=count, kind='slot', slot=slot['slot'],
-                                               mission=slot['mission'], completion=slot['completion']))
+    meta = dict(name=name, profile=origin, files=count, kind='slot', slot=slot['slot'],
+                mission=slot['mission'], completion=slot['completion'])
+    if fp:
+        meta['fingerprint'] = fp
+    sid = _write_vault(h, data, meta)
     h.event('Imported save into hub: ' + name)
     return sid
 
@@ -395,6 +400,7 @@ def rename(h, args):
     meta = json.loads(meta_path.read_text(encoding='utf-8')) if meta_path.exists() else {'id': args['snapshot'], 'profile': 'Hub', 'created': '', 'files': 0}
     old = meta.get('name', '')
     meta['name'] = valid_name(args.get('name'))
+    meta['userRenamed'] = True
     tmp = meta_path.with_suffix('.json.tmp')
     tmp.write_text(json.dumps(meta), encoding='utf-8')
     tmp.replace(meta_path)
@@ -405,10 +411,19 @@ def delete(h, args):
     z = h.archive(args.get('snapshot'))
     meta_path = z.with_suffix('.json')
     name = args['snapshot']
+    meta = {}
     try:
-        name = json.loads(meta_path.read_text(encoding='utf-8')).get('name', name)
+        meta = json.loads(meta_path.read_text(encoding='utf-8'))
+        name = meta.get('name', name)
     except (OSError, ValueError):
         pass
+    fp = meta.get('fingerprint') or _zip_slot_fingerprint(z)
+    if fp:
+        dismissed = auto_grab_settings(h)['dismissed']
+        if fp not in dismissed:
+            dismissed.append(fp)
+            if len(dismissed) > 300:
+                del dismissed[:-300]
     z.unlink()
     meta_path.unlink(missing_ok=True)
     h.event('Deleted hub save: ' + name)
@@ -537,6 +552,232 @@ def recent(h, launchers):
     return out
 
 
+def _fingerprint_entries(entries):
+    if not entries:
+        return ''
+    sha = hashlib.sha256()
+    for fname, raw in sorted(entries, key=lambda x: x[0].lower()):
+        sha.update(fname.lower().encode('utf-8'))
+        sha.update(b'\0')
+        sha.update(str(len(raw)).encode('ascii'))
+        sha.update(b'\0')
+        sha.update(raw)
+    return sha.hexdigest()
+
+
+def _slot_fingerprint(vdir):
+    try:
+        if not _plain_dir(vdir):
+            return ''
+        entries = []
+        for f in vdir.iterdir():
+            if f.is_file() and not f.is_symlink():
+                entries.append((f.name, f.read_bytes()))
+        return _fingerprint_entries(entries)
+    except OSError:
+        return ''
+
+
+def _zip_bytes_fingerprint(data):
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            versions = _zip_versions(z)
+            if len(versions) != 1:
+                return ''
+            _, prefix = next(iter(versions.values()))
+            entries = []
+            for i in z.infolist():
+                name = i.filename.replace('\\', '/')
+                if not i.is_dir() and name.startswith(prefix + '/') and '/' not in name[len(prefix) + 1:]:
+                    entries.append((name[len(prefix) + 1:], z.read(i)))
+            return _fingerprint_entries(entries)
+    except (OSError, zipfile.BadZipFile, KeyError, ValueError):
+        return ''
+
+
+def _zip_slot_fingerprint(zpath):
+    try:
+        st = zpath.stat()
+    except OSError:
+        return ''
+    key = ('zfp', str(zpath), st.st_mtime_ns, st.st_size)
+    if key in _cache:
+        return _cache[key]
+    try:
+        fp = _zip_bytes_fingerprint(zpath.read_bytes())
+    except OSError:
+        fp = ''
+    _cache[key] = fp
+    return fp
+
+
+def auto_grab_settings(h):
+    cfg = h.state.setdefault('saveAutoGrab', {})
+    if 'enabled' not in cfg:
+        cfg['enabled'] = True
+    cfg.setdefault('lastRun', '')
+    cfg.setdefault('lastGrabbed', 0)
+    cfg.setdefault('lastUpdated', 0)
+    if not isinstance(cfg.get('dismissed'), list):
+        cfg['dismissed'] = []
+    return cfg
+
+
+def auto_grab_status(h):
+    cfg = h.state.get('saveAutoGrab') or {}
+    return {
+        'enabled': bool(cfg.get('enabled', True)),
+        'lastRun': str(cfg.get('lastRun') or ''),
+        'lastGrabbed': int(cfg.get('lastGrabbed') or 0),
+        'lastUpdated': int(cfg.get('lastUpdated') or 0),
+    }
+
+
+def auto_grab(h, force=False, include_dismissed=False, profiles=None):
+    """Automatically grab live save slots from existing launchers into the hub vault so they can be used in other launchers."""
+    cfg = auto_grab_settings(h)
+    if not force and not cfg.get('enabled', True):
+        return {'grabbed': 0, 'updated': 0, 'total': 0, 'skipped': 'disabled', 'enabled': False, 'lastRun': cfg.get('lastRun', '')}
+    if not force and running_game().get('running'):
+        return {'grabbed': 0, 'updated': 0, 'total': 0, 'skipped': 'running', 'enabled': True, 'lastRun': cfg.get('lastRun', '')}
+    vault = h.DATA / 'saves'
+    vault.mkdir(parents=True, exist_ok=True)
+    known_fps = set()
+    by_auto_key = {}
+    for meta_path in vault.glob('*.json'):
+        sid = meta_path.stem
+        zpath = vault / (sid + '.zip')
+        if not zpath.is_file():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            meta = {}
+        fp = meta.get('fingerprint') or _zip_slot_fingerprint(zpath)
+        if fp:
+            known_fps.add(fp)
+        if meta.get('autoGrab') and meta.get('autoGrabKey') and not meta.get('userRenamed'):
+            by_auto_key[meta['autoGrabKey']] = (sid, meta)
+    dismissed = set() if include_dismissed else set(cfg.get('dismissed') or [])
+    target_profiles = list(profiles) if profiles is not None else list(h.state.get('profiles') or [])
+    grabbed = 0
+    updated = 0
+    now = time.time()
+    for p in target_profiles:
+        if not p.get('saves'):
+            continue
+        try:
+            root = h.directory(p['saves'])
+            slots = dir_slots(root)
+        except (OSError, ValueError):
+            continue
+        for slot in slots:
+            if not force and (now - (slot.get('stamp') or 0)) < 2.0:
+                continue
+            container = root / slot['key']
+            vdir = container / ('v%d' % slot['version'])
+            fp = _slot_fingerprint(vdir)
+            if not fp or fp in known_fps:
+                continue
+            if not include_dismissed and fp in dismissed:
+                continue
+            buf = io.BytesIO()
+            try:
+                with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as out:
+                    count = _zip_version_dir(out, container, slot['key'], slot)
+            except (OSError, ValueError):
+                continue
+            if not count:
+                continue
+            data = buf.getvalue()
+            auto_key = p['id'] + '::' + slot['key']
+            name = _default_name(slot)
+            meta = dict(
+                name=name,
+                profile=p['name'],
+                files=count,
+                kind='slot',
+                slot=slot['slot'],
+                mission=slot['mission'],
+                completion=slot['completion'],
+                autoGrab=True,
+                autoGrabKey=auto_key,
+                sourceLauncherId=p['id'],
+                fingerprint=fp,
+            )
+            if auto_key in by_auto_key:
+                sid, _ = by_auto_key[auto_key]
+                part = vault / (sid + '.zip.part')
+                part.write_bytes(data)
+                part.replace(vault / (sid + '.zip'))
+                full_meta = dict(id=sid, created=time.strftime('%Y-%m-%d %H:%M:%S'), **meta)
+                mpath = vault / (sid + '.json')
+                mtmp = mpath.with_suffix('.json.tmp')
+                mtmp.write_text(json.dumps(full_meta), encoding='utf-8')
+                mtmp.replace(mpath)
+                by_auto_key[auto_key] = (sid, full_meta)
+                updated += 1
+            else:
+                sid = _write_vault(h, data, meta)
+                by_auto_key[auto_key] = (sid, meta)
+                grabbed += 1
+            known_fps.add(fp)
+            if fp in cfg['dismissed']:
+                cfg['dismissed'] = [x for x in cfg['dismissed'] if x != fp]
+    cfg['lastRun'] = time.strftime('%Y-%m-%d %H:%M:%S')
+    cfg['lastGrabbed'] = grabbed
+    cfg['lastUpdated'] = updated
+    if grabbed or updated:
+        parts = []
+        if grabbed:
+            parts.append(f'{grabbed} new save' + ('' if grabbed == 1 else 's'))
+        if updated:
+            parts.append(f'updated {updated} save' + ('' if updated == 1 else 's'))
+        h.event('Auto-grabbed ' + ' and '.join(parts) + ' into the hub')
+        h.persist()
+    return {'grabbed': grabbed, 'updated': updated, 'total': grabbed + updated, 'enabled': bool(cfg.get('enabled', True)), 'lastRun': cfg['lastRun']}
+
+
+_AUTO_GRAB_MONITOR_STARTED = False
+
+
+def start_auto_grab_monitor(h):
+    """Background daemon that grabs launcher saves on startup, after a game closes, and periodically when idle."""
+    global _AUTO_GRAB_MONITOR_STARTED
+    if _AUTO_GRAB_MONITOR_STARTED:
+        return
+    _AUTO_GRAB_MONITOR_STARTED = True
+
+    def loop():
+        time.sleep(1.0)
+        try:
+            with h.LOCK:
+                auto_grab(h)
+        except Exception:
+            pass
+        was_running = False
+        last_check = time.monotonic()
+        while True:
+            time.sleep(15.0)
+            try:
+                is_running = bool(running_game().get('running'))
+                now = time.monotonic()
+                if was_running and not is_running:
+                    time.sleep(3.0)
+                    with h.LOCK:
+                        auto_grab(h)
+                    last_check = time.monotonic()
+                elif not is_running and (now - last_check) >= 30.0:
+                    with h.LOCK:
+                        auto_grab(h)
+                    last_check = time.monotonic()
+                was_running = is_running
+            except Exception:
+                pass
+
+    threading.Thread(target=loop, daemon=True, name='vicehub-save-autograb').start()
+
+
 def action(h, name, args):
     if name == 'save-import':
         import_slot(h, args)
@@ -546,6 +787,16 @@ def action(h, name, args):
         rename(h, args)
     elif name == 'save-delete':
         delete(h, args)
+    elif name == 'save-auto-grab':
+        return auto_grab(h, force=True, include_dismissed=bool(args.get('includeDismissed', True)))
+    elif name == 'save-auto-grab-toggle':
+        cfg = auto_grab_settings(h)
+        enabled = bool(args.get('enabled', True))
+        cfg['enabled'] = enabled
+        h.event(('Enabled' if enabled else 'Paused') + ' automatic save grabbing from launchers')
+        if enabled:
+            return auto_grab(h)
+        return {'grabbed': 0, 'updated': 0, 'total': 0, 'enabled': False, 'lastRun': cfg.get('lastRun', '')}
     else:
         raise ValueError('Unknown save action.')
 

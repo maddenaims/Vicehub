@@ -56,16 +56,19 @@ def new_profile(**values):
 def add_found(paths):
     """Add launchers found on this PC, skipping those already in the hub. Returns how many were added."""
     known={os.path.normcase(str(Path(p['exe']).resolve())) for p in state['profiles'] if p.get('exe')}
-    added=0
+    added_profiles=[]
     for exe in paths:
         if os.path.normcase(str(Path(exe).resolve())) in known: continue
         p=new_profile(name=discovery.display_name(exe,{p['name'] for p in state['profiles']}),exe=str(exe))
         discovery.complete(p, create_missing=True)
         if not p.get('releaseUrl'):
             p['needsReleasePrompt']=True
-        state['profiles'].append(p); added+=1
+        state['profiles'].append(p); added_profiles.append(p)
         event('Added '+p['name'])
-    return added
+    if added_profiles:
+        try: save_manager.auto_grab(sys.modules[__name__], profiles=added_profiles)
+        except Exception: pass
+    return len(added_profiles)
 
 def auto_discover():
     """Auto-detect launchers once on a fresh install (when no launchers are configured yet)."""
@@ -449,7 +452,9 @@ class Handler(BaseHTTPRequestHandler):
                 if action.startswith('mod-'):
                     mod_manager.action(sys.modules[__name__],action,args)
                 elif action.startswith('save-'):
-                    save_manager.action(sys.modules[__name__],action,args)
+                    res=save_manager.action(sys.modules[__name__],action,args)
+                    if isinstance(res, dict):
+                        persist(); self.respond(dict(view(), autoGrabResult=res)); return
                 elif action in ('settings-save','preset-save','preset-apply','preset-delete','preset-rename'):
                     settings_manager.action(sys.modules[__name__],action,args)
                 elif action=='profile':
@@ -472,6 +477,8 @@ class Handler(BaseHTTPRequestHandler):
                     p.update({k:args[k] for k in ['name','exe','saves','mods']})
                     discovery.complete(p, create_missing=True)
                     event('Configured '+p['name'])
+                    try: save_manager.auto_grab(sys.modules[__name__], profiles=[p])
+                    except Exception: pass
                 elif action=='profile-remove': remove_profile(p)
                 elif action=='profile-reorder':
                     session_sync.reorder_profiles(sys.modules[__name__], args.get('order', []))
@@ -541,6 +548,7 @@ if __name__=='__main__':
         threading.Thread(target=auto_discover, daemon=True).start()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     recordings.start_monitor(sys.modules[__name__])
+    save_manager.start_auto_grab_monitor(sys.modules[__name__])
     app_update.clean_up(sys.modules[__name__])
     url=f'http://127.0.0.1:{server.server_port}'
     (DATA/'desktop-server.json').write_text(json.dumps({'url':url,'pid':os.getpid()}),encoding='utf-8')

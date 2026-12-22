@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.2
+
+- **Automatic Cross-Launcher Save Grabbing**: Automatically pulls live save slots from all configured launchers into the ViceHub save vault on startup, when adding or configuring a launcher, after a game closes, and periodically while idle—making every launcher's saves immediately ready to play or import in any other launcher.
+- **Content-Based Deduplication & Safe Updates**: Fingerprints save slot contents (SHA-256) so restoring or playing a hub save in another launcher never creates duplicate entries, updates existing auto-grabbed entries in place as slots progress (while preserving manually renamed saves), and respects deleted saves so they aren't automatically re-added until updated or manually grabbed.
+- **Saves Page Auto-Grab Controls**: Added an **Auto-grab saves from launchers** toggle, last-synced status, one-click **Grab saves now** button, and **Auto-grabbed** vault badges on the **Saves** page.
+
 ## 2.2.1
 
 - **ViceHook / VISE Mod Framework Compatibility System**: Automatically detects each launcher's active script framework (`ViceHook`, `VISE`, `Conflict`, or `None`) and classifies imported mods and loaders by binary and file markers (`ViceHook`, `VISE`, `ViceHook + VISE`, or `Universal`), with a manual per-mod compatibility override and reset in the Mod Library.

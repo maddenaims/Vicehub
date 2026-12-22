@@ -195,4 +195,74 @@ class DirectPlayTests(unittest.TestCase):
         self.assertEqual(env['LARP_DLSS_PATH'], str(self.root/'vodka/dlss'))
         self.assertNotIn('LARP_MNK_BINDINGS', env)
 
+class AutoGrabTests(unittest.TestCase):
+    setUp = SaveTests.setUp; tearDown = SaveTests.tearDown; profile = SaveTests.profile
+
+    def _age(self, vdir, seconds=10):
+        t = os.path.getmtime(vdir / '0') - seconds
+        for f in vdir.iterdir():
+            os.utime(f, (t, t))
+
+    def test_auto_grab_dedup_update_dismiss_and_cross_launcher_restore(self):
+        a, sa = self.profile('LauncherA')
+        b, sb = self.profile('LauncherB')
+        v_a1 = make_slot(sa, 1, 2, 'Don Gone', 19.8)
+        self._age(v_a1)
+        v_b2 = make_slot(sb, 2, 1, 'Buck Me', 13.86)
+        self._age(v_b2)
+
+        # Initial auto-grab pulls both launchers' saves into the hub vault.
+        res = sm.auto_grab(hub)
+        self.assertEqual((res['grabbed'], res['updated']), (2, 0))
+        metas = [json.loads(p.read_text(encoding='utf-8')) for p in (hub.DATA/'saves').glob('*.json')]
+        self.assertEqual(len(metas), 2)
+        self.assertTrue(all(m.get('autoGrab') and m.get('fingerprint') for m in metas))
+
+        # Running again is a no-op.
+        res2 = sm.auto_grab(hub)
+        self.assertEqual((res2['grabbed'], res2['updated']), (0, 0))
+
+        # Restore LauncherA's grabbed save into LauncherB: LauncherB now has the same save content.
+        # Auto-grab must NOT create a duplicate copy in the hub!
+        a_meta = next(m for m in metas if m['profile'] == 'LauncherA')
+        hub.restore(b, a_meta['id'])
+        for f in sb.rglob('*'):
+            if f.is_file():
+                t = os.path.getmtime(f) - 10
+                os.utime(f, (t, t))
+        res3 = sm.auto_grab(hub)
+        self.assertEqual((res3['grabbed'], res3['updated']), (0, 0))
+        b_slots = {s['number']: s for s in sm.listing(hub)['launchers'][1]['slots']}
+        self.assertEqual(b_slots[1]['mission'], 'Don Gone')
+
+        # Progress LauncherA's Slot 1 to v3 -> updates the existing auto-grabbed vault entry in-place.
+        v_a1_new = make_slot(sa, 1, 3, 'Behind on Payments', 31.68)
+        self._age(v_a1_new)
+        res4 = sm.auto_grab(hub)
+        self.assertEqual((res4['grabbed'], res4['updated']), (0, 1))
+        updated_meta = json.loads((hub.DATA/'saves'/(a_meta['id'] + '.json')).read_text(encoding='utf-8'))
+        self.assertEqual(updated_meta['mission'], 'Behind on Payments')
+        self.assertEqual(updated_meta['completion'], 31.68)
+
+        # Deleting an auto-grabbed save dismisses its fingerprint so background auto-grab won't re-add it.
+        sm.action(hub, 'save-delete', {'snapshot': a_meta['id']})
+        sm.auto_grab(hub)
+        missions_after_del = [json.loads(p.read_text(encoding='utf-8')).get('mission') for p in (hub.DATA/'saves').glob('*.json')]
+        self.assertNotIn('Behind on Payments', missions_after_del)
+
+        # Manual "Grab saves now" (includeDismissed=True) re-grabs the dismissed save.
+        res6 = sm.action(hub, 'save-auto-grab', {'includeDismissed': True})
+        self.assertEqual(res6['grabbed'], 1)
+        missions_after_manual = [json.loads(p.read_text(encoding='utf-8')).get('mission') for p in (hub.DATA/'saves').glob('*.json')]
+        self.assertIn('Behind on Payments', missions_after_manual)
+
+        # Toggle off pauses automatic grabbing; toggle back on resumes it.
+        res_off = sm.action(hub, 'save-auto-grab-toggle', {'enabled': False})
+        self.assertFalse(res_off['enabled'])
+        v_a3 = make_slot(sa, 3, 1, 'New Mission', 45.0)
+        self._age(v_a3)
+        self.assertEqual(sm.auto_grab(hub)['skipped'], 'disabled')
+        res_on = sm.action(hub, 'save-auto-grab-toggle', {'enabled': True})
+        self.assertEqual(res_on['grabbed'], 1)
+
 if __name__ == '__main__': unittest.main()
