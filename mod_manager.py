@@ -103,8 +103,11 @@ _VICEHOOK_ONLY_EXPORTS=(b'phoneappadd',b'phoneappshown',b'vicemenu',b'vicelua')
 _VISE_ONLY_MARKERS=(b'vise_core.dll',b'scripthookvi')
 _VISE_LUAU_MARKERS=('phone_comms','social_feed','vise_core')
 _VI_RADIO_MARKERS=(b'vi_radio',b'viradio',b'viradio_register',b'vi_radio.asi',b'vi_radio.dll')
-_VICEHOOK_LOADER_FILES=('vicehook.dll','vicelua.asi','viceluau.asi','vicemenu.asi','vicejs.asi','vicemodsdk.asi')
-_VISE_LOADER_ROOT_FILES=('vise_core.dll','vise.ini','xinput1_4.dll')
+_VICEHOOK_LOADER_FILES=('vicehook.dll','vicehook.ini','vicelua.asi','viceluau.asi','vicemenu.asi','vicejs.asi','vicemodsdk.asi')
+_VISE_LOADER_ROOT_FILES=('vise_core.dll','vise.ini','xinput1_4.dll','vicehook.ini')
+_VISE_BUILTIN_PLUGIN_PREFIX='vise-'
+_FRAMEWORK_STASH_DIRNAME='.vicehub-stash'
+_RUNNER_BIN_EXES=('larp.exe','larp-znver5.exe','larp64.exe')
 _MAX_BIN_SCAN=8*1024*1024
 
 KNOWN_DEPENDENCIES={
@@ -130,14 +133,54 @@ def _find_file_ci(folder,filename):
         return None
     return None
 
+def runner_root_dir(profile):
+    exe=profile.get('exe') or ''
+    return Path(exe).parent if exe else None
+
+def runner_bin_dir(profile):
+    r"""Return the folder holding the actual runner executable (e.g. LMB's bin\ or VODKA's root)."""
+    root=runner_root_dir(profile)
+    if not root:return None
+    bin_dir=root/'bin'
+    if bin_dir.is_dir() and not bin_dir.is_symlink() and not bin_dir.is_junction():
+        if any(_find_file_ci(bin_dir,fn) for fn in _RUNNER_BIN_EXES):
+            return bin_dir
+    eng_dir=root/'engine'
+    if eng_dir.is_dir() and not eng_dir.is_symlink() and not eng_dir.is_junction():
+        if _find_file_ci(eng_dir,'aura.exe'):
+            return eng_dir
+    return root
+
+def framework_stash_dir(profile,framework=''):
+    root=runner_root_dir(profile)
+    if not root:return None
+    base=root/_FRAMEWORK_STASH_DIRNAME
+    return (base/framework) if framework else base
+
+def _has_stash_files(profile,framework):
+    d=framework_stash_dir(profile,framework)
+    if not d or not d.is_dir():return False
+    try:
+        return any(True for _ in d.iterdir())
+    except OSError:
+        return False
+
 def detect_framework(profile):
     """Detect whether a launcher uses ViceHook, VISE, both (conflict), or neither."""
-    exe=profile.get('exe') or ''
-    root=Path(exe).parent if exe else None
+    root=runner_root_dir(profile)
+    bin_dir=runner_bin_dir(profile)
     mods_dir=Path(profile['mods']) if profile.get('mods') else (root/'mods' if root else None)
-    vise_core=_find_file_ci(root,'vise_core.dll') or _find_file_ci(mods_dir,'vise_core.dll')
-    vise_ini=_find_file_ci(root,'vise.ini')
-    vise_menu=_find_file_ci(root/'plugins','vise-menu.asi') if root else None
+    vise_dirs=[]
+    for d in (bin_dir,root):
+        if d and all(str(d).casefold()!=str(x).casefold() for x in vise_dirs):
+            vise_dirs.append(d)
+    vise_core=None;vise_ini=None;vise_menu=None
+    for d in vise_dirs:
+        vise_core=vise_core or _find_file_ci(d,'vise_core.dll')
+        vise_ini=vise_ini or _find_file_ci(d,'vise.ini')
+        vise_menu=vise_menu or _find_file_ci(d/'plugins','vise-menu.asi')
+    if not vise_core:
+        vise_core=_find_file_ci(mods_dir,'vise_core.dll')
     has_vise=bool(vise_core or vise_ini or vise_menu)
     vh_dll=_find_file_ci(mods_dir,'ViceHook.dll')
     if not vh_dll and root and (not mods_dir or (root/'mods').resolve()!=mods_dir.resolve()):
@@ -145,13 +188,15 @@ def detect_framework(profile):
     has_vicehook=bool(vh_dll)
     has_luau=bool(_find_file_ci(mods_dir,'ViceLuau.asi'))
     has_lua=bool(_find_file_ci(mods_dir,'ViceLua.asi'))
+    stashed=[fw for fw in ('vicehook','vise') if _has_stash_files(profile,fw)]
+    bin_str=str(bin_dir) if bin_dir else ''
     if has_vise and has_vicehook:
-        return dict(framework='conflict',label='Conflict',hasViceHook=True,hasVise=True,hasViceLuau=has_luau,hasViceLua=has_lua,conflictFile=str(vh_dll),detail='Both VISE and ViceHook.dll are present — remove duplicate ViceHook.dll from mods\\ to avoid startup crashes.')
+        return dict(framework='conflict',label='Conflict',hasViceHook=True,hasVise=True,hasViceLuau=has_luau,hasViceLua=has_lua,conflictFile=str(vh_dll),binDir=bin_str,stashedFrameworks=stashed,detail='Both VISE and ViceHook.dll are present — remove duplicate ViceHook.dll from mods\\ to avoid startup crashes.')
     if has_vise:
-        return dict(framework='vise',label='VISE',hasViceHook=False,hasVise=True,hasViceLuau=False,hasViceLua=False,conflictFile='',detail='VISE detected (includes built-in ViceHook compatibility bridge).')
+        return dict(framework='vise',label='VISE',hasViceHook=False,hasVise=True,hasViceLuau=False,hasViceLua=False,conflictFile='',binDir=bin_str,stashedFrameworks=stashed,detail='VISE detected (includes built-in ViceHook compatibility bridge).')
     if has_vicehook:
-        return dict(framework='vicehook',label='ViceHook',hasViceHook=True,hasVise=False,hasViceLuau=has_luau,hasViceLua=has_lua,conflictFile='',detail='ViceHook detected in mods\\.')
-    return dict(framework='none',label='No framework',hasViceHook=False,hasVise=False,hasViceLuau=False,hasViceLua=False,conflictFile='',detail='Neither ViceHook nor VISE detected yet.')
+        return dict(framework='vicehook',label='ViceHook',hasViceHook=True,hasVise=False,hasViceLuau=has_luau,hasViceLua=has_lua,conflictFile='',binDir=bin_str,stashedFrameworks=stashed,detail='ViceHook detected in mods\\.')
+    return dict(framework='none',label='No framework',hasViceHook=False,hasVise=False,hasViceLuau=False,hasViceLua=False,conflictFile='',binDir=bin_str,stashedFrameworks=stashed,detail='Neither ViceHook nor VISE detected yet.')
 
 def frameworks_view(h):
     return {p['id']:detect_framework(p) for p in h.state.get('profiles',[])}
@@ -230,7 +275,7 @@ def ensure_package_compatibility(root,data):
         except OSError:pass
     return comp
 
-def check_compatibility(data,profile):
+def check_compatibility(data,profile,assumed_framework=None):
     """Evaluate whether a mod package can be installed into a launcher profile."""
     fw=detect_framework(profile)
     comp=data.get('compatibility') or classify_package(data.get('files') or [],None,data.get('name',''),data.get('source',''),data.get('kind',''))
@@ -238,7 +283,9 @@ def check_compatibility(data,profile):
     is_loader=bool(comp.get('isLoader'))
     loader_fw=comp.get('loaderFramework') or ''
     bundles_vh=bool(comp.get('bundlesViceHook'))
-    lf=fw['framework']
+    lf=assumed_framework if assumed_framework in ('vicehook','vise','none') else fw['framework']
+    if assumed_framework in ('vicehook','vise','none'):
+        fw=dict(fw,framework=lf,label={'vicehook':'ViceHook','vise':'VISE','none':'No framework'}[lf])
     if lf=='conflict':
         return dict(compatible=False,status='blocked',launcherFramework=lf,launcherLabel=fw['label'],reason=f"{profile.get('name','This launcher')} has both ViceHook and VISE installed (conflict). Fix the conflict first.",stripViceHook=False,routeMode='',requiredFramework='')
     if is_loader:
@@ -257,9 +304,9 @@ def check_compatibility(data,profile):
         if 'vise' in compat:
             return dict(compatible=True,status='ok',launcherFramework=lf,launcherLabel=fw['label'],reason='Compatible with VISE (files auto-routed to plugins\\ / scripts\\).'+(' Bundled ViceHook.dll will be skipped.' if bundles_vh else ''),stripViceHook=bundles_vh,routeMode='vise',requiredFramework='')
         return dict(compatible=False,status='blocked',launcherFramework=lf,launcherLabel=fw['label'],reason=f"Incompatible: requires ViceHook, but {profile.get('name','this launcher')} uses VISE.",stripViceHook=False,routeMode='',requiredFramework='vicehook')
-    # lf == 'none'
-    req='vicehook' if 'vicehook' in compat else ('vise' if 'vise' in compat else '')
-    req_label='ViceHook or VISE' if ('vicehook' in compat and 'vise' in compat) else ('ViceHook' if req=='vicehook' else 'VISE')
+    # lf == 'none' — prefer VISE as the universal default (runs both VISE and ViceHook mods via built-in bridge)
+    req='vise' if 'vise' in compat else ('vicehook' if 'vicehook' in compat else '')
+    req_label='VISE (supports VISE + ViceHook mods)' if ('vicehook' in compat and 'vise' in compat) else ('VISE' if req=='vise' else 'ViceHook')
     return dict(compatible=True,status='needs_framework',launcherFramework=lf,launcherLabel=fw['label'],reason=f"No mod framework detected on {profile.get('name','this launcher')} yet — install {req_label} so this mod can load.",stripViceHook=False,routeMode='',requiredFramework=req)
 
 def detect_dependencies(files,content_dir=None,name='',source='',kind='',compat=None):
@@ -373,8 +420,8 @@ def check_dependencies(h,data,profile):
             if lf in ('vicehook','vise'):
                 satisfied.append(dict(id=lf,name='VISE' if lf=='vise' else 'ViceHook'))
             else:
-                add_missing('vicehook','No script hook framework detected yet. Install ViceHook (or VISE) so this mod can load.')
-                add_missing('vise','Alternative script extender with built-in ViceHook bridge.')
+                add_missing('vise','Recommended default — runs both VISE and ViceHook mods via built-in bridge.')
+                add_missing('vicehook','Optional fallback if a specific mod needs standalone ViceHook.')
         elif key=='vicehook':
             if lf=='vicehook':satisfied.append(dict(id='vicehook',name='ViceHook'))
             elif lf=='none':add_missing('vicehook','Requires ViceHook, which is not installed on this launcher yet.')
@@ -399,7 +446,7 @@ def check_dependencies(h,data,profile):
     return dict(ok=len(missing)==0,launcherFramework=lf,missing=missing,satisfied=satisfied)
 
 def install_dependency(h,args):
-    """One-click install a missing prerequisite from the local Mod Library or GitHub."""
+    """One-click install a missing prerequisite from launcher stash, local Mod Library, or GitHub."""
     dep_id=str(args.get('dep') or '').strip().lower()
     profile_id=str(args.get('profile') or '').strip()
     pkg_id=str(args.get('packageId') or '').strip()
@@ -408,6 +455,17 @@ def install_dependency(h,args):
     p=next((x for x in h.state['profiles'] if x['id']==profile_id),None)
     if not p:raise ValueError('Launcher not found.')
     spec=KNOWN_DEPENDENCIES[dep_id]
+    if dep_id in ('vise','vicehook'):
+        cur_fw=detect_framework(p)['framework']
+        if cur_fw==dep_id:
+            return dict(ok=True,dep=dep_id,name=spec['name'],source='active',packageId='',launcher=p['name'])
+        if _has_stash_files(p,dep_id):
+            swap_launcher_framework(h,p,dep_id)
+            h.event(f"Enabled {spec['name']} on {p['name']} (restored from launcher stash)")
+            return dict(ok=True,dep=dep_id,name=spec['name'],source='stash',packageId='',launcher=p['name'])
+        other='vicehook' if dep_id=='vise' else 'vise'
+        if cur_fw in (other,'conflict'):
+            stash_framework_in_launcher(p,other)
     lib=None
     if pkg_id:
         try:_,lib=package(h,pkg_id)
@@ -416,6 +474,8 @@ def install_dependency(h,args):
         lib=_find_dep_in_library(h,dep_id)
     if lib:
         if not any(i['profile']==profile_id for i in lib.get('installations') or []):
+            install(h,{'mod':lib['id'],'profile':profile_id,'mode':spec.get('installMode','mods'),'allowOverrides':True})
+        elif dep_id in ('vise','vicehook') and detect_framework(p)['framework']!=dep_id:
             install(h,{'mod':lib['id'],'profile':profile_id,'mode':spec.get('installMode','mods'),'allowOverrides':True})
         return dict(ok=True,dep=dep_id,name=spec['name'],source='library',packageId=lib['id'],launcher=p['name'])
     repo=spec.get('repo')
@@ -438,14 +498,141 @@ def _backup_and_remove(h,path):
     p.unlink()
     return True
 
+def _move_path_safe(src,dest):
+    src=Path(src);dest=Path(dest)
+    if not src.exists() or src.is_symlink() or src.is_junction():return False
+    if any(x.is_symlink() or x.is_junction() for x in dest.parents):return False
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    if dest.exists():
+        if dest.is_dir() and not dest.is_symlink():shutil.rmtree(dest)
+        else:dest.unlink(missing_ok=True)
+    shutil.move(str(src),str(dest))
+    return True
+
+def stash_framework_in_launcher(profile,framework):
+    r"""Move incompatible loader DLLs/files out into <launcher>\.vicehub-stash\<framework>\ so they can be swapped back later."""
+    if framework not in ('vicehook','vise'):return []
+    root=runner_root_dir(profile)
+    bin_dir=runner_bin_dir(profile)
+    mods_dir=Path(profile['mods']) if profile.get('mods') else (root/'mods' if root else None)
+    stash_dir=framework_stash_dir(profile,framework)
+    if not stash_dir:return []
+    moved=[]
+    if framework=='vicehook':
+        seen_dirs=[]
+        for d in (mods_dir,(root/'mods' if root else None)):
+            if d and d.is_dir() and all(str(d.resolve()).casefold()!=str(x.resolve()).casefold() for x in seen_dirs):
+                seen_dirs.append(d)
+        for d in seen_dirs:
+            for fn in _VICEHOOK_LOADER_FILES:
+                fp=_find_file_ci(d,fn)
+                if fp and _move_path_safe(fp,stash_dir/fp.name):
+                    moved.append(fp.name)
+    else:
+        vise_dirs=[]
+        for d in (bin_dir,root):
+            if d and d.is_dir() and all(str(d.resolve()).casefold()!=str(x.resolve()).casefold() for x in vise_dirs):
+                vise_dirs.append(d)
+        for d in vise_dirs:
+            has_vise_core=bool(_find_file_ci(d,'vise_core.dll') or _find_file_ci(d,'vise.ini'))
+            for fn in ('vise_core.dll','vise.ini','ViceHook.ini'):
+                fp=_find_file_ci(d,fn)
+                if fp and _move_path_safe(fp,stash_dir/fp.name):
+                    moved.append(fp.name)
+            if has_vise_core:
+                xin=_find_file_ci(d,'xinput1_4.dll')
+                if xin and _move_path_safe(xin,stash_dir/xin.name):
+                    moved.append(xin.name)
+            prof_dir=d/'profiles'
+            if has_vise_core and prof_dir.is_dir() and not prof_dir.is_symlink() and not prof_dir.is_junction():
+                if _move_path_safe(prof_dir,stash_dir/'profiles'):
+                    moved.append('profiles/')
+            plug_dir=d/'plugins'
+            if plug_dir.is_dir() and not plug_dir.is_symlink() and not plug_dir.is_junction():
+                try:
+                    for item in list(plug_dir.iterdir()):
+                        low=item.name.lower()
+                        if item.is_file() and low.startswith(_VISE_BUILTIN_PLUGIN_PREFIX) and low.endswith(('.asi','.ini')):
+                            if _move_path_safe(item,stash_dir/'plugins'/item.name):
+                                moved.append('plugins/'+item.name)
+                        elif item.is_dir() and low=='locales' and has_vise_core:
+                            if _move_path_safe(item,stash_dir/'plugins'/item.name):
+                                moved.append('plugins/locales/')
+                except OSError:
+                    pass
+        if mods_dir:
+            vc=_find_file_ci(mods_dir,'vise_core.dll')
+            if vc and _move_path_safe(vc,stash_dir/vc.name):
+                moved.append('mods/'+vc.name)
+    return moved
+
+def restore_framework_from_launcher(profile,framework):
+    r"""Restore previously stashed loader DLLs/files from <launcher>\.vicehub-stash\<framework>\."""
+    if framework not in ('vicehook','vise'):return []
+    root=runner_root_dir(profile)
+    bin_dir=runner_bin_dir(profile)
+    mods_dir=Path(profile['mods']) if profile.get('mods') else (root/'mods' if root else None)
+    stash_dir=framework_stash_dir(profile,framework)
+    if not stash_dir or not stash_dir.is_dir():return []
+    target_dir=mods_dir if framework=='vicehook' else bin_dir
+    if not target_dir:return []
+    target_dir.mkdir(parents=True,exist_ok=True)
+    restored=[]
+    try:
+        for item in sorted(stash_dir.rglob('*'),key=lambda x:len(x.parts)):
+            if item.is_dir():continue
+            rel=item.relative_to(stash_dir)
+            dest=target_dir/rel
+            if _move_path_safe(item,dest):
+                restored.append(str(rel).replace('\\','/'))
+        # Clean up empty dirs inside stash_dir
+        for sub in sorted(stash_dir.rglob('*'),key=lambda x:len(x.parts),reverse=True):
+            if sub.is_dir():
+                try:sub.rmdir()
+                except OSError:pass
+        try:stash_dir.rmdir()
+        except OSError:pass
+    except OSError:
+        pass
+    return restored
+
+def swap_launcher_framework(h,profile,target):
+    """Stash incompatible loader DLLs inside the launcher and restore the target framework ('vicehook', 'vise', or 'none')."""
+    target=(target or '').strip().lower()
+    if target not in ('vicehook','vise','none'):raise ValueError('Choose ViceHook, VISE, or Vanilla.')
+    before=detect_framework(profile)
+    stashed=[]
+    restored=[]
+    if target=='vicehook':
+        stashed.extend(stash_framework_in_launcher(profile,'vise'))
+        restored.extend(restore_framework_from_launcher(profile,'vicehook'))
+    elif target=='vise':
+        stashed.extend(stash_framework_in_launcher(profile,'vicehook'))
+        restored.extend(restore_framework_from_launcher(profile,'vise'))
+    else:
+        stashed.extend(stash_framework_in_launcher(profile,'vicehook'))
+        stashed.extend(stash_framework_in_launcher(profile,'vise'))
+    after=detect_framework(profile)
+    missing_loader=bool(target in ('vicehook','vise') and after['framework']!=target)
+    return dict(
+        previousFramework=before['framework'],
+        targetFramework=target,
+        framework=after,
+        stashed=stashed,
+        restored=restored,
+        missingLoader=missing_loader,
+    )
+
 def fix_framework_conflict(h,profile_id):
     p=next((x for x in h.state['profiles'] if x['id']==profile_id),None)
     if not p:raise ValueError('Launcher not found.')
     fw=detect_framework(p)
     if fw['framework']!='conflict' or not fw.get('conflictFile'):
         raise ValueError('No ViceHook/VISE conflict found on '+p['name']+'.')
-    _backup_and_remove(h,fw['conflictFile'])
-    h.event('Resolved ViceHook/VISE conflict in '+p['name']+' (backed up & removed duplicate ViceHook.dll)')
+    stashed=stash_framework_in_launcher(p,'vicehook')
+    if not stashed:
+        _backup_and_remove(h,fw['conflictFile'])
+    h.event('Resolved ViceHook/VISE conflict in '+p['name']+' (stashed ViceHook loader DLLs inside launcher)')
     return detect_framework(p)
 
 def switch_framework(h,profile_id,target):
@@ -453,43 +640,10 @@ def switch_framework(h,profile_id,target):
     if not p:raise ValueError('Launcher not found.')
     target=(target or '').strip().lower()
     if target not in ('vicehook','vise'):raise ValueError('Choose ViceHook or VISE.')
-    root=Path(p['exe']).parent if p.get('exe') else None
-    mods_dir=Path(p['mods']) if p.get('mods') else (root/'mods' if root else None)
-    removed=[]
-    if target=='vicehook':
-        # Remove VISE files from launcher root
-        if root:
-            has_vise_core=_find_file_ci(root,'vise_core.dll')
-            for fn in ('vise_core.dll','vise.ini'):
-                fp=_find_file_ci(root,fn)
-                if fp and _backup_and_remove(h,fp):removed.append(fp.name)
-            if has_vise_core:
-                xin=_find_file_ci(root,'xinput1_4.dll')
-                if xin and _backup_and_remove(h,xin):removed.append(xin.name)
-            vm=_find_file_ci(root/'plugins','vise-menu.asi')
-            if vm and _backup_and_remove(h,vm):removed.append('plugins/'+vm.name)
-        if mods_dir:
-            vc=_find_file_ci(mods_dir,'vise_core.dll')
-            if vc and _backup_and_remove(h,vc):removed.append('mods/'+vc.name)
-    else:
-        # Remove ViceHook files from mods folder
-        for d in filter(None,[mods_dir,(root/'mods' if root else None)]):
-            for fn in _VICEHOOK_LOADER_FILES:
-                fp=_find_file_ci(d,fn)
-                if fp and _backup_and_remove(h,fp):removed.append(fp.name)
-    # Detach hub-tracked loader installations for the old framework on this profile
-    old_fw='vise' if target=='vicehook' else 'vicehook'
-    for f in library(h).glob('*/package.json'):
-        try:data=json.loads(f.read_text(encoding='utf-8'))
-        except Exception:continue
-        comp=ensure_package_compatibility(f.parent,data)
-        if comp.get('isLoader') and comp.get('loaderFramework')==old_fw:
-            before=len(data.get('installations') or [])
-            data['installations']=[i for i in (data.get('installations') or []) if i.get('profile')!=p['id']]
-            if len(data['installations'])!=before:save(f.parent,data)
+    res=swap_launcher_framework(h,p,target)
     label='ViceHook' if target=='vicehook' else 'VISE'
-    h.event(f"Prepared {p['name']} to switch to {label} (backed up & removed {len(removed)} old loader file{'s' if len(removed)!=1 else ''})")
-    return dict(removed=removed,framework=detect_framework(p))
+    h.event(f"Switched {p['name']} framework to {label} (stashed {len(res['stashed'])}, restored {len(res['restored'])})")
+    return dict(removed=res['stashed'],stashed=res['stashed'],restored=res['restored'],missingLoader=res['missingLoader'],framework=res['framework'])
 
 def set_compatibility(h,args):
     root,data=package(h,args['mod'])
@@ -777,14 +931,17 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
     """Plan installation with ViceHook/VISE compatibility checks, bundled ViceHook.dll stripping, and VISE routing."""
     root,data=package(h,pid)
     if data.get('kind')=='installer':raise ValueError('This mod is an EXE installer. Use Run installer instead.')
-    ensure_package_compatibility(root,data)
+    comp=ensure_package_compatibility(root,data)
     p=next(p for p in h.state['profiles'] if p['id']==profile)
     if mode not in ('mods','root'):raise ValueError('Choose a destination.')
     compat_info=check_compatibility(data,p)
     if not compat_info['compatible']:
         raise ValueError(compat_info['reason'])
     launcher_root=h.directory(str(Path(p['exe']).parent)) if p.get('exe') else None
-    target=h.directory(p['mods']) if mode=='mods' else launcher_root
+    bin_path=runner_bin_dir(p)
+    launcher_bin=h.directory(str(bin_path)) if bin_path else launcher_root
+    is_vise_loader=bool(comp.get('isLoader') and comp.get('loaderFramework')=='vise')
+    target=h.directory(p['mods']) if mode=='mods' else (launcher_bin if is_vise_loader else launcher_root)
     if target is None:raise ValueError('Choose a destination.')
     prefix=prefix.replace('\\','/').strip('/')
     if prefix:safe_name(prefix)
@@ -800,7 +957,7 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
             skipped.append(dict(source=rel,relative=mapped,reason='Bundled ViceHook.dll skipped to protect launcher framework'))
             continue
         mapped_pairs.append((rel,mapped))
-    vise_route=bool(mode=='mods' and compat_info.get('routeMode')=='vise' and launcher_root)
+    vise_route=bool(mode=='mods' and compat_info.get('routeMode')=='vise' and launcher_bin)
     asi_stems={Path(m.rsplit('/',1)[-1]).stem.lower() for _,m in mapped_pairs if m.lower().endswith('.asi')}
     result=[];seen=set()
     owned={}
@@ -814,16 +971,17 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
         dest_base=target;dest_rel=mapped;routed='mods' if mode=='mods' else 'root'
         if vise_route:
             low=mapped.lower();parts=low.split('/')
-            if low.endswith('.asi') or (len(parts)>1 and parts[0] in asi_stems):
-                dest_base=launcher_root/'plugins';routed='plugins'
+            if low.endswith('.asi') or (len(parts)>1 and parts[0] in asi_stems) or (parts[0]=='plugins' and len(parts)>1):
+                dest_base=launcher_bin/'plugins';routed='plugins'
+                if parts[0]=='plugins' and len(parts)>1:dest_rel='/'.join(mapped.split('/')[1:])
             elif low.endswith(('.luau','.vmod')):
-                dest_base=launcher_root/'scripts';routed='scripts'
+                dest_base=launcher_bin/'scripts';routed='scripts'
                 if parts[0]=='scripts' and len(parts)>1:dest_rel='/'.join(mapped.split('/')[1:])
             elif parts[0]=='scripts' and len(parts)>1:
-                dest_base=launcher_root/'scripts';dest_rel='/'.join(mapped.split('/')[1:]);routed='scripts'
+                dest_base=launcher_bin/'scripts';dest_rel='/'.join(mapped.split('/')[1:]);routed='scripts'
         path=dest_base/dest_rel
         resolved=path.resolve()
-        allowed_root=launcher_root if vise_route else target
+        allowed_root=launcher_bin if vise_route else target
         if not resolved.is_relative_to(allowed_root) or any(x.is_symlink() or x.is_junction() for x in [path,*path.parents]):raise ValueError('Linked destination paths are unsupported.')
         key=str(resolved).casefold()
         if key in seen:raise ValueError('Duplicate destination path.')
@@ -1041,8 +1199,8 @@ class Links(HTMLParser):
         if tag=='a' and self.current:self.links.append(self.current);self.current=None
 
 def url_ok(url):
-    parsed=urllib.parse.urlsplit(url);host=parsed.hostname or ''
-    allowed=['gta6-mods.fr','github.com','api.github.com','objects.githubusercontent.com','release-assets.githubusercontent.com','codeload.github.com']
+    parsed=urllib.parse.urlsplit(url);host=(parsed.hostname or '').lower()
+    allowed=['gta6-mods.fr','github.com','api.github.com','objects.githubusercontent.com','release-assets.githubusercontent.com','codeload.github.com','git.gtahub.st','gtahub.st']
     if parsed.scheme!='https' or host not in allowed or parsed.username or parsed.password or parsed.port not in (None,443):raise ValueError('Download host unsupported. Open the source page and import its ZIP instead.')
     for info in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM):
         if not ipaddress.ip_address(info[4][0]).is_global:raise ValueError('Local network addresses are blocked.')

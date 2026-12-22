@@ -10,67 +10,114 @@ from pathlib import Path, PurePosixPath
 import mod_manager as mm
 
 API = 'https://api.github.com/repos/'
+GTAHUB_HOST = 'git.gtahub.st'
 FILES = ('.zip', '.asi', '.exe')  # release files the hub can install or retain as installers
 CONFIG = {'.ini', '.json', '.toml', '.xml', '.cfg', '.txt'}  # edited copies of these survive an update
-NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$')
+NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,38}/[A-Za-z0-9._-]{1,100}$')
 
 
-# ---------------------------------------------------------------- reading GitHub
-def parse(raw):
-    """(owner/repo, tag or '', file name or '') from a GitHub link or owner/repo."""
+def host_info(host=''):
+    h = str(host or '').strip().lower()
+    if h in (GTAHUB_HOST, 'gtahub.st', 'www.gtahub.st'):
+        return dict(host=GTAHUB_HOST, label='GTAHub', origin='https://' + GTAHUB_HOST + '/', api='https://' + GTAHUB_HOST + '/api/v1/repos/', kind='gitea')
+    return dict(host='github.com', label='GitHub', origin='https://' + 'github.com/', api=API, kind='github')
+
+
+def repo_url(repo, host='github.com'):
+    return host_info(host)['origin'] + repo
+
+
+# ---------------------------------------------------------------- reading GitHub / GTAHub
+def parse_with_host(raw):
+    """(host, owner/repo, tag or '', file name or '') from a GitHub or GTAHub link or owner/repo."""
     text = (raw or '').strip()
-    text = re.sub(r'^(https?://)?(www\.)?github\.com/', '', text, flags=re.I)
+    host = 'github.com'
+    m_gtahub = re.match(r'^(?:https?://)?(?:www\.)?(?:git\.)?gtahub\.st/(.+)$', text, flags=re.I)
+    if m_gtahub:
+        host = GTAHUB_HOST
+        text = m_gtahub.group(1)
+    else:
+        text = re.sub(r'^(https?://)?(www\.)?github\.com/', '', text, flags=re.I)
     parts = [mm.urllib.parse.unquote(p) for p in text.split('#')[0].split('?')[0].strip('/').split('/')]
     repo = '/'.join(parts[:2]).removesuffix('.git')
     if '://' in text or not NAME.match(repo) or repo.endswith(('/.', '/..')):
-        raise ValueError('Paste a GitHub link such as https://github.com/owner/mod.')
+        raise ValueError('Paste a GitHub or GTAHub link such as github.com/owner/mod or git.gtahub.st/owner/mod.')
     tag = name = ''
     if parts[2:4] == ['releases', 'download'] and len(parts) >= 6: tag, name = '/'.join(parts[4:-1]), parts[-1]
     elif parts[2:4] == ['releases', 'tag'] and len(parts) >= 5: tag = '/'.join(parts[4:])
+    return host, repo, tag, name
+
+
+def parse(raw):
+    """(owner/repo, tag or '', file name or '') from a GitHub or GTAHub link or owner/repo."""
+    _, repo, tag, name = parse_with_host(raw)
     return repo, tag, name
 
 
-def api(path):
+def api(path, host='github.com'):
+    hi = host_info(host)
     try:
-        return json.loads(mm.fetch(API + path, 8 * 1024 * 1024))
+        return json.loads(mm.fetch(hi['api'] + path, 8 * 1024 * 1024))
     except urllib.error.HTTPError as e:
-        if e.code == 404: raise ValueError('GitHub repository not found. It may be private, renamed or deleted.')
-        if e.code in (403, 429): raise ValueError('GitHub is limiting requests from this PC. Try again in about an hour.')
-        raise ValueError('GitHub answered with error %d. Try again later.' % e.code)
+        if e.code == 404: raise ValueError(f"{hi['label']} repository not found. It may be private, renamed or deleted.")
+        if e.code in (403, 429): raise ValueError(f"{hi['label']} is limiting requests from this PC. Try again in about an hour.")
+        raise ValueError(f"{hi['label']} answered with error %d. Try again later." % e.code)
     except OSError as e:
-        raise ValueError('GitHub could not be reached: ' + str(getattr(e, 'reason', e)))
+        raise ValueError(f"{hi['label']} could not be reached: " + str(getattr(e, 'reason', e)))
 
 
-def choices(repo):
+def choices(repo, host='github.com'):
     """Installable files, newest release first. Repositories without any offer their current source instead."""
+    hi = host_info(host)
     out = []
-    releases = [r for r in api(repo + '/releases?per_page=30') if not r.get('draft')]
-    for r in sorted(releases, key=lambda r: r.get('published_at') or '', reverse=True):
+    q = '/releases?limit=30' if hi['kind'] == 'gitea' else '/releases?per_page=30'
+    releases = [r for r in (api(repo + q, host) or []) if not r.get('draft')]
+    for r in sorted(releases, key=lambda r: r.get('published_at') or r.get('created_at') or '', reverse=True):
+        pub = r.get('published_at') or r.get('created_at') or ''
         for a in r.get('assets') or []:
-            if a['name'].lower().endswith(FILES) and a.get('state', 'uploaded') == 'uploaded':
-                out.append(dict(kind='release', id='asset-%d' % a['id'], tag=r['tag_name'], file=a['name'], bytes=a.get('size') or 0, published=r.get('published_at') or '',
-                                prerelease=bool(r.get('prerelease')), url=a['browser_download_url'], digest=a.get('digest') or '', installer=a['name'].lower().endswith('.exe'),
+            aname = a.get('name') or ''
+            dl = a.get('browser_download_url') or ''
+            if aname.lower().endswith(FILES) and dl and a.get('state', 'uploaded') == 'uploaded':
+                aid = a.get('id') or a.get('uuid') or aname
+                out.append(dict(kind='release', id='asset-%s' % aid, tag=r.get('tag_name') or '', file=aname, bytes=a.get('size') or 0, published=pub,
+                                prerelease=bool(r.get('prerelease')), url=dl, digest=a.get('digest') or '', installer=aname.lower().endswith('.exe'),
                                 notes=(r.get('body') or '').strip()))
     if not out:
-        branch = api(repo)['default_branch']
-        commit = api(repo + '/commits/' + mm.urllib.parse.quote(branch, safe=''))
-        sha = commit['sha']
-        out.append(dict(kind='source', id='commit-' + sha, tag=sha[:7], file='Source code (%s)' % branch, bytes=0, published=commit['commit']['committer']['date'],
-                        prerelease=False, url='https://codeload.github.com/%s/zip/%s' % (repo, sha), digest='',
-                        notes=(commit.get('commit', {}).get('message') or '').strip()))
+        repo_meta = api(repo, host)
+        branch = repo_meta.get('default_branch') or 'main'
+        if hi['kind'] == 'gitea':
+            br = api(repo + '/branches/' + mm.urllib.parse.quote(branch, safe=''), host)
+            cm = br.get('commit') or {}
+            sha = cm.get('id') or branch
+            pub = cm.get('timestamp') or ''
+            msg = (cm.get('message') or '').strip()
+            src_url = f"{hi['origin']}{repo}/archive/{sha}.zip"
+        else:
+            commit = api(repo + '/commits/' + mm.urllib.parse.quote(branch, safe=''), host)
+            sha = commit['sha']
+            pub = commit['commit']['committer']['date']
+            msg = (commit.get('commit', {}).get('message') or '').strip()
+            src_url = 'https://' + 'codeload.github.com/%s/zip/%s' % (repo, sha)
+        out.append(dict(kind='source', id='commit-' + sha, tag=sha[:7], file='Source code (%s)' % branch, bytes=0, published=pub,
+                        prerelease=False, url=src_url, digest='', notes=msg))
     return out
 
 
 def info(raw):
-    repo, tag, name = parse(raw)
-    found = choices(repo)
+    host, repo, tag, name = parse_with_host(raw)
+    found = choices(repo, host)
     pick = next((c for c in found if (not tag or c['tag'] == tag) and (not name or c['file'] == name)), None) if tag else None
     pick = pick or next((c for c in found if not c['prerelease']), found[0])
-    return dict(repo=repo, name=repo.split('/')[1], url='https://github.com/' + repo, choices=found, selected=pick['id'])
+    hi = host_info(host)
+    return dict(host=hi['host'], hostLabel=hi['label'], repo=repo, name=repo.split('/')[1], url=repo_url(repo, host), choices=found, selected=pick['id'])
 
 
-def record(repo, c):
-    return {'repo': repo, **{k: c[k] for k in ('kind', 'id', 'tag', 'file', 'published', 'prerelease')}}
+def record(repo, c, host='github.com'):
+    rec = {'repo': repo, **{k: c[k] for k in ('kind', 'id', 'tag', 'file', 'published', 'prerelease')}}
+    h = host_info(host)['host']
+    if h != 'github.com':
+        rec['host'] = h
+    return rec
 
 
 # ---------------------------------------------------------------- checking
@@ -106,14 +153,16 @@ def status(current, found):
 
 
 def check(h, only=None):
-    """Look up every GitHub mod. Network calls run without the hub lock. Returns {package id: newest choice}."""
+    """Look up every GitHub/GTAHub mod. Network calls run without the hub lock. Returns {package id: newest choice}."""
     with h.LOCK: mods = [(m['id'], m['github']) for m in mm.listing(h) if m.get('github') and (not only or m['id'] == only)]
     cache, picks = {}, {}
     for pid, gh in mods:
+        gh_host = gh.get('host') or 'github.com'
+        ckey = (gh_host, gh['repo'])
         try:
-            if gh['repo'] not in cache: cache[gh['repo']] = choices(gh['repo'])
-            latest = status(gh, cache[gh['repo']])
-            if latest['available']: picks[pid] = next(c for c in cache[gh['repo']] if c['id'] == latest['id'])
+            if ckey not in cache: cache[ckey] = choices(gh['repo'], gh_host)
+            latest = status(gh, cache[ckey])
+            if latest['available']: picks[pid] = next(c for c in cache[ckey] if c['id'] == latest['id'])
         except (ValueError, KeyError, OSError) as e:
             latest = dict(checked=datetime.now(timezone.utc).isoformat(timespec='seconds'), available=False, tag='', id='', note='Check failed: ' + str(e))
         with h.LOCK:
@@ -155,20 +204,22 @@ def get(h, c):
 
 def find_choice(raw, cid=''):
     """(repository, chosen file, its update status)."""
-    repo, tag, name = parse(raw)
-    found = choices(repo)
+    host, repo, tag, name = parse_with_host(raw)
+    found = choices(repo, host)
     if not cid or cid == 'auto':
         pick = next((c for c in found if (not tag or c['tag'] == tag) and (not name or c['file'] == name)), None) if tag else None
         pick = pick or next((c for c in found if not c['prerelease']), found[0])
     else:
         pick = next((c for c in found if c['id'] == cid), None)
-        if not pick: raise ValueError('That file is no longer on GitHub. Search the repository again.')
-    return repo, pick, status(record(repo, pick), found)
+        if not pick: raise ValueError(f"That file is no longer on {host_info(host)['label']}. Search the repository again.")
+    pick = dict(pick, host=host_info(host)['host'])
+    return repo, pick, status(record(repo, pick, host), found)
 
 
 def add(h, args):
-    """Add a GitHub file as a new mod, or with `mod` switch an existing mod to it. Returns (messages, mod id)."""
+    """Add a GitHub or GTAHub file as a new mod, or with `mod` switch an existing mod to it. Returns (messages, mod id)."""
     repo, pick, latest = find_choice(args.get('url'), args.get('choice') or '')
+    host = pick.get('host') or 'github.com'
     latest['via'] = 'github'
     latest['autoUpdate'] = bool(latest['available'])
     path = get(h, pick)
@@ -176,11 +227,11 @@ def add(h, args):
         with h.LOCK:
             if args.get('mod'):
                 if _is_exe_choice(pick):
-                    message = apply_exe(h, args['mod'], path, repo, pick, latest)
+                    message = apply_exe(h, args['mod'], path, repo, pick, latest, host=host)
                 else:
-                    message = apply(h, args['mod'], path, repo, pick, latest)
+                    message = apply(h, args['mod'], path, repo, pick, latest, host=host)
                 h.persist(); return [message], args['mod']
-            source = (args.get('source') or '').strip() or ('https://' + 'github.com/' + repo)
+            source = (args.get('source') or '').strip() or repo_url(repo, host)
             if _is_exe_choice(pick):
                 data = mm.import_exe(h, path, args.get('name') or repo.split('/')[1], pick['file'], source)
                 msg = 'Added installer ' + data['name'] + ' ' + pick['tag'] + '. Open it in Mod library and click Run installer.'
@@ -188,7 +239,7 @@ def add(h, args):
                 data = mm.import_zip(h, path, args.get('name') or repo.split('/')[1], source)
                 msg = 'Added ' + data['name'] + ' ' + pick['tag'] + '. Choose a launcher to install it.'
             root, data = mm.package(h, data['id'])
-            data.update(github=record(repo, pick), latest=latest); mm.save(root, data); h.persist()
+            data.update(github=record(repo, pick, host), latest=latest); mm.save(root, data); h.persist()
             return [msg], data['id']
     finally: path.unlink(missing_ok=True)
 
@@ -305,16 +356,18 @@ def check_all(h, only=None):
         matched_gh = None
         detected_ver = local_ver
         if gh:
+            gh_host = gh.get('host') or 'github.com'
+            ckey = (gh_host, gh['repo'])
             try:
-                if gh['repo'] not in gh_cache: gh_cache[gh['repo']] = choices(gh['repo'])
-                latest = status(gh, gh_cache[gh['repo']])
+                if ckey not in gh_cache: gh_cache[ckey] = choices(gh['repo'], gh_host)
+                latest = status(gh, gh_cache[ckey])
                 latest['via'] = 'github'
                 latest['currentTag'] = gh['tag']
                 latest['autoUpdate'] = bool(latest['available'])
                 detected_ver = gh['tag']
                 if latest['available']:
-                    pick = next(c for c in gh_cache[gh['repo']] if c['id'] == latest['id'])
-                    picks[pid] = dict(kind='github', repo=gh['repo'], choice=pick)
+                    pick = next(c for c in gh_cache[ckey] if c['id'] == latest['id'])
+                    picks[pid] = dict(kind='github', repo=gh['repo'], host=gh_host, choice=pick)
             except (ValueError, KeyError, OSError) as e:
                 latest = dict(checked=now, available=False, tag='', currentTag=gh['tag'], id='', via='github', autoUpdate=False, note='Check failed: ' + str(e))
         elif detected_repo:
@@ -419,13 +472,14 @@ def update(h, args):
         path = None
         try:
             with h.LOCK: _, data = mm.package(h, pid)
+            gh_host = (data.get('github') or {}).get('host') or 'github.com'
             path = get(h, pick)
-            done_latest = status(record(data['github']['repo'], pick), [pick])
+            done_latest = status(record(data['github']['repo'], pick, gh_host), [pick])
             with h.LOCK:
                 if _is_exe_choice(pick):
-                    messages.append(apply_exe(h, pid, path, data['github']['repo'], pick, done_latest))
+                    messages.append(apply_exe(h, pid, path, data['github']['repo'], pick, done_latest, host=gh_host))
                 else:
-                    messages.append(apply(h, pid, path, data['github']['repo'], pick, done_latest))
+                    messages.append(apply(h, pid, path, data['github']['repo'], pick, done_latest, host=gh_host))
                 h.persist()
         except (ValueError, OSError, zipfile.BadZipFile) as e:
             if args.get('mod'): raise ValueError(str(e))
@@ -455,14 +509,15 @@ def update_all(h, args):
             if kind == 'github':
                 pick = info_pick['choice']
                 repo = info_pick['repo']
+                gh_host = info_pick.get('host') or 'github.com'
                 path = get(h, pick)
-                done_latest = status(record(repo, pick), [pick])
+                done_latest = status(record(repo, pick, gh_host), [pick])
                 done_latest.update(via='github', autoUpdate=False)
                 with h.LOCK:
                     if _is_exe_choice(pick):
-                        messages.append(apply_exe(h, pid, path, repo, pick, done_latest, site=info_pick.get('site')))
+                        messages.append(apply_exe(h, pid, path, repo, pick, done_latest, site=info_pick.get('site'), host=gh_host))
                     else:
-                        messages.append(apply(h, pid, path, repo, pick, done_latest, site=info_pick.get('site')))
+                        messages.append(apply(h, pid, path, repo, pick, done_latest, site=info_pick.get('site'), host=gh_host))
                     h.persist()
             elif kind in ('site-zip', 'site-exe'):
                 path = mm.download(info_pick['url'], mm.library(h), zip_only=(kind == 'site-zip'))
@@ -484,7 +539,7 @@ def update_all(h, args):
     return messages or ['No newer version was found.']
 
 
-def apply_exe(h, pid, exe_path, repo, pick, latest, site=None, label='', filename=''):
+def apply_exe(h, pid, exe_path, repo, pick, latest, site=None, label='', filename='', host='github.com'):
     """Replace the retained EXE installer in package `pid` without auto-running it."""
     if not mm.is_pe_exe(exe_path): raise ValueError('The downloaded file is not a valid Windows EXE installer.')
     root, data = mm.package(h, pid)
@@ -500,9 +555,9 @@ def apply_exe(h, pid, exe_path, repo, pick, latest, site=None, label='', filenam
                    sha256=mm._sha256_of(dest), version=tag_out, latest=latest, updated=h.time.strftime('%Y-%m-%d %H:%M:%S'),
                    pendingRun=bool(data.get('installations')))
         if repo and pick:
-            new['github'] = record(repo, pick)
+            new['github'] = record(repo, pick, host)
             if data.get('github') or not data.get('source'):
-                new['source'] = 'https://' + 'github.com/' + repo
+                new['source'] = repo_url(repo, host)
         if site is not None:
             new['site'] = site
         retired = staged / 'retired'; retired.mkdir()
@@ -572,7 +627,7 @@ def placement(h, ins, old_files):
     return mode, prefix
 
 
-def apply(h, pid, zip_path, repo, pick, latest, site=None, label=''):
+def apply(h, pid, zip_path, repo, pick, latest, site=None, label='', host='github.com'):
     """Swap package `pid` to a downloaded version and update every launcher that has it.
     Nothing is changed unless every launcher can be updated; a failure part-way is undone."""
     root, data = mm.package(h, pid)
@@ -628,9 +683,9 @@ def apply(h, pid, zip_path, repo, pick, latest, site=None, label=''):
         tag_out = pick['tag'] if pick else (label or 'latest')
         updates = dict(installations=[i for _, i, _ in installs], version=tag_out, latest=latest, updated=h.time.strftime('%Y-%m-%d %H:%M:%S'))
         if repo and pick:
-            updates['github'] = record(repo, pick)
+            updates['github'] = record(repo, pick, host)
             if data.get('github') or not data.get('source'):
-                updates['source'] = 'https://' + 'github.com/' + repo
+                updates['source'] = repo_url(repo, host)
         if site is not None:
             updates['site'] = site
         new.update(**updates)
@@ -669,6 +724,7 @@ def get_patch_notes(h, mod_id):
         root, data = mm.package(h, mod_id)
     latest = data.get('latest') or {}
     gh = data.get('github') or {}
+    gh_host = gh.get('host') or 'github.com'
     repo = gh.get('repo') or data.get('detectedRepo') or latest.get('repo') or ''
     tag = latest.get('tag') or gh.get('tag') or ''
     cur_tag = latest.get('currentTag') or gh.get('tag') or data.get('version') or ''
@@ -679,16 +735,17 @@ def get_patch_notes(h, mod_id):
     is_html = False
 
     if repo:
-        url = f'https://github.com/{repo}/releases' + (f'/tag/{urllib.parse.quote(tag, safe="")}' if tag else '')
+        base_repo = repo_url(repo, gh_host)
+        url = f'{base_repo}/releases' + (f'/tag/{mm.urllib.parse.quote(tag, safe="")}' if tag else '')
         if not notes:
             try:
-                found = choices(repo)
+                found = choices(repo, gh_host)
                 pick = next((c for c in found if c['id'] == latest.get('id')), None) or next((c for c in found if tag and c['tag'] == tag), None) or (found[0] if found else None)
                 if pick:
                     notes = str(pick.get('notes') or '').strip()
                     published = str(pick.get('published') or published).strip()
                     tag = tag or pick.get('tag', '')
-                    url = f'https://github.com/{repo}/releases/tag/{urllib.parse.quote(tag, safe="")}' if tag else url
+                    url = f'{base_repo}/releases/tag/{mm.urllib.parse.quote(tag, safe="")}' if tag else url
                     if notes:
                         with h.LOCK:
                             try:

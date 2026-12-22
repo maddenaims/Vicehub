@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.0
+
+- **VISE-First Default Setup & One-Click `+ Enable VISE` (`index.html`, `settings.js`, `mod_manager.py`, `mod_profiles.py`, `browse.js`)**: Fresh/Vanilla launchers now feature a one-click **`+ Enable VISE`** button on Home cards and in Settings → Launchers (restoring from launcher stash, installing from Mod Library, or downloading from GitHub). VISE is now the recommended default framework across compatibility checks, dependency installs, and Loadout Builder (`VISE (all mods)`), running both VISE mods and ViceHook `.asi` mods via VISE's built-in compatibility bridge while keeping standalone ViceHook as an optional fallback.
+- **In-Launcher Framework Stashing & Auto-Swapping + LMB `bin\` Support (`mod_manager.py`, `mod_profiles.py`, `server.py`, `index.html`)**: Switching between **VISE**, **ViceHook**, and **Vanilla** loadouts on any launcher now automatically stashes incompatible loader DLLs and configs inside `<launcher>\.vicehub-stash\{vicehook,vise}\` and swaps them back seamlessly—preserving custom `vise.ini` / `ViceHook.ini` edits, re-routing shared mods cleanly, and supporting LarpMoreBetter's `bin\` runner layout (`bin\vise_core.dll`, `bin\plugins\`, `bin\scripts\`) as well as cross-launcher loadouts directly from the Home dropdown.
+- **Simplified Mod Library Vertical Tile Layout (`browse.js`, `index.html`)**: Streamlined the **Mod Library** tab into a clean vertical tile list with compact **`Mods`**, **`Loadouts`**, and **`Master List`** tabs, inline compatibility/status pills, and quick actions.
+- **GTAHub (`git.gtahub.st`) Mod Links & Update Checks (`github_mods.py`, `github.js`, `mod_manager.py`, `browse.js`)**: Added full Gitea/Forgejo API support for **`git.gtahub.st`** repositories alongside GitHub (`+ GitHub / GTAHub` button), including release asset downloads, source archive fallback, update checks, and patch notes.
+
 ## 2.5.0
 
 - **Create & Edit Mod Loadouts + Drag-and-Drop Master Mod List (`mod_profiles.py`, `browse.js`, `server.py`)**: Build new loadouts from scratch or edit existing ones in a side-by-side Loadout Builder modal with a drag-and-drop drop zone, **Copy installed**, **Clear (Vanilla)**, compatibility warnings, and queued mod tracking. The new **Master Mod List** automatically collects every mod used in at least one loadout plus any mods queued from **Browse Mods** (`data/mod-master-list.json`), letting you drag mods straight into any loadout or add them in one click.

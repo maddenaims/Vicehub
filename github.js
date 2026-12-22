@@ -1,17 +1,21 @@
 // Mods from GitHub & Browse Mods: 1-click add by link, unified update checks, and updates.
 const GH_ORIGIN='https://'+'github.com/';
+const GTAHUB_ORIGIN='https://git.gtahub.st/';
+const ghRepoOrigin=host=>host==='git.gtahub.st'?GTAHUB_ORIGIN:GH_ORIGIN;
+const ghHostLabel=host=>host==='git.gtahub.st'?'GTAHub':'GitHub';
 const ghDialog=document.createElement('dialog');ghDialog.id='githubDialog';ghDialog.style.width='680px';
-ghDialog.innerHTML=`<h2 id="ghTitle">Add a mod from GitHub</h2><p>Mods run inside your game, so only add ones from authors you trust.</p><form id="ghFind"><label for="ghUrl">GitHub link</label><div style="display:flex;gap:8px"><input id="ghUrl" required placeholder="github.com/owner/mod"><button class="primary" style="white-space:nowrap">Find files</button></div></form><div id="ghResult"></div><div class="actions"><button type="button" id="ghCancel">Cancel</button><button type="button" id="ghAdd" class="primary" disabled>Add to library</button></div>`;
+ghDialog.innerHTML=`<h2 id="ghTitle">Add a mod from GitHub or GTAHub</h2><p>Mods run inside your game, so only add ones from authors you trust.</p><form id="ghFind"><label for="ghUrl">GitHub or GTAHub link</label><div style="display:flex;gap:8px"><input id="ghUrl" required placeholder="github.com/owner/mod or git.gtahub.st/owner/mod"><button class="primary" style="white-space:nowrap">Find files</button></div></form><div id="ghResult"></div><div class="actions"><button type="button" id="ghCancel">Cancel</button><button type="button" id="ghAdd" class="primary" disabled>Add to library</button></div>`;
 document.body.append(ghDialog);
 let ghInfo=null,ghMod=null,ghChecking=false,ghPresetName='',ghPresetSource='';
 const ghDate=s=>{const t=Date.parse(s);return isNaN(t)?'':new Date(t).toLocaleDateString([], {year:'numeric',month:'short',day:'numeric'})};
 function ghOpen(mod=null,presetUrl='',presetName='',presetSource=''){
  ghMod=mod;ghInfo=null;ghPresetName=presetName||'';ghPresetSource=presetSource||'';
- $('#ghTitle').textContent=mod?'Choose version · '+mod.name:'Add a mod from GitHub';
+ $('#ghTitle').textContent=mod?'Choose version · '+mod.name:'Add a mod from GitHub or GTAHub';
  $('#ghAdd').textContent=mod?'Use this version':'Add to library';$('#ghAdd').disabled=true;$('#ghResult').innerHTML='';
- $('#ghUrl').value=presetUrl||(mod?.github?GH_ORIGIN+mod.github.repo:mod?.latest?.url||((mod?.source||'').startsWith(GH_ORIGIN)?mod.source:''));
+ const modSrc=mod?.source||'';
+ $('#ghUrl').value=presetUrl||(mod?.github?ghRepoOrigin(mod.github.host)+mod.github.repo:mod?.latest?.url||((modSrc.startsWith(GH_ORIGIN)||modSrc.startsWith(GTAHUB_ORIGIN))?modSrc:''));
  ghDialog.showModal();if($('#ghUrl').value)ghFind()}
-async function ghFind(){const box=$('#ghResult');ghInfo=null;$('#ghAdd').disabled=true;box.innerHTML='<p>Reading GitHub…</p>';
+async function ghFind(){const box=$('#ghResult');ghInfo=null;$('#ghAdd').disabled=true;const rawUrl=$('#ghUrl').value.trim();box.innerHTML=`<p>Reading ${/gtahub\.st/i.test(rawUrl)?'GTAHub':'GitHub'}…</p>`;
  try{const r=await fetch('/api/mod-github?'+new URLSearchParams({url:$('#ghUrl').value.trim()}));const d=await r.json();if(!r.ok)throw Error(d.error);ghInfo=d;
   const size=c=>c.bytes?' · '+(c.bytes/1048576).toFixed(1)+' MB':'';
   box.innerHTML=`<label for="ghChoice">File</label><select id="ghChoice">${d.choices.map(c=>`<option value="${esc(c.id)}" ${c.id===d.selected?'selected':''}>${esc(c.tag)} · ${esc(c.file)}${c.installer?' · EXE installer':''}${size(c)} · ${esc(ghDate(c.published))}${c.prerelease?' · pre-release':''}${ghMod?.github?.id===c.id?' · in hub':''}</option>`).join('')}</select>${d.choices[0].kind==='source'?'<p class="small">This repository has no release with a ZIP, ASI or EXE file, so the hub will use its current source files.</p>':''}${ghMod?`<p class="small">${ghMod.kind==='installer'?'Downloads the selected EXE into your library without running it automatically.':ghMod.installations.length?'Also updates it in: '+ghMod.installations.map(i=>esc(i.launcher)).join(', ')+'. Close the game and launcher first. Settings files you edited are kept.':'Replaces the copy in your library.'}</p>`:`<label for="ghName">Mod name</label><input id="ghName" maxlength="150" value="${esc(ghPresetName||d.name)}">`}`;$('#ghAdd').disabled=false}
@@ -22,7 +26,7 @@ $('#ghCancel').onclick=()=>ghDialog.close();
 async function ghPost(action,args,working){toast(working);if(!await api(action,args))return false;toast((state.report||[]).join('\n')||'Done');return true}
 $('#ghAdd').onclick=async()=>{if(!ghInfo)return;const adding=!ghMod,args={url:ghInfo.url,choice:$('#ghChoice').value};
  if(adding){args.name=$('#ghName').value.trim();if(ghPresetSource)args.source=ghPresetSource}else args.mod=ghMod.id;
- $('#ghAdd').disabled=true;const ok=await ghPost('mod-github-add',args,'Downloading from GitHub…');$('#ghAdd').disabled=!ghInfo;
+ $('#ghAdd').disabled=true;const ok=await ghPost('mod-github-add',args,`Downloading from ${ghInfo.hostLabel||'GitHub'}…`);$('#ghAdd').disabled=!ghInfo;
  if(!ok){$('#ghError')?.remove();$('#ghResult').insertAdjacentHTML('beforeend',`<div class="notice" id="ghError">${esc($('#toast').textContent)}</div>`)}
  if(ok){ghDialog.close();page='mods';if(adding)librarySelected=state.added||null;render()}};
 
@@ -61,7 +65,9 @@ function ghDetail(m){
  const relHeading=(cur||lat)?`Current release: ${esc(cur||'Unknown')}${lat?' — Latest release: '+esc(lat):''}`:(l?.available?'Update available':'Mod updates');
  const notesBtn=l?.available?`<button type="button" data-patchnotes="${m.id}">Patch notes</button>`:'';
  if(g||repo){
-  const repoLink=`<a href="${GH_ORIGIN+esc(repo)}" target="_blank" rel="noopener noreferrer">${esc(repo)} ↗</a>`;
+  const origin=ghRepoOrigin(g?.host);
+  const hostLbl=g?.host==='git.gtahub.st'?'GTAHub · ':'';
+  const repoLink=`<a href="${origin+esc(repo)}" target="_blank" rel="noopener noreferrer">${hostLbl}${esc(repo)} ↗</a>`;
   const sub=`${repoLink}${g?.file?' · '+esc(g.file):l?.via==='github-detected'?' · Auto-identified':l?.via==='site-github'?' · Linked on Browse Mods':''}${l?'<br>'+(l.note?esc(l.note):l.available?(isExe?'Downloads the new EXE without running it automatically.':'Settings files you edited are kept.'):'Up to date'):''}`;
   return `<div class="row"><div><strong>${relHeading}</strong><span class="small">${sub}</span></div><div class="actions">${notesBtn}<button data-ghchoose="${m.id}">Choose version</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">${isExe?'Download update':'Update'+(m.installations.length?' everywhere':'')}</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
  }
@@ -146,7 +152,7 @@ async function openPatchNotes(modId){
   const pub=d.published?ghDate(d.published):'';
   $('#pnMeta').textContent=[ver,pub,d.repo||''].filter(Boolean).join(' · ');
   $('#pnBody').innerHTML=renderPatchNotesMd(d.notes,!!d.isHtml);
-  if(d.url){$('#pnExtLink').href=d.url;$('#pnExtLink').textContent=d.repo?'Open release on GitHub ↗':'Open mod page ↗';$('#pnExtLink').style.display=''}
+  if(d.url){$('#pnExtLink').href=d.url;$('#pnExtLink').textContent=d.repo?(/gtahub\.st/i.test(d.url)?'Open release on GTAHub ↗':'Open release on GitHub ↗'):'Open mod page ↗';$('#pnExtLink').style.display=''}
  }catch(e){
   $('#pnMeta').textContent='Could not load patch notes';
   $('#pnBody').innerHTML=`<div class="notice" style="margin:0">${esc(e.message)}</div>`;

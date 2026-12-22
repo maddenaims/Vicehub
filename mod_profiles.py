@@ -359,6 +359,81 @@ def master_list_remove(h, args):
 
 # ------------------------------------------------------------------ Mod Loadouts (Profiles)
 
+def _infer_loadout_framework(resolved_entries, pkgs, explicit_fw=''):
+    """Infer whether a loadout targets 'vise', 'vicehook', 'mixed', or 'any'."""
+    explicit = str(explicit_fw or '').strip().lower()
+    needs_vise = False
+    needs_vh = False
+    loader_fws = set()
+    for e in (resolved_entries or []):
+        mid = e.get('mod') or ''
+        pkg = pkgs.get(mid)
+        if not pkg:
+            continue
+        comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
+        if comp.get('isLoader') and comp.get('loaderFramework') in ('vise', 'vicehook'):
+            loader_fws.add(comp['loaderFramework'])
+            continue
+        compat = set(comp.get('compat') or ['any'])
+        if 'any' in compat or ('vise' in compat and 'vicehook' in compat):
+            continue
+        if 'vise' in compat:
+            needs_vise = True
+        elif 'vicehook' in compat:
+            needs_vh = True
+    if 'vise' in loader_fws:
+        needs_vise = True
+    if 'vicehook' in loader_fws:
+        needs_vh = True
+    if needs_vise and needs_vh:
+        return 'mixed'
+    if needs_vise:
+        return 'vise'
+    if needs_vh:
+        return 'vicehook'
+    if explicit in ('vise', 'vicehook'):
+        return explicit
+    return 'any'
+
+
+def _find_hub_loader_pkg(pkgs, framework):
+    if framework not in ('vise', 'vicehook'):
+        return None
+    for pkg in pkgs.values():
+        if pkg.get('kind') == 'installer':
+            continue
+        comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
+        if comp.get('isLoader') and comp.get('loaderFramework') == framework:
+            return pkg
+    return None
+
+
+def _fw_label(fw):
+    return {'vise': 'VISE', 'vicehook': 'ViceHook', 'mixed': 'Mixed', 'none': 'Vanilla', 'any': 'Any'}.get(fw, 'Any')
+
+
+def _loadout_needs_framework(resolved_entries, pkgs):
+    for e in (resolved_entries or []):
+        pkg = pkgs.get(e.get('mod') or '')
+        if not pkg:
+            continue
+        comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
+        if comp.get('isLoader') or 'any' not in (comp.get('compat') or ['any']):
+            return True
+    return False
+
+
+def _default_vanilla_fw(want, pkgs, stashed_fws):
+    """When applying a framework-agnostic mod loadout to a Vanilla launcher, prefer VISE (runs VISE + ViceHook mods)."""
+    if not _loadout_needs_framework(want, pkgs):
+        return 'none'
+    if 'vise' in stashed_fws or _find_hub_loader_pkg(pkgs, 'vise'):
+        return 'vise'
+    if 'vicehook' in stashed_fws or _find_hub_loader_pkg(pkgs, 'vicehook'):
+        return 'vicehook'
+    return 'vise'
+
+
 def loadouts_listing(h, profile_id=''):
     folder = _loadouts_dir(h)
     pkgs = {m['id']: m for m in mod_manager.listing(h)}
@@ -369,6 +444,7 @@ def loadouts_listing(h, profile_id=''):
             continue
         for ins in m.get('installations', []):
             installed_by_profile.setdefault(ins['profile'], set()).add(m['id'])
+    fw_by_profile = {p['id']: mod_manager.detect_framework(p)['framework'] for p in h.state.get('profiles', [])}
 
     items = []
     for f in sorted(folder.glob('*.json'), key=lambda x: x.stat().st_mtime, reverse=True):
@@ -385,6 +461,9 @@ def loadouts_listing(h, profile_id=''):
         cur_ids = installed_by_profile.get(pid, set())
         missing = [e['name'] for e in resolved if e.get('missing')]
         pending = [e['name'] for e in resolved if e.get('pendingDownload')]
+        lo_fw = _infer_loadout_framework(resolved, pkgs, data.get('framework', ''))
+        cur_fw = fw_by_profile.get(pid, 'none')
+        fw_matches = (lo_fw not in ('vise', 'vicehook')) or (cur_fw == lo_fw)
         items.append(dict(
             id=data['id'],
             name=data.get('name', 'Loadout'),
@@ -393,11 +472,13 @@ def loadouts_listing(h, profile_id=''):
             profileExists=bool(prof),
             created=data.get('created', ''),
             updated=data.get('updated', data.get('created', '')),
+            framework=lo_fw,
+            frameworkLabel=_fw_label(lo_fw),
             mods=resolved,
             count=len(resolved),
             missingCount=len(missing),
             pendingCount=len(pending),
-            active=bool(prof) and (not pending) and (not missing) and (cur_ids == want_ids),
+            active=bool(prof) and (not pending) and (not missing) and (cur_ids == want_ids) and fw_matches,
         ))
     items.sort(key=lambda x: (not x['active'], x['launcher'].lower(), x['name'].lower()))
     return items
@@ -501,11 +582,19 @@ def capture_loadout(h, args):
                 url=pkg.get('source', ''),
             ))
 
+    explicit_fw = str(args.get('framework') or '').strip().lower()
+    if explicit_fw not in ('vise', 'vicehook'):
+        if not args.get('empty') and not isinstance(args.get('mods'), list):
+            det = mod_manager.detect_framework(p)['framework']
+            explicit_fw = det if det in ('vise', 'vicehook') else ''
+        else:
+            explicit_fw = ''
     data = dict(
         id=lid,
         name=name,
         profile=p['id'],
         launcher=p['name'],
+        framework=explicit_fw,
         created=created,
         updated=now,
         mods=entries,
@@ -537,14 +626,26 @@ def delete_loadout(h, args):
     h.event(f"Deleted mod loadout '{data.get('name', 'Loadout')}'")
 
 
-def preview_loadout(h, lid):
+def preview_loadout(h, lid, profile_id=''):
     _, data = _read_loadout(h, lid)
-    p = _profile_by_id(h, data['profile'])
+    p = _profile_by_id(h, profile_id or data['profile'])
     pkgs = {m['id']: m for m in mod_manager.listing(h)}
     by_src = _pkg_by_source(pkgs)
     cur = {pkg['id']: pkg for pkg, _ in _installed_zip_mods_for_profile(h, p['id'])}
     want = [_resolve_loadout_entry(e, pkgs, by_src) for e in (data.get('mods') or [])]
     want_ids = {e['mod'] for e in want if e.get('mod')}
+
+    fw_info = mod_manager.detect_framework(p)
+    cur_fw = fw_info['framework']
+    stashed_fws = list(fw_info.get('stashedFrameworks') or [])
+    target_fw = _infer_loadout_framework(want, pkgs, data.get('framework', ''))
+    if target_fw == 'any' and cur_fw == 'none':
+        effective_fw = _default_vanilla_fw(want, pkgs, stashed_fws)
+    elif target_fw in ('vise', 'vicehook'):
+        effective_fw = target_fw
+    else:
+        effective_fw = cur_fw
+    will_swap = bool(effective_fw in ('vise', 'vicehook') and effective_fw != cur_fw)
 
     to_remove = [dict(mod=mid, name=pkg['name']) for mid, pkg in cur.items() if mid not in want_ids]
     to_install = []
@@ -552,6 +653,7 @@ def preview_loadout(h, lid):
     missing = []
     pending_download = []
     incompatible = []
+    assumed = effective_fw if effective_fw in ('vise', 'vicehook', 'none') else None
     for e in want:
         if e.get('pendingDownload'):
             pending_download.append(dict(name=e.get('name', 'Queued mod'), url=e.get('url', '')))
@@ -561,14 +663,16 @@ def preview_loadout(h, lid):
             missing.append(dict(mod=mid, name=e.get('name', 'Missing mod')))
             continue
         pkg = pkgs[mid]
-        if mid in cur:
+        if mid in cur and not will_swap:
             kept.append(dict(mod=mid, name=pkg['name']))
         else:
-            chk = mod_manager.check_compatibility(pkg, p)
+            chk = mod_manager.check_compatibility(pkg, p, assumed_framework=assumed)
             if not chk['compatible']:
                 incompatible.append(dict(mod=mid, name=pkg['name'], reason=chk['reason']))
             else:
                 to_install.append(dict(mod=mid, name=pkg['name']))
+    has_stash = effective_fw in stashed_fws
+    has_hub_loader = bool(_find_hub_loader_pkg(pkgs, effective_fw)) if effective_fw in ('vise', 'vicehook') else False
     return dict(
         id=data['id'],
         name=data['name'],
@@ -580,6 +684,16 @@ def preview_loadout(h, lid):
         missing=missing,
         pendingDownload=pending_download,
         incompatible=incompatible,
+        frameworkSwap=dict(
+            fromFramework=cur_fw,
+            fromLabel=_fw_label(cur_fw),
+            toFramework=effective_fw,
+            toLabel=_fw_label(effective_fw),
+            willSwap=will_swap,
+            hasStash=has_stash,
+            hasHubLoader=has_hub_loader,
+            missingLoader=bool(will_swap and not has_stash and not has_hub_loader),
+        ),
     )
 
 
@@ -630,12 +744,13 @@ def _restore_stashed_configs(h, profile_id, pkg_id):
 
 
 def apply_loadout(h, args):
-    if args.get('vanilla') and args.get('profile'):
+    is_vanilla = bool(args.get('vanilla') and args.get('profile'))
+    if is_vanilla:
         p = _profile_by_id(h, args['profile'])
-        data = dict(id='', name='Vanilla (no mods)', profile=p['id'], launcher=p['name'], mods=[])
+        data = dict(id='', name='Vanilla (no mods)', profile=p['id'], launcher=p['name'], framework='none', mods=[])
     else:
         _, data = _read_loadout(h, args['loadout'])
-        p = _profile_by_id(h, data['profile'])
+        p = _profile_by_id(h, args.get('profile') or data['profile'])
     if hasattr(h, 'save_manager'):
         rg = h.save_manager.running_game()
         if isinstance(rg, dict) and rg.get('running'):
@@ -648,14 +763,33 @@ def apply_loadout(h, args):
     want = [_resolve_loadout_entry(e, pkgs, by_src) for e in (data.get('mods') or [])]
     want_ids = {e['mod'] for e in want if e.get('mod')}
 
+    fw_info = mod_manager.detect_framework(p)
+    cur_fw = fw_info['framework']
+    stashed_fws = list(fw_info.get('stashedFrameworks') or [])
+    if is_vanilla:
+        target_fw = 'none'
+    else:
+        target_fw = _infer_loadout_framework(want, pkgs, data.get('framework', ''))
+        if target_fw == 'any' and cur_fw == 'none':
+            target_fw = _default_vanilla_fw(want, pkgs, stashed_fws)
+    framework_changed = bool(
+        (is_vanilla and cur_fw != 'none')
+        or (target_fw in ('vise', 'vicehook') and target_fw != cur_fw)
+    )
+
     removed = []
     installed = []
     kept = []
     skipped = []
+    fw_swap = None
 
-    # 1. Remove mods not in the target loadout (stashing any user config edits first).
+    # 1. Remove mods not in the target loadout — or all non-loader mods when flipping frameworks so shared mods re-route cleanly.
+    # Framework loader packages are stashed/swapped intact in Step 2 so user vise.ini / ViceHook.ini edits stay preserved in .vicehub-stash.
     for pkg, ins in cur_list:
-        if pkg['id'] in want_ids:
+        comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
+        if comp.get('isLoader') and framework_changed:
+            continue
+        if pkg['id'] in want_ids and not framework_changed:
             kept.append(pkg['name'])
             continue
         root, fresh = mod_manager.package(h, pkg['id'])
@@ -663,9 +797,31 @@ def apply_loadout(h, args):
         if fresh_ins:
             _stash_edited_files_before_remove(h, p['id'], root, fresh, fresh_ins)
             mod_manager.remove(h, {'mod': pkg['id'], 'profile': p['id']})
-            removed.append(pkg['name'])
+            cur_ids.discard(pkg['id'])
+            if pkg['id'] not in want_ids:
+                removed.append(pkg['name'])
 
-    # 2. Install mods in the target loadout that aren't currently installed.
+    # 2. Swap framework DLLs inside <launcher>\.vicehub-stash\ when switching between ViceHook, VISE, or Vanilla.
+    if framework_changed:
+        fw_swap = mod_manager.swap_launcher_framework(h, p, target_fw)
+        if fw_swap.get('missingLoader') and target_fw in ('vise', 'vicehook'):
+            loader_pkg = _find_hub_loader_pkg(pkgs, target_fw)
+            if loader_pkg and loader_pkg['id'] not in want_ids:
+                try:
+                    mod_manager.install(h, {
+                        'mod': loader_pkg['id'],
+                        'profile': p['id'],
+                        'mode': 'root' if target_fw == 'vise' else 'mods',
+                        'prefix': '',
+                        'allowOverrides': True,
+                    })
+                    fw_swap['framework'] = mod_manager.detect_framework(p)
+                    fw_swap['missingLoader'] = bool(fw_swap['framework']['framework'] != target_fw)
+                    fw_swap['autoInstalledLoader'] = loader_pkg['name']
+                except Exception:
+                    pass
+
+    # 3. Install mods in the target loadout that aren't currently installed.
     for entry in want:
         if entry.get('pendingDownload'):
             skipped.append(dict(name=entry.get('name', 'Queued mod'), reason='Queued from Browse — download to install'))
@@ -677,15 +833,22 @@ def apply_loadout(h, args):
             skipped.append(dict(name=entry.get('name', 'Missing mod'), reason='Package was deleted from hub'))
             continue
         pkg = pkgs[mid]
+        comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
+        if comp.get('isLoader') and fw_swap and not fw_swap.get('missingLoader') and comp.get('loaderFramework') == target_fw:
+            kept.append(pkg['name'])
+            continue
         chk = mod_manager.check_compatibility(pkg, p)
         if not chk['compatible']:
             skipped.append(dict(name=pkg['name'], reason=chk['reason']))
             continue
         try:
+            inst_mode = entry.get('mode', 'mods')
+            if comp.get('isLoader') and comp.get('loaderFramework') == 'vise':
+                inst_mode = 'root'
             mod_manager.install(h, {
                 'mod': mid,
                 'profile': p['id'],
-                'mode': entry.get('mode', 'mods'),
+                'mode': inst_mode,
                 'prefix': entry.get('prefix', ''),
                 'allowOverrides': True,
             })
@@ -694,7 +857,10 @@ def apply_loadout(h, args):
         except Exception as exc:
             skipped.append(dict(name=pkg['name'], reason=str(exc)))
 
-    h.event(f"Applied mod loadout '{data['name']}' on {p['name']} (+{len(installed)} installed, -{len(removed)} removed, {len(kept)} kept)")
+    swap_note = ''
+    if fw_swap:
+        swap_note = f", framework {_fw_label(fw_swap['previousFramework'])} -> {_fw_label(fw_swap['targetFramework'])} (stashed {len(fw_swap['stashed'])}, restored {len(fw_swap['restored'])})"
+    h.event(f"Applied mod loadout '{data['name']}' on {p['name']} (+{len(installed)} installed, -{len(removed)} removed, {len(kept)} kept{swap_note})")
     return dict(
         id=data['id'],
         name=data['name'],
@@ -704,6 +870,7 @@ def apply_loadout(h, args):
         removed=removed,
         kept=kept,
         skipped=skipped,
+        frameworkSwap=fw_swap,
     )
 
 
@@ -731,8 +898,8 @@ def _simulate_package_targets(h, pkg, profile):
     chk = mod_manager.check_compatibility(pkg, profile)
     if not chk['compatible']:
         return []
-    launcher_root = Path(profile['exe']).parent if profile.get('exe') else None
-    vise_route = bool(chk.get('routeMode') == 'vise' and launcher_root)
+    launcher_bin = mod_manager.runner_bin_dir(profile)
+    vise_route = bool(chk.get('routeMode') == 'vise' and launcher_bin)
     raw_files = list(pkg.get('files') or [])
     mapped_pairs = []
     for rel in raw_files:
@@ -748,14 +915,16 @@ def _simulate_package_targets(h, pkg, profile):
         if vise_route:
             low = mapped.lower()
             parts = low.split('/')
-            if low.endswith('.asi') or (len(parts) > 1 and parts[0] in asi_stems):
-                dest_base = launcher_root / 'plugins'
+            if low.endswith('.asi') or (len(parts) > 1 and parts[0] in asi_stems) or (parts[0] == 'plugins' and len(parts) > 1):
+                dest_base = launcher_bin / 'plugins'
+                if parts[0] == 'plugins' and len(parts) > 1:
+                    dest_rel = '/'.join(mapped.split('/')[1:])
             elif low.endswith(('.luau', '.vmod')):
-                dest_base = launcher_root / 'scripts'
+                dest_base = launcher_bin / 'scripts'
                 if parts[0] == 'scripts' and len(parts) > 1:
                     dest_rel = '/'.join(mapped.split('/')[1:])
             elif parts[0] == 'scripts' and len(parts) > 1:
-                dest_base = launcher_root / 'scripts'
+                dest_base = launcher_bin / 'scripts'
                 dest_rel = '/'.join(mapped.split('/')[1:])
         try:
             path = dest_base / dest_rel

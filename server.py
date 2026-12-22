@@ -362,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/launcher-rollbacks':
                 with LOCK: return self.respond({'rollbacks':launcher_updates.list_rollbacks(sys.modules[__name__],query.get('id',[''])[0])})
             if route.path=='/api/mod-loadout-preview':
-                with LOCK: return self.respond(mod_profiles.preview_loadout(sys.modules[__name__],query['id'][0]))
+                with LOCK: return self.respond(mod_profiles.preview_loadout(sys.modules[__name__],query['id'][0],query.get('profile',[''])[0]))
             if route.path=='/api/mod-patchnotes':
                 return self.respond(github_mods.get_patch_notes(sys.modules[__name__],query['mod'][0]))
             if route.path=='/api/mod-conflicts':
