@@ -143,15 +143,69 @@ def _photos(hub, data=None):
     return result
 
 
+def _pretty_art_label(stem):
+    text = re.sub(r'_?landscape$', '', stem, flags=re.I)
+    text = re.sub(r'[_-]+', ' ', text).strip()
+    if not text:
+        return stem
+    return ' '.join(w if (w.isupper() and len(w) <= 3) else w.capitalize() for w in text.split())
+
+
+def _gallery(hub):
+    items = []
+    _, art = _paths(hub)
+    prof_names = {}
+    try:
+        with hub.LOCK:
+            prof_names = {p.get('id'): p.get('name', 'Launcher') for p in hub.state.get('profiles', []) if p.get('id')}
+    except Exception:
+        pass
+    if art.is_dir():
+        for f in sorted(art.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+            stem, _, ext = f.name.rpartition('.')
+            if f.is_file() and ext in MIME and stem and not f.name.startswith('.'):
+                label = 'Wallpaper' if stem == 'wallpaper' else prof_names.get(stem, 'Saved photo')
+                items.append({
+                    'group': 'saved',
+                    'source': f'saved:{f.name}',
+                    'label': label,
+                    'url': f'/hub-art/{f.name}?v={int(f.stat().st_mtime)}',
+                })
+    seen = set()
+    if DEFAULT_ART_DIR.is_dir():
+        for sub in (DEFAULT_ART_DIR / 'splash', DEFAULT_ART_DIR):
+            if not sub.is_dir():
+                continue
+            for f in sorted(sub.iterdir(), key=lambda p: p.name.lower()):
+                if not f.is_file():
+                    continue
+                ext = f.suffix.lstrip('.').lower()
+                if ext not in MIME:
+                    continue
+                rel = f.relative_to(DEFAULT_ART_DIR).as_posix()
+                if rel in seen:
+                    continue
+                seen.add(rel)
+                items.append({
+                    'group': 'builtin',
+                    'source': f'builtin:{rel}',
+                    'label': _pretty_art_label(f.stem),
+                    'url': f'/hub-art/builtin/{rel}?v={int(f.stat().st_mtime)}',
+                })
+    return items
+
+
 def view(hub):
     with _LOCK:
         path, _ = _paths(hub)
         is_first_run = not path.is_file()
         data = _load(hub)
         data['photos'] = _photos(hub, data)
+        gallery = _gallery(hub)
     app_ver = _app_version(hub)
     data['themes'] = list(THEMES)
     data['artPresets'] = _art_presets()
+    data['gallery'] = gallery
     data['appVersion'] = app_ver
     data['isFirstRun'] = is_first_run
     data['needsThemePrompt'] = bool(app_ver and data.get('welcomeVersion') != app_ver)
@@ -216,6 +270,37 @@ def set_photo(hub, key, raw):
                 _write_settings(hub, data)
 
 
+def _resolve_gallery_source(hub, source):
+    src = str(source or '').strip()
+    if src.startswith('builtin:'):
+        rel = src[len('builtin:'):].strip().lstrip('/')
+        if not rel or '..' in rel.split('/') or not re.fullmatch(r'[A-Za-z0-9._/-]+', rel):
+            raise ValueError('Invalid artwork selection.')
+        base = DEFAULT_ART_DIR.resolve()
+        path = (DEFAULT_ART_DIR / rel).resolve()
+        if not path.is_relative_to(base) or not path.is_file():
+            raise ValueError('Selected artwork was not found.')
+        return path
+    if src.startswith('saved:'):
+        fname = src[len('saved:'):].strip()
+        stem, _, ext = fname.rpartition('.')
+        if ext not in MIME or not re.fullmatch(r'[0-9a-f]{32}|wallpaper', stem):
+            raise ValueError('Invalid saved photo selection.')
+        _, art = _paths(hub)
+        path = (art / fname).resolve()
+        if not path.is_relative_to(art.resolve()) or not path.is_file():
+            raise ValueError('Selected photo was not found.')
+        return path
+    raise ValueError('Unknown artwork selection.')
+
+
+def set_photo_from_source(hub, key, source):
+    key = _target(hub, key)
+    path = _resolve_gallery_source(hub, source)
+    raw = path.read_bytes()
+    set_photo(hub, key, raw)
+
+
 def clear_photo(hub, key):
     if key != 'wallpaper' and not re.fullmatch(r'[0-9a-f]{32}', key or ''): raise ValueError('Unknown photo.')
     _, art = _paths(hub)
@@ -239,13 +324,24 @@ def handle_post(handler, hub, length):
         if length > 1024 * 1024: raise ValueError('Request too large.')
         args = json.loads(handler.rfile.read(length) or b'{}')
         if action == 'hub-custom-save': save(hub, args)
+        elif action == 'hub-photo-preset': set_photo_from_source(hub, str(args.get('id', '')), str(args.get('source', '')))
         elif action == 'hub-photo-remove': clear_photo(hub, str(args.get('id', '')))
         else: raise ValueError('Unknown action.')
     return handler.respond(view(hub))
 
 
 def serve_art(handler, hub):
-    name = hub.urlsplit(handler.path).path.split('/')[-1]
+    rel_path = hub.urlsplit(handler.path).path.removeprefix('/hub-art/')
+    if rel_path.startswith('builtin/'):
+        sub = rel_path[len('builtin/'):]
+        if sub and '..' not in sub.split('/') and re.fullmatch(r'[A-Za-z0-9._/-]+', sub):
+            base = DEFAULT_ART_DIR.resolve()
+            path = (DEFAULT_ART_DIR / sub).resolve()
+            ext = path.suffix.lstrip('.').lower()
+            if path.is_relative_to(base) and path.is_file() and ext in MIME:
+                return _send(handler, path.read_bytes(), MIME[ext])
+        return handler.respond({'error': 'Not found'}, 404)
+    name = rel_path.split('/')[-1]
     if name == 'inter.woff2':  # bundled Apple-style fallback font (Inter, SIL OFL)
         font = Path(__file__).resolve().parent / 'fonts' / 'inter-latin.woff2'
         if not font.is_file(): return handler.respond({'error': 'Not found'}, 404)

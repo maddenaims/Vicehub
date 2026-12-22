@@ -75,8 +75,10 @@ input[type=range]:active::-webkit-slider-thumb{transform:scale(1.22);box-shadow:
 .launcher-grid .card{border-radius:11px;cursor:grab}
 .launcher-grid .card:active{cursor:grabbing}
 .launcher-grid .card.dragging{opacity:.42;transform:scale(.99);cursor:grabbing}
-.launcher-grid .card.drag-over-top{box-shadow:inset 0 2px 0 var(--accent)}
-.launcher-grid .card.drag-over-bottom{box-shadow:inset 0 -2px 0 var(--accent)}
+.launcher-grid .card.drag-over-top{box-shadow:inset 0 3px 0 var(--accent)}
+.launcher-grid .card.drag-over-bottom{box-shadow:inset 0 -3px 0 var(--accent)}
+.home-launcher-grid .card.drag-over-left{box-shadow:inset 4px 0 0 var(--accent),0 12px 30px rgba(0,0,0,.32)!important;border-left-color:var(--accent)!important}
+.home-launcher-grid .card.drag-over-right{box-shadow:inset -4px 0 0 var(--accent),0 12px 30px rgba(0,0,0,.32)!important;border-right-color:var(--accent)!important}
 .launcher-grid .body{grid-template-columns:minmax(0,1fr) auto!important;column-gap:14px!important;row-gap:4px;padding:10px 14px!important;align-items:center}
 .launcher-grid .lc-info{grid-column:1;min-width:0}
 .lc-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -116,21 +118,68 @@ button.is-running:hover{background:#dc4f4f!important;box-shadow:0 6px 18px rgba(
 .play-hero .body{padding:18px 20px!important}
 .play-hero .lc-info h2{font-size:20px}
 .play-hero .actions .primary,.play-hero .actions .danger{padding:11px 24px!important;font-size:15px!important;min-width:128px!important;display:inline-flex;align-items:center;justify-content:center;gap:8px;line-height:1}
-.home-shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:14px}
-.home-shortcut{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:13px 15px;border-radius:11px;background:var(--panel);border:1px solid var(--line);text-align:left;cursor:pointer;transition:border-color .15s ease,transform .15s ease}
-.home-shortcut:hover{border-color:rgba(189,237,148,.42);transform:translateY(-1px)}
+.home-shortcuts{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:0}
+.home-shortcut{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:13px 15px;border-radius:12px;background:rgba(14,19,27,.54);backdrop-filter:blur(14px) saturate(135%);-webkit-backdrop-filter:blur(14px) saturate(135%);border:1px solid rgba(255,255,255,.11);box-shadow:0 8px 24px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.07);text-align:left;cursor:pointer;transition:border-color .16s ease,transform .16s ease,background .16s ease}
+.home-shortcut:hover{border-color:rgba(189,237,148,.44);background:rgba(18,24,34,.68);transform:translateY(-2px)}
 .home-shortcut strong{font-size:14px;color:var(--text)}
 .home-shortcut span{font-size:12px;color:var(--muted)}
-.home-recent{margin-top:18px}
-.home-recent .sectionhead{margin:0 0 8px}
-.play-manage-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px;padding:11px 15px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.02);font-size:12.5px;color:var(--muted);flex-wrap:wrap}
+.home-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:18px 0 12px;flex-wrap:wrap}
+.home-toolbar h2{margin:0;font-size:18px;display:inline-flex;align-items:baseline;gap:6px}
+.home-toolbar-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;justify-content:flex-end;min-width:260px}
+.home-save-inline{display:inline-flex;align-items:center;gap:7px;padding:4px 6px 4px 10px;border-radius:10px;background:rgba(14,19,27,.58);backdrop-filter:blur(14px) saturate(135%);-webkit-backdrop-filter:blur(14px) saturate(135%);border:1px solid rgba(255,255,255,.12);max-width:100%}
+.home-save-inline.is-active{border-color:rgba(189,237,148,.42);box-shadow:0 0 0 1px rgba(189,237,148,.12)}
+.home-save-ico{font-size:12px;color:var(--muted);white-space:nowrap;font-weight:600}
+.home-save-inline.is-active .home-save-ico{color:var(--accent)}
+#homeSaveSelect{width:auto;min-width:180px;max-width:290px;margin:0;padding:5px 8px;font-size:12.5px;border-radius:7px;background:rgba(10,14,20,.65);border:1px solid rgba(255,255,255,.08);color:var(--text);cursor:pointer}
+#homeSaveSelect:focus{outline:none;border-color:rgba(189,237,148,.5)}
+#homeSaveClear{padding:4px 8px;font-size:12px;border-radius:7px;line-height:1.1}
+.home-subhead{margin:20px 0 10px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+.home-gamedir-banner{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 14px;border-radius:11px;background:rgba(159,220,255,.08);backdrop-filter:blur(12px);border:1px solid rgba(159,220,255,.24);font-size:12.5px;color:var(--text);margin-bottom:12px;flex-wrap:wrap}
+.home-launcher-grid{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:14px!important}
+.home-launcher-grid .card{position:relative;display:flex!important;flex-direction:column!important;overflow:hidden;border-radius:14px!important;background:rgba(14,19,27,.56)!important;backdrop-filter:blur(16px) saturate(140%);-webkit-backdrop-filter:blur(16px) saturate(140%);border:1px solid rgba(255,255,255,.12)!important;box-shadow:0 12px 30px rgba(0,0,0,.28),inset 0 1px 0 rgba(255,255,255,.09);transition:transform .18s ease,border-color .18s ease,box-shadow .18s ease}
+.home-launcher-grid .card:hover{transform:translateY(-2px);border-color:rgba(189,237,148,.42)!important;box-shadow:0 16px 36px rgba(0,0,0,.36),inset 0 1px 0 rgba(255,255,255,.14)}
+.home-launcher-grid .card>.art{width:100%!important;height:128px!important;min-height:128px!important;flex:0 0 128px;position:relative;display:flex!important;align-items:center;justify-content:center;border-bottom:1px solid rgba(255,255,255,.08)}
+.home-launcher-grid .card.hub-thumb{display:flex!important;flex-direction:column!important;grid-template-columns:none!important}
+.home-launcher-grid .card.hub-thumb>.hub-photo{width:100%!important;height:128px!important;min-height:128px!important;max-width:none!important;flex:0 0 128px;border-right:0!important;border-bottom:1px solid rgba(255,255,255,.08)!important;border-radius:0!important;background-size:cover!important;background-position:center!important}
+.home-launcher-grid .card.hub-thumb>.art{display:none!important}
+.home-card-badge{position:absolute;top:10px;left:10px;z-index:3;font-size:10.5px;font-weight:750;letter-spacing:.06em;padding:3px 9px;border-radius:999px;background:rgba(10,14,20,.72);backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.15);color:var(--text);pointer-events:none}
+.home-card-badge.is-running{background:rgba(201,66,66,.88);border-color:rgba(255,150,150,.45);color:#fff}
+.home-card-trash{position:absolute;top:10px;right:10px;z-index:4;width:30px;height:30px;padding:0!important;border-radius:8px!important;display:inline-flex!important;align-items:center;justify-content:center;background:rgba(10,14,20,.56)!important;backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12)!important;color:rgba(255,255,255,.72)!important;opacity:.48;transition:opacity .16s ease,color .16s ease,border-color .16s ease,background .16s ease}
+.home-launcher-grid .card:hover .home-card-trash{opacity:.82}
+.home-card-trash:hover,.home-card-trash:focus-visible{opacity:1!important;color:#ff8f8f!important;background:rgba(175,38,38,.4)!important;border-color:rgba(255,120,120,.55)!important}
+.home-card-trash svg{width:14px;height:14px;display:block}
+.home-card-trash::after{content:attr(data-tip);position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%) translateX(4px);padding:5px 9px;border-radius:7px;background:rgba(10,14,20,.92);border:1px solid rgba(255,120,120,.38);color:#ffd6d6;font-size:11.5px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s ease,transform .15s ease;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.home-card-trash:hover::after,.home-card-trash:focus-visible::after{opacity:1;transform:translateY(-50%) translateX(0)}
+.home-launcher-grid .body{display:flex!important;flex-direction:column!important;grid-template-columns:none!important;gap:9px!important;padding:14px 16px 15px!important;flex:1;align-items:stretch!important}
+.home-launcher-grid .lc-info{display:flex;flex-direction:column;gap:6px;min-width:0}
+.home-launcher-grid .lc-info h2{margin:0;font-size:16.5px;line-height:1.25;letter-spacing:-.01em}
+.lc-pills{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lc-pill.ver-pill{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.08);color:var(--text);font-family:ui-monospace,Consolas,monospace;font-size:10.5px}
+.lc-pill.save-pill{background:rgba(159,220,255,.12);border:1px solid rgba(159,220,255,.18);color:#c7ecff;font-size:11px}
+.lc-pill.save-pill.is-empty{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.08);color:var(--muted)}
+.lc-pill.oneclick-pill{background:rgba(159,220,255,.15);border:1px solid rgba(159,220,255,.24);color:#9fdcff}
+.lc-pill.manual-pill{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.09);color:var(--muted)}
+.home-launcher-grid .lc-meta{font-size:12px;color:var(--muted);margin-top:0;white-space:normal;line-height:1.4}
+.home-launcher-grid .actions{display:flex!important;align-items:center;gap:8px!important;margin-top:auto!important;padding-top:10px;border-top:1px solid rgba(255,255,255,.08);grid-column:auto!important;grid-row:auto!important;align-self:stretch!important;flex-wrap:wrap}
+.home-play-btn{display:inline-flex!important;align-items:center;justify-content:center;gap:7px;flex:1;min-width:110px!important;padding:9px 14px!important;font-size:13.5px!important;font-weight:700;border-radius:9px!important;line-height:1}
+.home-launcher-grid .actions [data-install-launcher],.home-launcher-grid .actions [data-add-manual]{flex:1;padding:9px 14px!important;font-size:13.5px!important;border-radius:9px!important}
+.catalog-card{cursor:default!important}
+.catalog-art-code{font-size:22px;font-weight:800;letter-spacing:.1em;color:rgba(255,255,255,.9);text-shadow:0 3px 14px rgba(0,0,0,.4)}
+.install-prog{margin-top:2px;display:flex;flex-direction:column;gap:5px}
+.install-prog-top{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted)}
+.install-prog-pct{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--accent);font-weight:700}
+.install-prog-track{height:6px;border-radius:999px;background:rgba(255,255,255,.08);overflow:hidden}
+.install-prog-fill{height:100%;border-radius:999px;background:var(--accent);transition:width .25s ease}
+.install-prog.is-error .install-prog-top{color:#ff8f8f}
+.install-prog.is-error .install-prog-fill{background:#e05555}
 .lc-pill.active-pill{background:rgba(189,237,148,.22);border:1px solid rgba(189,237,148,.45)}
-@media(max-width:720px){.launcher-grid .body{grid-template-columns:1fr!important}.launcher-grid .actions{grid-column:1 / -1!important;grid-row:2!important;margin-top:8px!important;flex-wrap:wrap}}
+@media(max-width:780px){.home-launcher-grid{grid-template-columns:1fr!important}.home-toolbar-right{justify-content:flex-start}#homeSaveSelect{max-width:100%}}
+@media(max-width:720px){.launcher-grid:not(.home-launcher-grid) .body{grid-template-columns:1fr!important}.launcher-grid:not(.home-launcher-grid) .actions{grid-column:1 / -1!important;grid-row:2!important;margin-top:8px!important;flex-wrap:wrap}}
 </style></head><body>
 <aside><div class="brand">VICE<b>HUB</b><span style="color:var(--accent)"> ↗</span></div><div class="tag">YOUR PLAYGROUND</div><button type="button" id="sidebarPlay" class="primary sidebar-play" title="Start the game directly"><svg class="sidebar-play-ico" viewBox="0 0 12 12" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="2.5,1 10.5,6 2.5,11"/></svg><span>Play</span></button><nav><button data-page="launchers" class="active">⌂ &nbsp; Home</button><button data-page="fastermp">◎ &nbsp; FasterMP</button><button data-page="saves">▣ &nbsp; Saves</button><button data-page="recordings">● &nbsp; Recordings</button><button data-page="browse">⊞ &nbsp; Browse Mods</button><button data-page="mods">⌘ &nbsp; Mod library</button><button data-page="settings">⚙ &nbsp; Settings</button><button data-page="activity">◷ &nbsp; Activity</button></nav><div class="sidefoot">● Local workspace<br>Files stay on this PC<br><button id="data" style="margin-top:12px">Open hub files ↗</button></div></aside>
 <main><header class="top"><div><div class="eyebrow">One home. Every setup.</div><h1 id="heading">Home</h1><p id="subtitle">Jump right in, check updates, and pick up where you left off.</p></div><button class="primary" id="add">+ Add launcher</button></header><div id="content"></div><footer><span style="float:right">Your setups. Your rules.</span></footer></main>
 <dialog id="editor"><form id="profileForm"><h2>Launcher settings</h2><p>Use dedicated folders. Leave the save or mod folder blank to detect or create it automatically.</p><input type="hidden" name="id"><label>Display name</label><input name="name" required placeholder="My GTA setup"><label>Launcher executable · full path</label><div class="path-row"><input name="exe" required placeholder="C:\Games\My setup\launcher.exe"><button type="button" data-pick="file" data-pick-title="Choose launcher executable" data-pick-filter="Launchers (*.exe;*.cmd;*.bat)|*.exe;*.cmd;*.bat|All files (*.*)|*.*">Browse…</button></div><label>Save folder · full path</label><div class="path-row"><input name="saves" placeholder="C:\Games\My setup\saves"><button type="button" data-pick="folder" data-pick-title="Choose save folder">Browse…</button></div><label>Mod folder · full path</label><div class="path-row"><input name="mods" placeholder="C:\Games\My setup\mods"><button type="button" data-pick="folder" data-pick-title="Choose mod folder">Browse…</button></div><label>Release link (GitHub or gtahub/Gitea · optional)</label><input name="releaseUrl" placeholder="github.com/owner/repo or git.gtahub.st/owner/repo"><label>Installed version (optional · auto-detected from folder or last update)</label><input name="installedVersion" placeholder="e.g. 0.9.0"><label class="check"><input type="checkbox" name="includePrerelease"> Include pre-releases / release candidates when checking updates</label><div class="actions"><button type="button" id="removeLauncher">Remove / delete…</button><button type="button" onclick="document.getElementById('editor').close()">Cancel</button><button class="primary">Save settings</button></div></form></dialog>
-<dialog id="findDialog"><form id="findForm"><h2>Find launchers</h2><p>Looks for VODKA, Larp More Better, Victory Suspect and Americas, and creates missing save and mod folders automatically.</p><label>Folder to search · leave blank to auto-detect everywhere</label><div class="path-row"><input name="folder" placeholder="C:\Games"><button type="button" data-pick="folder" data-pick-title="Choose folder to search">Browse…</button></div><p class="small">Auto-detect checks Windows launch history, Desktop &amp; Start Menu shortcuts, usual folders (Downloads, Desktop, Documents, Games), and top-level drive folders.</p><div class="actions"><button type="button" onclick="document.getElementById('findDialog').close()">Cancel</button><button class="primary">Search</button></div></form></dialog>
+<dialog id="findDialog"><form id="findForm"><h2>Find launchers</h2><p>Looks for VODKA, Larp More Better, and Victory Suspect, and creates missing save and mod folders automatically.</p><label>Folder to search · leave blank to auto-detect everywhere</label><div class="path-row"><input name="folder" placeholder="C:\Games"><button type="button" data-pick="folder" data-pick-title="Choose folder to search">Browse…</button></div><p class="small">Auto-detect checks Windows launch history, Desktop &amp; Start Menu shortcuts, usual folders (Downloads, Desktop, Documents, Games), and top-level drive folders.</p><div class="actions"><button type="button" onclick="document.getElementById('findDialog').close()">Cancel</button><button class="primary">Search</button></div></form></dialog>
 <dialog id="saveDialog"><form id="saveForm"><h2>Capture a save</h2><p>Close the game first so its files finish writing.</p><label>Source launcher</label><select name="id" required></select><label>Snapshot name</label><input name="label" placeholder="Before the next mission"><div class="actions"><button type="button" onclick="document.getElementById('saveDialog').close()">Cancel</button><button class="primary">Capture snapshot</button></div></form></dialog>
 <dialog id="restoreDialog"><form id="restoreForm"><h2>Import save into a launcher</h2><p>Close the game first. Existing saves will be backed up before matching files are replaced. Save formats must be compatible.</p><input type="hidden" name="snapshot"><label>Destination launcher</label><select name="id" required></select><div class="actions"><button type="button" onclick="document.getElementById('restoreDialog').close()">Cancel</button><button class="primary">Back up & import</button></div></form></dialog>
 <dialog id="launchImportDialog"><form id="launchImportForm"><h2 id="liTitle">Import from last session?</h2><p id="liLead"></p><div id="liOptions" class="li-list"></div><p class="small" id="liNote"></p><div class="actions"><button type="button" id="liCancel">Cancel</button><button type="button" id="liSkip">Play without importing</button><button type="submit" class="primary" id="liConfirm">Import &amp; Play ▶</button></div></form></dialog>
@@ -344,6 +393,96 @@ const TRASH_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stro
 const PLAY_SVG='<svg class="sidebar-play-ico" viewBox="0 0 12 12" width="12" height="12" fill="currentColor" aria-hidden="true"><polygon points="2.5,1 10.5,6 2.5,11"/></svg>';
 const STOP_SVG='<svg class="sidebar-play-ico" viewBox="0 0 12 12" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="1.5"/></svg>';
 window.TRASH_SVG=TRASH_SVG;
+const _installJobs={},_installPollers={};
+function getSelectedHomeSave(){try{return localStorage.getItem('vh_home_save')||''}catch(_){return ''}}
+function setSelectedHomeSave(v){try{if(v)localStorage.setItem('vh_home_save',v);else localStorage.removeItem('vh_home_save')}catch(_){}}
+function parseHomeSavePayload(val){
+ if(!val)return null;
+ if(val.startsWith('snap:'))return {snapshot:val.slice(5)};
+ if(val.startsWith('live:')){
+  const rest=val.slice(5),sep=rest.indexOf('::');
+  if(sep>0)return {fromLauncher:rest.slice(0,sep),slot:rest.slice(sep+2)};
+ }
+ return null;
+}
+async function launchFromHome(profileId,opts={}){
+ const direct=Boolean(opts.direct);
+ const quickPayload=direct?parseHomeSavePayload(getSelectedHomeSave()):null;
+ if(!quickPayload)return await launchWithCheck(profileId,opts);
+ if(busy)return false;
+ if(typeof window.checkUpdateBeforePlay==='function'){
+  const upd=await window.checkUpdateBeforePlay(profileId);
+  if(upd==='cancel')return false;
+ }
+ setActiveProfile(profileId,true);
+ await showLaunchSplash(profileId);
+ const ok=await api('save-launch',{id:profileId,direct:true,...quickPayload});
+ if(!ok)hideLaunchSplash();
+ if(ok){setTimeout(pollGameStatus,1500);setTimeout(pollGameStatus,4000);}
+ return ok;
+}
+function hasActiveInstalls(){
+ return Object.values(_installJobs).some(j=>j&&(j.status==='starting'||j.status==='running'));
+}
+function renderInstallProgHtml(job){
+ if(!job)return '';
+ const isErr=job.status==='error';
+ const pct=Math.max(0,Math.min(100,Number(job.percent||0)));
+ return `<div class="install-prog${isErr?' is-error':''}" data-install-prog="${esc(job.catalogId)}"><div class="install-prog-top"><span>${esc(job.detail||job.error||'Installing…')}</span><span class="install-prog-pct">${isErr?'Failed':(pct+'%')}</span></div><div class="install-prog-track"><div class="install-prog-fill" style="width:${isErr?100:pct}%"></div></div></div>`;
+}
+function updateCatalogCardDom(catalogId){
+ const card=document.querySelector(`.catalog-card[data-catalog-id="${catalogId}"]`);
+ if(!card)return;
+ const job=_installJobs[catalogId];
+ const body=card.querySelector('.body');
+ const btn=card.querySelector('[data-install-launcher]');
+ const isRunning=job&&(job.status==='starting'||job.status==='running');
+ if(btn){
+  btn.disabled=Boolean(isRunning);
+  btn.textContent=isRunning?'Installing…':(job&&job.status==='error'?'Retry install':'Install');
+ }
+ const prev=body?.querySelector('.install-prog');
+ if(prev)prev.remove();
+ if(job&&body)body.insertAdjacentHTML('beforeend',renderInstallProgHtml(job));
+}
+function pollLauncherInstall(catalogId,jobId){
+ if(_installPollers[catalogId])clearInterval(_installPollers[catalogId]);
+ _installPollers[catalogId]=setInterval(async()=>{
+  try{
+   const r=await fetch('/api/launcher-install-status?job='+encodeURIComponent(jobId),{cache:'no-store'});
+   if(!r.ok)return;
+   const job=await r.json();
+   _installJobs[catalogId]=job;
+   updateCatalogCardDom(catalogId);
+   if(job.status==='done'){
+    clearInterval(_installPollers[catalogId]);delete _installPollers[catalogId];delete _installJobs[catalogId];
+    const sr=await fetch('/api/state',{cache:'no-store'});
+    if(sr.ok){state=await sr.json();if(job.profileId)setActiveProfile(job.profileId,true);render();}
+    toast(job.detail||(job.name+' installed and ready to play!'));
+   }else if(job.status==='error'){
+    clearInterval(_installPollers[catalogId]);delete _installPollers[catalogId];
+    toast(job.error||'Install failed.');
+   }
+  }catch(e){}
+ },500);
+}
+async function startLauncherInstall(catalogId){
+ if(_installJobs[catalogId]&&(_installJobs[catalogId].status==='starting'||_installJobs[catalogId].status==='running'))return;
+ _installJobs[catalogId]={catalogId,status:'starting',percent:2,detail:'Starting download…'};
+ updateCatalogCardDom(catalogId);
+ try{
+  const r=await fetch('/api/launcher-install-start',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify({id:catalogId})});
+  const d=await r.json();
+  if(!r.ok)throw Error(d.error||'Could not start install.');
+  _installJobs[catalogId]=d.job;
+  updateCatalogCardDom(catalogId);
+  pollLauncherInstall(catalogId,d.job.id);
+ }catch(err){
+  _installJobs[catalogId]={catalogId,status:'error',percent:0,error:err.message,detail:err.message};
+  updateCatalogCardDom(catalogId);
+  toast(err.message);
+ }
+}
 function syncPlayButtons(){
  const rg=state?.runningGame,isRun=!!(rg&&rg.running),activeProf=getActiveProfile();
  const stopTitle='Stop '+(rg?.title||rg?.process||'game');
@@ -353,18 +492,21 @@ function syncPlayButtons(){
   spBtn.innerHTML=isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>');
   spBtn.title=isRun?stopTitle:(activeProf?'Play '+activeProf.name:'Set up your game launcher to play');
  }
- const hpBtn=$('#homePlayBtn'),hpBadge=$('#homePlayBadge');
- if(hpBtn){
-  hpBtn.classList.toggle('is-running',isRun);hpBtn.classList.toggle('danger',isRun);hpBtn.classList.toggle('primary',!isRun);
-  hpBtn.dataset.action=isRun?'stop-game':'launch';
-  hpBtn.innerHTML=isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>');
-  hpBtn.title=isRun?stopTitle:'Start the game directly';
- }
- if(hpBadge){hpBadge.textContent=isRun?'● RUNNING':'READY TO PLAY';}
+ document.querySelectorAll('[data-home-play]').forEach(btn=>{
+  btn.classList.toggle('is-running',isRun);btn.classList.toggle('danger',isRun);btn.classList.toggle('primary',!isRun);
+  btn.dataset.action=isRun?'stop-game':'launch';
+  btn.innerHTML=isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>');
+  btn.title=isRun?stopTitle:'Start the game directly';
+ });
+ document.querySelectorAll('.home-play-badge').forEach(badge=>{
+  const base=badge.dataset.baseLabel||'READY';
+  badge.textContent=isRun?'● RUNNING':base;
+  badge.classList.toggle('is-running',isRun);
+ });
 }
 async function stopRunningGame(){
  if(busy)return;busy=true;hideLaunchSplash();
- const btns=[$('#sidebarPlay'),$('#homePlayBtn')].filter(Boolean);
+ const btns=[$('#sidebarPlay'),...document.querySelectorAll('[data-home-play]')].filter(Boolean);
  btns.forEach(b=>b.disabled=true);
  try{
   const r=await fetch('/api/stop-game',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:'{}'});
@@ -386,17 +528,68 @@ async function pollGameStatus(){
  }catch(e){}
 }
 window.pollGameStatus=pollGameStatus;
-function render(){const pageChanged=_lastPage!==page;_lastPage=page;if(pageChanged)vhAnimateEnter($('#content'));const titles={fastermp:['FasterMP (SixM)','Browse live multiplayer servers, boot directly in, manage your install, and keep RP character notes.'],browse:['Browse Mods','Discover, keep and manage mods across your launchers.'],settings:['Settings','Manage launchers, open a launcher UI, and edit game settings or presets.'],launchers:['Home','Jump right in, check updates, and pick up where you left off.'],saves:['Every save. One place.','See each launcher’s saves and completion, and keep copies in the hub.'],mods:['Your mod library','Retain packages, manage installations, and keep every setup organized.'],activity:['Workspace activity','A running history of plays, saves and mod changes.'],recordings:['Your recordings','Every OBS recording with its CapFrameX FPS data, organized by launcher.']};$('#heading').textContent=titles[page][0];$('#subtitle').textContent=titles[page][1];$('#add').hidden=!(page==='settings'||(page==='launchers'&&!state.profiles.length));document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));const activeProf=getActiveProfile();
-const stats=`<div class="stats lc-stats"><div class="stat"><strong>${state.saves.length.toString().padStart(2,'0')}</strong><span>Save snapshots</span></div><div class="stat"><strong>${(state.packages||[]).length.toString().padStart(2,'0')}</strong><span>Mod packages</span></div><div class="stat"><strong>${state.profiles.length.toString().padStart(2,'0')}</strong><span>Setup${state.profiles.length===1?'':'s'}</span></div></div>`;
+function buildHomeSaveInline(){
+ const recent=(state?.gameSaves?.recent)||[];
+ const snaps=state?.saves||[];
+ const validVals=new Set(['']);
+ let liveOpts='',snapOpts='';
+ recent.forEach(s=>{
+  if(!s.launcherId||!s.slot)return;
+  const val='live:'+s.launcherId+'::'+s.slot;
+  validVals.add(val);
+  const title=s.mission||s.title||s.slot;
+  const pct=(typeof s.completion==='number')?` · ${s.completion.toFixed(1)}%`:'';
+  const when=s.updated?` · ${s.updated}`:'';
+  liveOpts+=`<option value="${esc(val)}">${esc(title)} — ${esc(s.launcherName||'')}${esc(pct)}${esc(when)}</option>`;
+ });
+ snaps.forEach(s=>{
+  const val='snap:'+s.id;
+  validVals.add(val);
+  snapOpts+=`<option value="${esc(val)}">${esc(s.name)} — ${esc(s.profile||'Vault')} (${esc(s.created||'')})</option>`;
+ });
+ let cur=getSelectedHomeSave();
+ if(cur&&!validVals.has(cur)){cur='';setSelectedHomeSave('');}
+ const optHtml=`<option value="">Save: Launcher default</option>`+(liveOpts?`<optgroup label="Recent live saves">${liveOpts}</optgroup>`:'')+(snapOpts?`<optgroup label="Hub vault snapshots">${snapOpts}</optgroup>`:'');
+ return `<div class="home-save-inline${cur?' is-active':''}" id="homeSaveWrap"><span class="home-save-ico" title="Selected save loads automatically when you click Play">▣</span><select id="homeSaveSelect" aria-label="Select save to load on Play">${optHtml}</select><button type="button" id="homeSaveClear" title="Use launcher default save"${cur?'':' hidden'}>×</button></div>`;
+}
+function render(){const pageChanged=_lastPage!==page;_lastPage=page;if(pageChanged)vhAnimateEnter($('#content'));const titles={fastermp:['FasterMP (SixM)','Browse live multiplayer servers, boot directly in, manage your install, and keep RP character notes.'],browse:['Browse Mods','Discover, keep and manage mods across your launchers.'],settings:['Settings','Manage launchers, open a launcher UI, and edit game settings or presets.'],launchers:['Home','Pick a save, install launchers in one click, and jump straight into the game.'],saves:['Every save. One place.','See each launcher’s saves and completion, and keep copies in the hub.'],mods:['Your mod library','Retain packages, manage installations, and keep every setup organized.'],activity:['Workspace activity','A running history of plays, saves and mod changes.'],recordings:['Your recordings','Every OBS recording with its CapFrameX FPS data, organized by launcher.']};$('#heading').textContent=titles[page][0];$('#subtitle').textContent=titles[page][1];$('#add').hidden=!(page==='settings'||page==='launchers');document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
 if(page==='launchers'){
- const active=activeProf,isRun=!!(state.runningGame&&state.runningGame.running);
- const recentHtml=(state.events||[]).length?`<div class="home-recent"><div class="sectionhead"><h2>Recent activity</h2><button type="button" data-page="activity">View all →</button></div>`+state.events.slice(0,4).map(e=>`<div class="row"><span>${esc(e.message)}</span><span class="small">${esc(e.time)}</span></div>`).join('')+'</div>':'';
+ const isRun=!!(state.runningGame&&state.runningGame.running);
  const shortcuts=`<div class="home-shortcuts"><button type="button" class="home-shortcut" data-page="fastermp"><strong>◎ FasterMP</strong><span>Multiplayer servers &amp; direct join</span></button><button type="button" class="home-shortcut" data-page="saves"><strong>▣ Saves</strong><span>${state.saves.length} hub snapshot${state.saves.length===1?'':'s'}</span></button><button type="button" class="home-shortcut" data-page="browse"><strong>⊞ Browse Mods</strong><span>${(state.packages||[]).length} saved package${(state.packages||[]).length===1?'':'s'}</span></button><button type="button" class="home-shortcut" data-page="recordings"><strong>● Recordings</strong><span>Clips &amp; FPS overlays</span></button></div>`;
- if(!active){
-  $('#content').innerHTML=stats+`<div class="sectionhead lc-head-row"><h2>Get started</h2><button id="findLaunchers">Find launchers</button></div><div class="empty">No game launcher configured yet.<br>Use <strong>Find launchers</strong> to auto-detect your setup, or <strong>+ Add launcher</strong> above.</div>`+shortcuts;
- }else{
-  const otherNote=state.profiles.length>1?` · ${state.profiles.length} launchers configured`:'';
-  $('#content').innerHTML=`<div class="grid launcher-grid"><article class="card play-hero" data-profile-id="${active.id}"><div class="art a0"><span class="badge" id="homePlayBadge">${isRun?'● RUNNING':'READY TO PLAY'}</span></div><div class="body"><div class="lc-info"><div class="lc-title-row"><h2>${esc(active.name)}</h2>${state.lastLaunchedId===active.id?'<span class="lc-pill">● Last played</span>':''}</div><div class="lc-meta">${active.lastLaunch?'Last played '+esc(active.lastLaunch):'Ready for your first session'} · ${esc(active.saveStatus||(active.saves?'Saves configured':'No save folder'))}</div></div><div class="actions"><button id="homePlayBtn" class="${isRun?'danger is-running':'primary'}" data-action="${isRun?'stop-game':'launch'}" data-direct="1" data-id="${active.id}" title="${isRun?'Stop game':'Start the game directly'}">${isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>')}</button></div></div></article></div>`+`<div style="margin-top:14px">${stats}</div>`+shortcuts+recentHtml+`<div class="play-manage-row"><span>Need to switch launchers, change paths, or open the launcher UI?${otherNote}</span><button type="button" id="openManageLaunchers">Manage in Settings →</button></div>`;
+ const saveInline=buildHomeSaveInline();
+ const profiles=state.profiles||[];
+ const catalog=(state.launcherCatalog||[]).filter(c=>!c.installed);
+ catalog.forEach(c=>{if(c.activeJob&&!_installJobs[c.id]){_installJobs[c.id]=c.activeJob;pollLauncherInstall(c.id,c.activeJob.id);}});
+ const installedCards=profiles.map((p,i)=>{
+  const verPill=p.installedVersion?`<span class="lc-pill ver-pill">${esc(p.installedVersion)}</span>`:'';
+  const saveText=p.saveStatus||(p.saves?'Saves configured':'No save folder');
+  const savePill=`<span class="lc-pill save-pill${p.saves?'':' is-empty'}">▣ ${esc(saveText)}</span>`;
+  const lastPill=state.lastLaunchedId===p.id?'<span class="lc-pill">● Last played</span>':'';
+  const baseLabel='READY';
+  const meta=p.lastLaunch?('Last played '+esc(p.lastLaunch)):'Ready for your first session';
+  const shortCode=esc((p.name||'LN').replace(/[^a-zA-Z0-9 ]/g,' ').trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()||'LN');
+  return `<article class="card" draggable="true" data-profile-id="${p.id}"><span class="home-card-badge home-play-badge${isRun?' is-running':''}" data-base-label="${baseLabel}">${isRun?'● RUNNING':baseLabel}</span><button type="button" class="home-card-trash" data-delete-launcher="${p.id}" data-tip="Delete launcher and its data" title="Delete launcher and its data" aria-label="Delete launcher and its data">${TRASH_SVG}</button><div class="art a${i%4}"><span class="catalog-art-code">${shortCode}</span></div><div class="body"><div class="lc-info"><div class="lc-title-row"><h2>${esc(p.name)}</h2>${lastPill}</div><div class="lc-pills">${verPill}${savePill}</div><div class="lc-meta">${meta}</div></div><div class="actions"><button class="home-play-btn ${isRun?'danger is-running':'primary'}" data-home-play="1" data-action="${isRun?'stop-game':'launch'}" data-direct="1" data-id="${p.id}" title="${isRun?'Stop game':'Start the game directly'}">${isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>')}</button></div></div></article>`;
+ }).join('');
+ const hasOneClickCatalog=catalog.some(c=>c.oneClick);
+ const gameDirBanner=(!state.gameDir&&hasOneClickCatalog)?`<div class="home-gamedir-banner"><span>GTA VI folder not detected yet — pick it once so one-click installs can boot immediately.</span><button type="button" id="pickGameDirBtn">Choose game folder…</button></div>`:'';
+ const catalogCards=catalog.map(c=>{
+  const job=_installJobs[c.id]||c.activeJob||null;
+  const isInst=job&&(job.status==='starting'||job.status==='running');
+  const pill=c.oneClick?'<span class="lc-pill oneclick-pill">One-click install</span>':'<span class="lc-pill manual-pill">Manual setup</span>';
+  const actionBtn=c.oneClick?`<button type="button" class="primary" data-install-launcher="${esc(c.id)}"${isInst?' disabled':''}>${isInst?'Installing…':(job&&job.status==='error'?'Retry install':'Install')}</button>`:`<button type="button" data-add-manual="${esc(c.name)}">Add manually</button>`;
+  return `<article class="card catalog-card" data-catalog-id="${esc(c.id)}"><span class="home-card-badge">${c.oneClick?'ONE-CLICK':'MANUAL'}</span><div class="art ${esc(c.accentClass||'a0')}"><span class="catalog-art-code">${esc(c.shortName||c.name)}</span></div><div class="body"><div class="lc-info"><div class="lc-title-row"><h2>${esc(c.name)}</h2></div><div class="lc-pills">${pill}</div><div class="lc-meta">${esc(c.tagline||'')}</div></div><div class="actions">${actionBtn}</div>${renderInstallProgHtml(job)}</div></article>`;
+ }).join('');
+ const launchersSection=`<div class="home-toolbar"><h2>Launchers <span class="small">/ ${profiles.length} installed</span></h2><div class="home-toolbar-right">${saveInline}<button id="findLaunchers">Find launchers</button></div></div>`+(installedCards?`<div class="grid launcher-grid home-launcher-grid">${installedCards}</div>`:'')+(catalogCards?((profiles.length?`<div class="home-subhead"><span>Available to install</span></div>`:'')+gameDirBanner+`<div class="grid launcher-grid home-launcher-grid catalog-grid">${catalogCards}</div>`):(!installedCards?'<div class="empty">No launchers found yet. Use <strong>Find launchers</strong> or <strong>+ Add launcher</strong> above.</div>':''));
+ $('#content').innerHTML=shortcuts+launchersSection;
+ const sel=$('#homeSaveSelect');
+ if(sel){
+  sel.value=getSelectedHomeSave();
+  sel.onchange=()=>{
+   setSelectedHomeSave(sel.value);
+   const wrap=$('#homeSaveWrap'),clr=$('#homeSaveClear');
+   if(wrap)wrap.classList.toggle('is-active',Boolean(sel.value));
+   if(clr)clr.hidden=!sel.value;
+  };
  }
 }
 syncPlayButtons();
@@ -412,6 +605,23 @@ if((page==='launchers'||page==='settings')&&typeof renderLauncherUpdates==='func
 }
 function edit(id){const p=state.profiles.find(p=>p.id===id)||{id:'',name:'',exe:'',saves:'',mods:'',releaseUrl:'',installedVersion:'',includePrerelease:false};const f=$('#profileForm');for(const k of ['id','name','exe','saves','mods','releaseUrl','installedVersion'])f.elements[k].value=p[k]||'';f.elements.includePrerelease.checked=Boolean(p.includePrerelease);$('#removeLauncher').hidden=!p.id;$('#editor').showModal()}
 function options(select){select.innerHTML='<option value="">Choose a launcher…</option>'+state.profiles.map(p=>`<option value="${p.id}">${esc(p.name)}${p.saves?'':' (set save folder first)'}</option>`).join('')}
+function clearDragMarkers(){document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('drag-over-top','drag-over-bottom','drag-over-left','drag-over-right'))}
+function isGrid2D(card){const g=card?.closest('.home-launcher-grid');if(!g)return false;const cols=getComputedStyle(g).gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;return cols>1}
+function findDropTarget(e){
+ const direct=e.target.closest('.launcher-grid .card[data-profile-id]');
+ if(direct&&direct.dataset.profileId!==_dragProfileId)return direct;
+ const grid=e.target.closest('.home-launcher-grid');
+ if(!grid)return null;
+ let best=null,bestDist=Infinity;
+ grid.querySelectorAll('.card[data-profile-id]').forEach(c=>{
+  if(c.dataset.profileId===_dragProfileId)return;
+  const r=c.getBoundingClientRect();
+  const cx=Math.max(r.left,Math.min(e.clientX,r.right)),cy=Math.max(r.top,Math.min(e.clientY,r.bottom));
+  const d=Math.hypot(e.clientX-cx,e.clientY-cy);
+  if(d<bestDist&&d<=36){bestDist=d;best=c}
+ });
+ return best;
+}
 $('#content').addEventListener('dragstart',e=>{
  const card=e.target.closest('.launcher-grid .card[data-profile-id]');
  if(!card||e.target.closest('button,input,select,a')){e.preventDefault();return}
@@ -422,30 +632,32 @@ $('#content').addEventListener('dragstart',e=>{
 });
 $('#content').addEventListener('dragover',e=>{
  if(!_dragProfileId)return;
- const card=e.target.closest('.launcher-grid .card[data-profile-id]');
- if(!card||card.dataset.profileId===_dragProfileId)return;
+ const card=findDropTarget(e);
+ if(!card){clearDragMarkers();return}
  e.preventDefault();
  e.dataTransfer.dropEffect='move';
  const rect=card.getBoundingClientRect();
- const after=(e.clientY-rect.top)>(rect.height/2);
- document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('drag-over-top','drag-over-bottom'));
- card.classList.add(after?'drag-over-bottom':'drag-over-top');
+ const twoD=isGrid2D(card);
+ const after=twoD?((e.clientX-rect.left)>(rect.width/2)):((e.clientY-rect.top)>(rect.height/2));
+ clearDragMarkers();
+ card.classList.add(twoD?(after?'drag-over-right':'drag-over-left'):(after?'drag-over-bottom':'drag-over-top'));
 });
 $('#content').addEventListener('dragleave',e=>{
- const card=e.target.closest('.launcher-grid .card[data-profile-id]');
- if(card&&!card.contains(e.relatedTarget))card.classList.remove('drag-over-top','drag-over-bottom');
+ const grid=e.target.closest('.launcher-grid');
+ if(grid&&!grid.contains(e.relatedTarget))clearDragMarkers();
 });
 $('#content').addEventListener('drop',async e=>{
  if(!_dragProfileId)return;
- const card=e.target.closest('.launcher-grid .card[data-profile-id]');
+ const card=findDropTarget(e);
  const fromId=_dragProfileId;
  _dragProfileId=null;
- document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('dragging','drag-over-top','drag-over-bottom'));
+ document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('dragging','drag-over-top','drag-over-bottom','drag-over-left','drag-over-right'));
  if(!card||card.dataset.profileId===fromId)return;
  e.preventDefault();
  const toId=card.dataset.profileId;
  const rect=card.getBoundingClientRect();
- const after=(e.clientY-rect.top)>(rect.height/2);
+ const twoD=isGrid2D(card);
+ const after=twoD?((e.clientX-rect.left)>(rect.width/2)):((e.clientY-rect.top)>(rect.height/2));
  const ids=(state.profiles||[]).map(p=>p.id).filter(x=>x!==fromId);
  let idx=ids.indexOf(toId);
  if(idx<0)return;
@@ -455,11 +667,11 @@ $('#content').addEventListener('drop',async e=>{
 });
 $('#content').addEventListener('dragend',()=>{
  _dragProfileId=null;
- document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('dragging','drag-over-top','drag-over-bottom'));
+ document.querySelectorAll('.launcher-grid .card').forEach(c=>c.classList.remove('dragging','drag-over-top','drag-over-bottom','drag-over-left','drag-over-right'));
 });
-document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='sidebarPlay'){if(state?.runningGame?.running){await stopRunningGame();return}const active=getActiveProfile();if(active){await launchWithCheck(active.id,{direct:true});setTimeout(pollGameStatus,1500);setTimeout(pollGameStatus,4000)}else{openSettingsLaunchers();toast('Add or find a launcher in Settings first.')}return}if(b.dataset.pick){const inp=b.closest('.path-row')?.querySelector('input');if(!inp)return;b.disabled=true;try{const chosen=await pickPath({kind:b.dataset.pick,title:b.dataset.pickTitle||'',initial:inp.value.trim(),filter:b.dataset.pickFilter||''});if(chosen){inp.value=chosen;inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}))}}catch(err){toast(err.message)}finally{b.disabled=false}return}if(b.dataset.deleteLauncher){openDeleteLauncher(b.dataset.deleteLauncher);return}if(b.id==='openManageLaunchers'){openSettingsLaunchers();return}if(b.dataset.setActive){setActiveProfile(b.dataset.setActive);toast('Active Play launcher updated.');return}if(b.dataset.page){page=b.dataset.page;render()}if(b.dataset.action){if(b.dataset.action==='stop-game'){await stopRunningGame();return}if(b.dataset.action==='launch'){await launchWithCheck(b.dataset.id,{direct:Boolean(b.dataset.direct)});setTimeout(pollGameStatus,1500);setTimeout(pollGameStatus,4000)}else await api(b.dataset.action,{id:b.dataset.id,...(b.dataset.direct?{direct:true}:{})})}if(b.dataset.edit)edit(b.dataset.edit);if(b.id==='add')edit('');if(b.id==='findLaunchers')$('#findDialog').showModal();if(b.id==='removeLauncher'){const id=$('#profileForm').elements.id.value;$('#editor').close();openDeleteLauncher(id)}if(b.id==='importZip')$('#zipFile').click();if(b.id==='data')await api('open-data');if(b.id==='capture'){options($('#saveForm select'));$('#saveDialog').showModal()}if(b.dataset.restore){options($('#restoreForm select'));$('#restoreForm').elements.snapshot.value=b.dataset.restore;$('#restoreDialog').showModal()}});
-$('#findForm').onsubmit=async e=>{e.preventDefault();if(await api('find-launchers',{folder:e.target.elements.folder.value})){$('#findDialog').close();toast(state.added?`Added ${state.added} launcher${state.added===1?'':'s'}.`:state.found?'Every launcher found is already in the hub.':'No supported launchers found. Try a specific folder, or use + Add launcher.')}};$('#profileForm').onsubmit=async e=>{e.preventDefault();const f=e.target;const args=Object.fromEntries(new FormData(f));args.includePrerelease=f.elements.includePrerelease.checked;if(await api('profile',args))$('#editor').close()};for(const [form,action,dialog]of [['saveForm','snapshot','saveDialog'],['restoreForm','restore','restoreDialog']])$('#'+form).onsubmit=async e=>{e.preventDefault();if(await api(action,Object.fromEntries(new FormData(e.target))))$('#'+dialog).close()};
-$('#zipFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;if(file.size>64*1024*1024){toast('Choose a ZIP smaller than 64 MB.');return}try{const r=await fetch('/api/import-zip',{method:'POST',headers:{'X-Hub-Token':state.token},body:file});const data=await r.json();if(!r.ok)throw Error(data.error);state=data;render();toast('ZIP imported into your save vault.')}catch(e){toast(e.message)}e.target.value=''};async function refresh(){try{const r=await fetch('/api/state');if(!r.ok)throw Error();state=await r.json();if(!busy&&!(['settings','browse','mods','recordings','fastermp'].includes(page)&&$('#content').children.length))render();else syncPlayButtons()}catch(e){toast('Hub is offline. Open Start Vicehub.cmd to reconnect.')}}refresh();setInterval(refresh,10000);setInterval(pollGameStatus,2500);
+document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.id==='sidebarPlay'){if(state?.runningGame?.running){await stopRunningGame();return}const active=getActiveProfile();if(active){await launchFromHome(active.id,{direct:true});setTimeout(pollGameStatus,1500);setTimeout(pollGameStatus,4000)}else{openSettingsLaunchers();toast('Add or find a launcher in Settings first.')}return}if(b.id==='homeSaveClear'){setSelectedHomeSave('');const sel=$('#homeSaveSelect');if(sel)sel.value='';const wrap=$('#homeSaveWrap');if(wrap)wrap.classList.remove('is-active');b.hidden=true;return}if(b.id==='pickGameDirBtn'){b.disabled=true;try{const chosen=await pickPath({kind:'folder',title:'Choose GTA VI game folder (contains game_scarlett_master.exe)'});if(chosen)await api('set-game-dir',{gameDir:chosen});}catch(err){toast(err.message)}finally{b.disabled=false}return}if(b.dataset.installLauncher){await startLauncherInstall(b.dataset.installLauncher);return}if(b.dataset.addManual){edit('');const nm=$('#profileForm')?.elements?.name;if(nm)nm.value=b.dataset.addManual;return}if(b.dataset.pick){const inp=b.closest('.path-row')?.querySelector('input');if(!inp)return;b.disabled=true;try{const chosen=await pickPath({kind:b.dataset.pick,title:b.dataset.pickTitle||'',initial:inp.value.trim(),filter:b.dataset.pickFilter||''});if(chosen){inp.value=chosen;inp.dispatchEvent(new Event('input',{bubbles:true}));inp.dispatchEvent(new Event('change',{bubbles:true}))}}catch(err){toast(err.message)}finally{b.disabled=false}return}if(b.dataset.deleteLauncher){openDeleteLauncher(b.dataset.deleteLauncher);return}if(b.id==='openManageLaunchers'){openSettingsLaunchers();return}if(b.dataset.setActive){setActiveProfile(b.dataset.setActive);toast('Active Play launcher updated.');return}if(b.dataset.page){page=b.dataset.page;render()}if(b.dataset.action){if(b.dataset.action==='stop-game'){await stopRunningGame();return}if(b.dataset.action==='launch'){await launchFromHome(b.dataset.id,{direct:Boolean(b.dataset.direct)});setTimeout(pollGameStatus,1500);setTimeout(pollGameStatus,4000)}else await api(b.dataset.action,{id:b.dataset.id,...(b.dataset.direct?{direct:true}:{})})}if(b.dataset.edit)edit(b.dataset.edit);if(b.id==='add')edit('');if(b.id==='findLaunchers')$('#findDialog').showModal();if(b.id==='removeLauncher'){const id=$('#profileForm').elements.id.value;$('#editor').close();openDeleteLauncher(id)}if(b.id==='importZip')$('#zipFile').click();if(b.id==='data')await api('open-data');if(b.id==='capture'){options($('#saveForm select'));$('#saveDialog').showModal()}if(b.dataset.restore){options($('#restoreForm select'));$('#restoreForm').elements.snapshot.value=b.dataset.restore;$('#restoreDialog').showModal()}});
+$('#findForm').onsubmit=async e=>{e.preventDefault();if(await api('find-launchers',{folder:e.target.elements.folder.value})){$('#findDialog').close();toast(state.added?`Added ${state.added} launcher${state.added===1?'':'s'}.`:state.found?'Every launcher found is already in the hub.':'No supported launchers found. Try a specific folder, or use + Add launcher.');if(typeof window.promptAutodetectedLaunchers==='function')window.promptAutodetectedLaunchers()}};$('#profileForm').onsubmit=async e=>{e.preventDefault();const f=e.target;const args=Object.fromEntries(new FormData(f));args.includePrerelease=f.elements.includePrerelease.checked;if(await api('profile',args))$('#editor').close()};for(const [form,action,dialog]of [['saveForm','snapshot','saveDialog'],['restoreForm','restore','restoreDialog']])$('#'+form).onsubmit=async e=>{e.preventDefault();if(await api(action,Object.fromEntries(new FormData(e.target))))$('#'+dialog).close()};
+$('#zipFile').onchange=async e=>{const file=e.target.files[0];if(!file)return;if(file.size>64*1024*1024){toast('Choose a ZIP smaller than 64 MB.');return}try{const r=await fetch('/api/import-zip',{method:'POST',headers:{'X-Hub-Token':state.token},body:file});const data=await r.json();if(!r.ok)throw Error(data.error);state=data;render();toast('ZIP imported into your save vault.')}catch(e){toast(e.message)}e.target.value=''};async function refresh(){try{const r=await fetch('/api/state');if(!r.ok)throw Error();state=await r.json();const skipHomeRender=page==='launchers'&&(hasActiveInstalls()||document.activeElement?.id==='homeSaveSelect');if(!busy&&!skipHomeRender&&!(['settings','browse','mods','recordings','fastermp'].includes(page)&&$('#content').children.length))render();else{syncPlayButtons();if(typeof window.promptAutodetectedLaunchers==='function')window.promptAutodetectedLaunchers()}}catch(e){toast('Hub is offline. Open Start Vicehub.cmd to reconnect.')}}refresh();setInterval(refresh,10000);setInterval(pollGameStatus,2500);
 document.addEventListener('pointermove',e=>{const el=e.target.closest('.card,.rec-card,.tl-clip-card,.stat,.row,.ie-media-card,.fmp-srv,.fmp-note');if(!el)return;if(!el.classList.contains('vh-glow-surface'))el.classList.add('vh-glow-surface');const r=el.getBoundingClientRect();el.style.setProperty('--mx',(e.clientX-r.left)+'px');el.style.setProperty('--my',(e.clientY-r.top)+'px')},{passive:true});
 document.addEventListener('pointerdown',e=>{const b=e.target.closest('button.primary,nav button,.rec-subnav button,.fmp-subnav button');if(!b||b.disabled)return;b.classList.add('vh-ripple-host');const r=b.getBoundingClientRect(),sz=Math.max(r.width,r.height)*2.2,sp=document.createElement('span');sp.className='vh-ripple';sp.style.cssText=`width:${sz}px;height:${sz}px;left:${e.clientX-r.left}px;top:${e.clientY-r.top}px`;b.appendChild(sp);sp.addEventListener('animationend',()=>sp.remove(),{once:true})},{passive:true});
 </script><script src="/settings.js"></script><script src="/browse.js"></script><script src="/github.js"></script><script src="/saves.js"></script><script src="/recordings.js"></script><script src="/timeline.js"></script><script src="/image_editor.js"></script><script src="/customize.js"></script><script src="/fastermp.js"></script><script src="/launcher_updates.js"></script><script src="/update.js"></script></body></html>

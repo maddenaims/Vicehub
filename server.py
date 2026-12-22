@@ -14,6 +14,7 @@ import customize
 import discovery
 import fastermp
 import launcher_updates
+import launcher_installer
 import session_sync
 import re
 import tempfile
@@ -59,7 +60,10 @@ def add_found(paths):
     for exe in paths:
         if os.path.normcase(str(Path(exe).resolve())) in known: continue
         p=new_profile(name=discovery.display_name(exe,{p['name'] for p in state['profiles']}),exe=str(exe))
-        discovery.complete(p, create_missing=True); state['profiles'].append(p); added+=1
+        discovery.complete(p, create_missing=True)
+        if not p.get('releaseUrl'):
+            p['needsReleasePrompt']=True
+        state['profiles'].append(p); added+=1
         event('Added '+p['name'])
     return added
 
@@ -226,7 +230,7 @@ def restore(p, sid):
 def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:s['id'],reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]))
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:s['id'],reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]),launcherCatalog=launcher_installer.catalog_view(sys.modules[__name__]),gameDir=launcher_installer.get_game_dir(sys.modules[__name__]))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -285,6 +289,7 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/fmp-servers': return self.respond(fastermp.fetch_servers(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
             if route.path=='/api/fmp-overview': return self.respond(fastermp.overview(sys.modules[__name__],query.get('refresh',[''])[0]=='1'))
             if route.path=='/api/fmp-install-status': return self.respond(fastermp.install_job_status(sys.modules[__name__],query.get('job',[''])[0]))
+            if route.path=='/api/launcher-install-status': return self.respond(launcher_installer.install_job_status(sys.modules[__name__],query.get('job',[''])[0]))
             if route.path=='/api/launch-check':
                 with LOCK: return self.respond(session_sync.check(sys.modules[__name__],query.get('id',[''])[0]))
             if route.path=='/api/browse': return self.respond(mod_manager.browse(query.get('q',[''])[0],query.get('url',[''])[0]))
@@ -365,6 +370,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.respond(fastermp.action(hub,action,args))
                 with LOCK:
                     return self.respond(fastermp.action(hub,action,args))
+            if action=='launcher-setup-updates':
+                hub=sys.modules[__name__]
+                configured=launcher_updates.setup_updates(hub,args.get('items',[]))
+                with LOCK: return self.respond(dict(view(),configuredIds=configured))
+            if action=='launcher-toggle-prerelease':
+                hub=sys.modules[__name__]
+                launcher_updates.toggle_prerelease(hub,args.get('id',''),bool(args.get('includePrerelease',False)))
+                with LOCK: return self.respond(view())
             if action=='launcher-check-updates':
                 hub=sys.modules[__name__]
                 launcher_updates.check_all(hub,args.get('id',''))
@@ -389,6 +402,15 @@ class Handler(BaseHTTPRequestHandler):
                 hub=sys.modules[__name__]
                 res=launcher_updates.open_launcher_folder(hub,args['id'],args.get('kind','root'))
                 return self.respond(res)
+            if action=='launcher-install-start':
+                hub=sys.modules[__name__]
+                job=launcher_installer.start_install_job(hub,args.get('id',''),args.get('installDir',''),args.get('gameDir',''))
+                return self.respond({'job':job})
+            if action=='set-game-dir':
+                hub=sys.modules[__name__]
+                with LOCK:
+                    launcher_installer.set_game_dir(hub,args.get('gameDir',''))
+                    return self.respond(view())
             if action in ('mod-github-add','mod-github-check','mod-github-update','mod-check','mod-update'):
                 # These take the lock themselves, only while changing files.
                 hub=sys.modules[__name__];report=[];added=''
@@ -440,10 +462,13 @@ class Handler(BaseHTTPRequestHandler):
                     if p['exe'] != args['exe']: p['settingsFiles']=[]
                     rel_url=str(args.get('releaseUrl','') or '').strip()
                     if rel_url: launcher_updates.parse_release_url(rel_url)
-                    if p.get('releaseUrl','') != rel_url: p.pop('releaseStatus',None)
+                    if p.get('releaseUrl','') != rel_url or bool(p.get('includePrerelease',False)) != bool(args.get('includePrerelease',False)): p.pop('releaseStatus',None)
                     p['releaseUrl']=rel_url
+                    if rel_url: p.pop('releaseUrlCleared',None)
+                    elif args.get('id'): p['releaseUrlCleared']=True
                     p['installedVersion']=str(args.get('installedVersion','') or '').strip()
                     p['includePrerelease']=bool(args.get('includePrerelease',False))
+                    p.pop('needsReleasePrompt',None)
                     p.update({k:args[k] for k in ['name','exe','saves','mods']})
                     discovery.complete(p, create_missing=True)
                     event('Configured '+p['name'])

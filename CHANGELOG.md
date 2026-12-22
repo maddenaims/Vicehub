@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.2.0
+
+- **One-Click Launcher Installer & Hardware-Recommended Presets**: Install supported compatibility layers (Larp More Better and VODKA) directly from the Home dashboard with automatic Windows DXGI GPU/VRAM detection that selects recommended presets on fresh installs only—never modifying existing launcher configs or updates.
+- **LMB-Aware One-Click Updater**: Updated the per-launcher updater to detect installed Larp More Better versions (`bin/version.json`), apply targeted drop-in updates (`-dropin-from-<version>.zip` and same-minor hotfix `-dropin.zip`) first, fall back to full or split (`.zip.001`–`.00N`) archives when needed, and preserve `lmb.toml`, `data/`, and `mods/`.
+- **Launcher Card Photo Picker**: Added a photo picker on every Home launcher card to choose from built-in ViceHub artwork, reuse saved photos, upload a custom image, or clear the photo—and fixed card artwork staying visible while a game is running.
+- **2D Drag-and-Drop Card Reordering**: Upgraded Home launcher card reordering to support full 2D grid positioning with left/right drop indicators and gap-tolerant hit detection.
+- **Removed Americas Launcher**: Completely removed Americas launcher entries, discovery, and cache/log paths from ViceHub while keeping internal game process detection intact.
+
 ## 2.1.2
 
 - **Stop Game Fix**: Fixed **Stop game** not terminating running processes—removed the post-splash click cooldown that could silently ignore immediate clicks, added Win32 process-level detection (`CreateToolhelp32Snapshot`) and direct-launch PID tracking so sessions can be stopped even before a window appears or during shader prewarming, and added a `TerminateProcess` fallback alongside `taskkill /T /F`.

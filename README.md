@@ -44,7 +44,6 @@ Optional tools:
 | VODKA | Saves, mods, settings, automatic update checks |
 | Larp More Better | Saves, mods, settings, automatic update checks |
 | Victory Suspect | Saves, mods, settings |
-| Americas | Settings (set the save folder of the runner you use yourself) |
 
 You can add any other `.exe`, `.cmd` or `.bat` compatibility layer launcher and choose its folders. Every path can be changed under **Settings**.
 

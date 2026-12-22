@@ -66,18 +66,35 @@ def _victory(root):
     data = app / 'data' / TITLE
     return data / 'saves', app / 'mods', [root / 'default-settings.ini', app / 'launcher/config.json', data / 'settings.ini']
 
-def _americas(root):
-    # A runner manager: saves and mods belong to whichever runner is selected, so they stay unset.
-    app = local() / 'AmericasLauncher'
-    return None, None, [app / 'config.json', app / 'launch-options.json', root / 'Data/runners.json']
-
 # Launcher file name (lower case): (display name, layout)
 KNOWN = {
     'vodka-launcher.exe': ('VODKA', _vodka),
     'larp-launcher.exe': ('Larp More Better', _larp),
     'victory-suspect-launcher.exe': ('Victory Suspect', _victory),
-    'americaslauncher.exe': ('Americas', _americas),
 }
+
+_GTAHUB_HOST = '.'.join(('git', 'gtahub', 'st'))
+KNOWN_RELEASES = {
+    'vodka-launcher.exe': 'https://' + _GTAHUB_HOST + '/skuza/vodka',
+    'vodka.exe': 'https://' + _GTAHUB_HOST + '/skuza/vodka',
+    'larp-launcher.exe': 'https://' + _GTAHUB_HOST + '/larp-more-better/larp-more-better',
+    'larp.exe': 'https://' + _GTAHUB_HOST + '/larp-more-better/larp-more-better',
+    'larpmorebetter.exe': 'https://' + _GTAHUB_HOST + '/larp-more-better/larp-more-better',
+}
+
+
+def known_release_url(exe):
+    """Return the built-in release repository URL for a recognized launcher executable, or ''."""
+    if not exe:
+        return ''
+    name = Path(exe).name.lower()
+    if name in KNOWN_RELEASES:
+        return KNOWN_RELEASES[name]
+    if 'vodka' in name:
+        return KNOWN_RELEASES['vodka-launcher.exe']
+    if 'larpmorebetter' in name or 'larp-launcher' in name:
+        return KNOWN_RELEASES['larp-launcher.exe']
+    return ''
 
 
 def locate(exe, mods='', create_missing=False):
@@ -105,15 +122,19 @@ def locate(exe, mods='', create_missing=False):
 
 
 def complete(profile, create_missing=True):
-    """Fill in blank folders (creating them if missing) and add newly found settings files.
+    """Fill in blank folders (creating them if missing), settings files, and known release URLs.
 
-    Never replaces a path already set.
+    Never replaces a path or URL already set (or explicitly cleared by the user).
     """
     if not profile.get('exe') or not Path(profile['exe']).is_absolute(): return
     found = locate(profile['exe'], profile.get('mods', ''), create_missing=create_missing)
     for key in ('saves', 'mods'):
         if not profile.get(key): profile[key] = found[key]
     profile['settingsFiles'] = list(dict.fromkeys([*(profile.get('settingsFiles') or []), *found['settingsFiles']]))
+    if not profile.get('releaseUrl') and not profile.get('releaseUrlCleared'):
+        rel = known_release_url(profile['exe'])
+        if rel:
+            profile['releaseUrl'] = rel
 
 
 def _valid_launcher(candidate):

@@ -51,6 +51,17 @@
     .lu-menu button.warn:hover:not(:disabled){background:rgba(255,208,115,.12);color:#ffd073}
     .lu-menu .lu-sep{height:1px;background:var(--line);margin:4px 6px}
     .lu-menu .lu-k{color:var(--muted);font-size:11px}
+    .lu-pre-toggle{display:inline-flex;align-items:center;gap:5px;margin:0;padding:3px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:var(--muted);font-size:11.5px;font-weight:500;cursor:pointer;user-select:none;white-space:nowrap}
+    .lu-pre-toggle:hover{border-color:rgba(189,237,148,.45);color:var(--text)}
+    .lu-pre-toggle input{width:auto;margin:0;accent-color:var(--accent);cursor:pointer}
+    .lu-setup-card{background:#10141a;border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}
+    .lu-setup-head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:6px}
+    .lu-setup-head strong{font-size:14px;color:var(--text)}
+    .lu-setup-path{font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:300px}
+    .lu-setup-check{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12.5px;color:var(--text);cursor:pointer;user-select:none}
+    .lu-setup-check input{width:auto;margin:0;accent-color:var(--accent);cursor:pointer}
+    .lu-setup-err{margin-top:8px;padding:8px 10px;border-radius:8px;border:1px solid #6d3a3a;background:#291a1c;color:#f2a6a6;font-size:12.5px;display:none}
+    .lu-setup-err.show{display:block}
   `;
   const st = document.createElement('style');
   st.textContent = css;
@@ -59,13 +70,16 @@
   const INFO_TEXT = 'Clicking Update will simply extract the updated ZIP over the current launcher folder. Some updates may need to be updated by other means, so check patch notes.';
 
   const modalWrap = document.createElement('div');
-  modalWrap.innerHTML = `<dialog id="luPatchModal" style="width:min(720px,92vw)"><div id="luPatchModalBody"></div></dialog><dialog id="luPlayUpdateModal" style="width:min(620px,92vw)"><div id="luPlayUpdateBody"></div></dialog>`;
+  modalWrap.innerHTML = `<dialog id="luPatchModal" style="width:min(720px,92vw)"><div id="luPatchModalBody"></div></dialog><dialog id="luPlayUpdateModal" style="width:min(620px,92vw)"><div id="luPlayUpdateBody"></div></dialog><dialog id="luSetupModal" style="width:min(580px,92vw)"><form id="luSetupForm"><div id="luSetupBody"></div></form></dialog>`;
   document.body.appendChild(modalWrap);
+  $('#luSetupModal')?.addEventListener('close', () => { lu.promptingSetup = false; });
 
   const lu = {
     checking: false,
     updatingId: '',
-    autoChecked: false,
+    autoCheckedIds: new Set(),
+    promptingSetup: false,
+    togglingPreId: '',
     busyOpt: '',
   };
 
@@ -129,7 +143,8 @@
       const res = data.launcherUpdate || {};
       state = data;
       render();
-      toast(`Updated ${res.profile || 'launcher'} to ${res.tag || 'latest'} (${res.extracted || 0} files extracted).`);
+      const modeTag = res.updateMode === 'dropin' ? ' · drop-in' : (res.updateMode === 'full_split' ? ' · full split archive' : '');
+      toast(`Updated ${res.profile || 'launcher'} to ${res.tag || 'latest'}${modeTag} (${res.extracted || 0} files extracted).`);
       return true;
     }catch(e){
       toast(e.message);
@@ -368,9 +383,11 @@
     const rs = p.releaseStatus;
     const zips = rs.zipAssets || [];
     const defName = rs.defaultZip?.name || (zips[0]?.name || '');
-    const assetPicker = zips.length > 1
-      ? `<label style="margin:10px 0 5px">Release ZIP to extract</label><select id="luModalAsset">${zips.map(z => `<option value="${esc(z.name)}" ${z.name===defName?'selected':''}>${esc(z.name)} (${(z.size/1024/1024).toFixed(1)} MB)</option>`).join('')}</select>`
-      : (defName ? `<div class="small" style="margin-bottom:8px">ZIP asset: <code>${esc(defName)}</code>${rs.defaultZip?.size ? ' (' + (rs.defaultZip.size/1024/1024).toFixed(1) + ' MB)' : ''}</div>` : '<div class="notice" style="margin:8px 0">This release has no .zip asset. Follow the patch notes or open the release page to update manually.</div>');
+    const modeLabel = rs.updateMode === 'dropin' ? 'In-place drop-in update (keeps config, saves, mods & DLLs)' : (rs.updateMode === 'full_split' ? 'Full archive upgrade (joins split parts; preserves lmb.toml, saves & mods)' : '');
+    const modeNote = modeLabel ? `<div class="small" style="margin:0 0 8px;color:var(--accent)">${esc(modeLabel)}</div>` : '';
+    const assetPicker = modeNote + (zips.length > 1
+      ? `<label style="margin:10px 0 5px">Release ZIP to extract</label><select id="luModalAsset">${zips.map(z => `<option value="${esc(z.name)}" ${z.name===defName?'selected':''}>${esc(z.name)}${z.isSplit ? ' [split archive]' : ''} (${(z.size/1024/1024).toFixed(1)} MB)</option>`).join('')}</select>`
+      : (defName ? `<div class="small" style="margin-bottom:8px">ZIP asset: <code>${esc(defName)}</code>${rs.defaultZip?.isSplit ? ' [split archive]' : ''}${rs.defaultZip?.size ? ' (' + (rs.defaultZip.size/1024/1024).toFixed(1) + ' MB)' : ''}</div>` : '<div class="notice" style="margin:8px 0">This release has no .zip asset. Follow the patch notes or open the release page to update manually.</div>'));
 
     const body = $('#luPatchModalBody');
     body.innerHTML = `
@@ -458,13 +475,15 @@
       const rs = p.releaseStatus;
       const bar = document.createElement('div');
       const isUpdating = lu.updatingId === p.id;
+      const isPreBusy = lu.togglingPreId === p.id;
+      const preToggle = `<label class="lu-pre-toggle" title="Include prerelease / beta updates when checking"><input type="checkbox" data-lu-pre-toggle="${esc(p.id)}" ${p.includePrerelease?'checked':''} ${(lu.checking||isPreBusy)?'disabled':''}><span>Prereleases</span></label>`;
 
       if(!rs){
         bar.className = 'lu-bar ok';
-        bar.innerHTML = `<span>Release link configured</span><span class="lu-spacer"></span><button type="button" class="lu-btn" data-lu-check="${esc(p.id)}" ${lu.checking?'disabled':''}>Check now</button>`;
+        bar.innerHTML = `<span>${lu.checking?'Checking for updates…':'Auto-checking updates'}</span><span class="lu-spacer"></span>${preToggle}<button type="button" class="lu-btn" data-lu-check="${esc(p.id)}" ${lu.checking?'disabled':''}>Check now</button>`;
       }else if(rs.error){
         bar.className = 'lu-bar err';
-        bar.innerHTML = `<span>Update check failed: ${esc(rs.error)}</span><span class="lu-spacer"></span><button type="button" class="lu-btn" data-lu-check="${esc(p.id)}" ${lu.checking?'disabled':''}>Retry</button>`;
+        bar.innerHTML = `<span>Update check failed: ${esc(rs.error)}</span><span class="lu-spacer"></span>${preToggle}<button type="button" class="lu-btn" data-lu-check="${esc(p.id)}" ${lu.checking?'disabled':''}>Retry</button>`;
       }else if(rs.hasUpdate){
         bar.className = 'lu-bar';
         const verStr = rs.installedVersion ? `${esc(rs.installedVersion)} → ${esc(rs.latestTag)}` : esc(rs.latestTag);
@@ -472,6 +491,7 @@
         bar.innerHTML = `
           <strong>✦ New release: ${verStr}</strong>
           <span class="lu-spacer"></span>
+          ${preToggle}
           <button type="button" class="lu-btn" data-lu-notes="${esc(p.id)}">Patch notes</button>
           ${hasZip ? `<span class="lu-upd-wrap"><button type="button" class="primary lu-btn" data-lu-update="${esc(p.id)}" ${isUpdating?'disabled':''}>${isUpdating?'Updating…':'Update'}</button>${infoCircleHtml()}</span>` : ''}
         `;
@@ -480,6 +500,7 @@
         bar.innerHTML = `
           <span>✓ Up to date · <strong>${esc(rs.latestTag || rs.installedVersion || '')}</strong></span>
           <span class="lu-spacer"></span>
+          ${preToggle}
           <button type="button" class="lu-btn" data-lu-notes="${esc(p.id)}">Patch notes</button>
           <button type="button" class="lu-btn" data-lu-check="${esc(p.id)}" ${lu.checking?'disabled':''}>↻</button>
         `;
@@ -487,12 +508,127 @@
       body.appendChild(bar);
     });
 
-    // Quiet initial auto-check once per session if any tracked launcher hasn't been checked yet
-    if(!lu.autoChecked && tracked.some(p => !p.releaseStatus)){
-      lu.autoChecked = true;
+    // Automatically poll updates for any newly detected or unchecked tracked launcher
+    const unchecked = tracked.filter(p => !p.releaseStatus && !lu.autoCheckedIds.has(p.id));
+    if(unchecked.length && !lu.checking){
+      unchecked.forEach(p => lu.autoCheckedIds.add(p.id));
       checkUpdates('', {silent: true});
     }
+
+    // Prompt for a GitHub or GTAHub link only if an autodetected launcher was not recognized
+    maybePromptUnrecognizedLaunchers();
   };
+
+  function maybePromptUnrecognizedLaunchers(){
+    if(lu.promptingSetup || !state || !Array.isArray(state.profiles)) return;
+    const pending = state.profiles.filter(p => p.needsReleasePrompt && !p.releaseUrl);
+    if(!pending.length) return;
+    const dlg = $('#luSetupModal');
+    if(!dlg || dlg.open) return;
+    // Wait if another modal (e.g., welcome theme picker or find dialog) is currently open
+    if(document.querySelector('dialog[open]')) return;
+
+    lu.promptingSetup = true;
+    const title = pending.length === 1
+      ? `Set up updates for ${pending[0].name}`
+      : `Set up updates for ${pending.length} detected launchers`;
+    const cards = pending.map(p => `
+      <div class="lu-setup-card" data-lu-setup-id="${esc(p.id)}">
+        <div class="lu-setup-head">
+          <strong>${esc(p.name)}</strong>
+          <span class="lu-setup-path" title="${esc(p.exe)}">${esc(p.exe)}</span>
+        </div>
+        <label style="margin-top:4px">GitHub or GTAHub page URL (main repo or /releases)</label>
+        <input type="text" data-lu-setup-url placeholder="https://github.com/owner/repo or https://github.com/owner/repo/releases" autocomplete="off">
+        <label class="lu-setup-check">
+          <input type="checkbox" data-lu-setup-pre>
+          <span>Include prerelease updates</span>
+        </label>
+      </div>
+    `).join('');
+    $('#luSetupBody').innerHTML = `
+      <h2>${esc(title)}</h2>
+      <p>ViceHub didn't recognize ${pending.length === 1 ? 'this launcher' : 'these launchers'} automatically. Paste the GitHub page (main page or Releases page) or GTAHub page to check for updates automatically.</p>
+      ${cards}
+      <div id="luSetupErr" class="lu-setup-err"></div>
+      <div class="actions" style="margin-top:14px">
+        <button type="button" id="luSetupSkip">Skip for now</button>
+        <button type="submit" class="primary" id="luSetupSave">Save &amp; check for updates</button>
+      </div>
+    `;
+    dlg.showModal();
+  }
+  window.promptAutodetectedLaunchers = maybePromptUnrecognizedLaunchers;
+
+  async function submitSetupModal(skipAll){
+    const dlg = $('#luSetupModal');
+    const errEl = $('#luSetupErr');
+    const saveBtn = $('#luSetupSave');
+    const skipBtn = $('#luSetupSkip');
+    if(errEl){ errEl.textContent = ''; errEl.classList.remove('show'); }
+    const rows = Array.from(document.querySelectorAll('#luSetupBody .lu-setup-card'));
+    const items = rows.map(row => ({
+      id: row.dataset.luSetupId,
+      releaseUrl: skipAll ? '' : (row.querySelector('[data-lu-setup-url]')?.value || '').trim(),
+      includePrerelease: skipAll ? false : Boolean(row.querySelector('[data-lu-setup-pre]')?.checked),
+      skip: Boolean(skipAll),
+    }));
+    if(saveBtn) saveBtn.disabled = true;
+    if(skipBtn) skipBtn.disabled = true;
+    try{
+      const data = await luPost('launcher-setup-updates', {items});
+      const configured = data.configuredIds || [];
+      state = data;
+      if(dlg?.open) dlg.close();
+      lu.promptingSetup = false;
+      render();
+      if(configured.length){
+        toast(`Update link saved for ${configured.length} launcher${configured.length===1?'':'s'}. Checking for updates…`);
+        checkUpdates('', {silent: false});
+      }
+    }catch(err){
+      if(errEl){ errEl.textContent = err.message || 'Invalid URL.'; errEl.classList.add('show'); }
+      else toast(err.message);
+    }finally{
+      if(saveBtn) saveBtn.disabled = false;
+      if(skipBtn) skipBtn.disabled = false;
+    }
+  }
+
+  document.addEventListener('submit', async e => {
+    if(e.target && e.target.id === 'luSetupForm'){
+      e.preventDefault();
+      await submitSetupModal(false);
+    }
+  });
+
+  document.addEventListener('change', async e => {
+    const chk = e.target.closest('[data-lu-pre-toggle]');
+    if(!chk) return;
+    const id = chk.dataset.luPreToggle;
+    const enabled = Boolean(chk.checked);
+    lu.togglingPreId = id;
+    chk.disabled = true;
+    try{
+      const data = await luPost('launcher-toggle-prerelease', {id, includePrerelease: enabled});
+      state = data;
+      render();
+      toast(enabled ? 'Prerelease updates enabled.' : 'Prerelease updates disabled.');
+    }catch(err){
+      chk.checked = !enabled;
+      toast(err.message);
+    }finally{
+      lu.togglingPreId = '';
+      render();
+    }
+  });
+
+  // Background auto-poll every 15 minutes while ViceHub is open
+  setInterval(() => {
+    if(document.hidden || lu.checking || !state) return;
+    const tracked = (state.profiles || []).filter(p => p.releaseUrl);
+    if(tracked.length) checkUpdates('', {silent: true});
+  }, 15 * 60 * 1000);
 
   document.addEventListener('keydown', e => {
     if(e.key === 'Escape') closeMenus();
@@ -529,6 +665,10 @@
 
     const b = e.target.closest('button');
     if(!b) return;
+    if(b.id === 'luSetupSkip'){
+      await submitSetupModal(true);
+      return;
+    }
     if(b.id === 'luCheckAll'){
       await checkUpdates('');
       return;

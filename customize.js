@@ -26,7 +26,7 @@ const ART_THEMES=[
  {id:'real-dimez',label:'Real Dimez',subtitle:'Electric violet & Vice City starlight',theme:'midnight',artPreset:'real-dimez',wallDim:64,wallBlur:0}];
 const COLORS=[['accent','Accent'],['bg','Background'],['panel','Cards & panels'],['side','Sidebar'],['text','Text'],['muted','Secondary text'],['line','Borders']];
 const DEFAULTS={theme:'glass',font:'sf',colors:{},photoStyle:'thumb',photoFit:'cover',density:'compact',brand:'',tagline:'',artPreset:'default',welcomeVersion:'',fontScale:100,radius:12,wallDim:70,wallBlur:0,photoDim:45,clarity:100};
-let saved=load(),draft=null,photos={},artPresets={},appVersion='',isFirstRun=false,welcomeShown=false,online=false;
+let saved=load(),draft=null,photos={},artPresets={},gallery=[],appVersion='',isFirstRun=false,welcomeShown=false,online=false;
 const hesc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function load(){try{return Object.assign({},DEFAULTS,JSON.parse(localStorage.getItem('hubCustom')||'{}'))}catch(e){return Object.assign({},DEFAULTS)}}
 function cur(){return draft||saved}
@@ -105,6 +105,28 @@ const base=document.createElement('style');base.textContent=`
 #themeWelcome .wt-foot{position:sticky;bottom:0;z-index:2;background:var(--panel);padding:14px 28px 18px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 #themeWelcome .wt-foot .small{margin:0}
 #themeWelcome .wt-actions{display:flex;gap:8px;align-items:center}
+/* Home card photo button & Launcher Photo Picker modal */
+.home-card-photo-btn{position:absolute;top:10px;right:46px;z-index:4;width:30px;height:30px;padding:0!important;border-radius:8px!important;display:inline-flex!important;align-items:center;justify-content:center;background:rgba(10,14,20,.56)!important;backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.12)!important;color:rgba(255,255,255,.78)!important;opacity:.52;transition:opacity .16s ease,color .16s ease,border-color .16s ease,background .16s ease}
+.home-launcher-grid .card:hover .home-card-photo-btn{opacity:.88}
+.home-card-photo-btn:hover,.home-card-photo-btn:focus-visible{opacity:1!important;color:var(--accent)!important;background:rgba(16,24,34,.82)!important;border-color:rgba(189,237,148,.5)!important}
+.home-card-photo-btn svg{width:14px;height:14px;display:block}
+.home-card-photo-btn::after{content:attr(data-tip);position:absolute;right:calc(100% + 8px);top:50%;transform:translateY(-50%) translateX(4px);padding:5px 9px;border-radius:7px;background:rgba(10,14,20,.92);border:1px solid rgba(189,237,148,.35);color:var(--text);font-size:11.5px;font-weight:600;white-space:nowrap;pointer-events:none;opacity:0;transition:opacity .15s ease,transform .15s ease;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.home-card-photo-btn:hover::after,.home-card-photo-btn:focus-visible::after{opacity:1;transform:translateY(-50%) translateX(0)}
+#hubPhotoPicker{width:760px;max-width:94vw;max-height:90vh;overflow:auto;padding:0}
+#hubPhotoPicker::backdrop{background:rgba(0,0,0,.55);backdrop-filter:blur(4px)}
+#hubPhotoPicker .hp-head{position:sticky;top:0;z-index:2;background:var(--panel);padding:18px 24px 14px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}
+#hubPhotoPicker .hp-head h2{margin:2px 0 0;font-size:20px}
+#hubPhotoPicker .hp-bar{padding:14px 24px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+#hubPhotoPicker .hp-bar-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#hubPhotoPicker .hp-body{padding:16px 24px 22px}
+#hubPhotoPicker .hp-sec{margin:0 0 10px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);font-weight:700}
+#hubPhotoPicker .hp-sec:not(:first-child){margin-top:18px}
+#hubPhotoPicker .hp-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:11px}
+@media(max-width:640px){#hubPhotoPicker .hp-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+#hubPhotoPicker .hp-item{padding:0;overflow:hidden;border-radius:10px;border:1px solid var(--line);background:rgba(0,0,0,.24);text-align:left;display:flex;flex-direction:column;cursor:pointer}
+#hubPhotoPicker .hp-item:hover{border-color:var(--accent);transform:translateY(-2px)}
+#hubPhotoPicker .hp-img{display:block;width:100%;aspect-ratio:16/9;background:#0e1218 center/cover no-repeat}
+#hubPhotoPicker .hp-lbl{display:block;padding:6px 8px;font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 `;
 document.head.append(base,style);
 function apply(c){
@@ -173,17 +195,26 @@ function modBackdrop(){const hero=cur().theme==='glass'&&document.querySelector(
  if(src&&/^(https?:|\/)/.test(src)){const v=`url("${src.replace(/["\\\n]/g,encodeURIComponent)}")`;if(document.body.style.getPropertyValue('--hub-modbg')!==v)document.body.style.setProperty('--hub-modbg',v);document.body.classList.add('hub-modbg')}
  else document.body.classList.remove('hub-modbg')}
 new MutationObserver(()=>{clearTimeout(modBackdrop.t);modBackdrop.t=setTimeout(modBackdrop,60)}).observe(document.getElementById('content')||document.body,{childList:true,subtree:true,attributes:true,attributeFilter:['src']});
+const PHOTO_SVG='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10.5" r="1.5"/><path d="M21 16l-5-5-6 6-3-3-4 4"/></svg>';
 function initials(n){const w=String(n||'?').replace(/[^\p{L}\p{N} ]/gu,' ').split(/\s+/).filter(Boolean);return ((w[0]||'?')[0]+(w[1]?w[1][0]:(w[0]||'')[1]||'')).toUpperCase()}
 function decorate(){
  const c=cur();if(typeof page!=='undefined'&&page!=='launchers')return;
- document.querySelectorAll('#content .launcher-grid article.card').forEach(card=>{
-  const id=card.querySelector('[data-action="launch"][data-id]')?.dataset.id;if(!id)return;
+ document.querySelectorAll('#content .launcher-grid article.card[data-profile-id]').forEach(card=>{
+  const id=card.dataset.profileId||card.querySelector('[data-action][data-id]')?.dataset.id;if(!id)return;
   const url=photos[id],prof=(typeof state!=='undefined'&&state?.profiles||[]).find(p=>p.id===id);
-  card.querySelector(':scope>.hub-photo')?.remove();card.classList.remove('hub-thumb','hub-banner');card.style.removeProperty('--hub-img');
+  card.querySelector(':scope>.hub-photo')?.remove();
+  card.querySelector(':scope>.home-card-photo-btn')?.remove();
+  card.classList.remove('hub-thumb','hub-banner');card.style.removeProperty('--hub-img');
+  if(card.closest('.home-launcher-grid')){
+   const pb=document.createElement('button');pb.type='button';pb.className='home-card-photo-btn';pb.dataset.hubphotoPicker=id;
+   const tip=url?'Change launcher photo':'Set launcher photo';
+   pb.dataset.tip=tip;pb.title=tip;pb.setAttribute('aria-label',tip);pb.innerHTML=PHOTO_SVG;
+   card.appendChild(pb);
+  }
   if(c.photoStyle==='thumb'){
    card.classList.add('hub-thumb');let el;
    if(url){el=document.createElement('div');el.className='hub-photo'+(c.photoFit==='contain'?' contain':'');el.style.backgroundImage=`url("${url}")`;el.title=prof?prof.name:''}
-   else{el=document.createElement('button');el.type='button';el.className='hub-photo';el.dataset.hubphoto=id;el.title='Add a photo for this launcher';el.innerHTML='<span><b>'+hesc(initials(prof?.name))+'</b>+ ADD PHOTO</span>'}
+   else{el=document.createElement('button');el.type='button';el.className='hub-photo';el.dataset.hubphotoPicker=id;el.title='Choose a photo for this launcher';el.innerHTML='<span><b>'+hesc(initials(prof?.name))+'</b>+ CHOOSE PHOTO</span>'}
    card.prepend(el)}
   else if(c.photoStyle==='banner'&&url){card.classList.add('hub-banner');card.style.setProperty('--hub-img',`url("${url}")`)}
  });
@@ -193,10 +224,11 @@ if(typeof window.render==='function'&&!window.render.hubWrapped){const inner=win
 function syncMeta(d){
  photos=d.photos||{};
  artPresets=Object.fromEntries((d.artPresets||[]).map(x=>[x.id,x.url]));
+ if(Array.isArray(d.gallery))gallery=d.gallery;
  if(d.appVersion!==undefined)appVersion=d.appVersion||'';
  if(d.isFirstRun!==undefined)isFirstRun=!!d.isFirstRun;
  localStorage.setItem('hubPhotos',JSON.stringify(photos));
- const {photos:_,themes:__,artPresets:___,appVersion:____,isFirstRun:_____,needsThemePrompt:______,...rest}=d;
+ const {photos:_,themes:__,artPresets:___,gallery:____g,appVersion:____,isFirstRun:_____,needsThemePrompt:______,...rest}=d;
  saved=Object.assign({},DEFAULTS,rest);
  localStorage.setItem('hubCustom',JSON.stringify(saved));
 }
@@ -214,6 +246,7 @@ try{photos=JSON.parse(localStorage.getItem('hubPhotos')||'{}')}catch(e){photos={
 // ---------- dialogs ----------
 const dlg=document.createElement('dialog');dlg.id='hubSettings';document.body.append(dlg);
 const welcomeDlg=document.createElement('dialog');welcomeDlg.id='themeWelcome';document.body.append(welcomeDlg);
+const photoDlg=document.createElement('dialog');photoDlg.id='hubPhotoPicker';document.body.append(photoDlg);
 const picker=document.createElement('input');picker.type='file';picker.accept='image/png,image/jpeg,image/webp,image/gif';picker.hidden=true;document.body.append(picker);
 let pickTarget='',welcomeSelected='',welcomeBackup=null,welcomeAuto=false;
 const nav=document.querySelector('aside nav');
@@ -327,11 +360,47 @@ dlg.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)
  else if(d.hs==='reset'){draft=JSON.parse(JSON.stringify(DEFAULTS));draft.welcomeVersion=saved.welcomeVersion;draft.clearCustomWallpaper=true;if(artPresets.default)photos.wallpaper=artPresets.default;live();draw()}
  else if(d.hs==='close'){draft=null;dlg.close();fetchCustom()}
  else if(d.hs==='save'){b.disabled=true;try{const r=await post('/api/hub-custom-save',JSON.stringify(draft));syncFrom(r);draft=null;apply(saved);dlg.close();note('Hub settings saved.')}catch(err){note(err.message);b.disabled=false}}
- else if(d.hsphoto){pickTarget=d.hsphoto;picker.value='';picker.click()}
+ else if(d.hsphoto){if(d.hsphoto==='wallpaper'){pickTarget='wallpaper';picker.value='';picker.click()}else{openPhotoPicker(d.hsphoto)}}
  else if(d.hsremove){try{syncFrom(await post('/api/hub-photo-remove',JSON.stringify({id:d.hsremove})));if(draft&&d.hsremove==='wallpaper'){draft.wallpaperRemoved=true;delete draft.clearCustomWallpaper}apply(draft||saved);draw();note('Photo removed.')}catch(err){note(err.message)}}
+});
+async function openPhotoPicker(profileId){
+ if(!profileId)return;
+ pickTarget=profileId;
+ if(!gallery.length)await fetchCustom();
+ const prof=(typeof state!=='undefined'&&state?.profiles||[]).find(p=>p.id===profileId);
+ const hasPhoto=Boolean(photos[profileId]);
+ const savedItems=gallery.filter(g=>g.group==='saved');
+ const builtinItems=gallery.filter(g=>g.group==='builtin');
+ const renderItems=arr=>`<div class="hp-grid">${arr.map(it=>`<button type="button" class="hp-item" data-hp-source="${hesc(it.source)}"><span class="hp-img" style="background-image:url('${hesc(it.url)}')"></span><span class="hp-lbl" title="${hesc(it.label)}">${hesc(it.label)}</span></button>`).join('')}</div>`;
+ photoDlg.innerHTML=`<div class="hp-head"><div><div class="eyebrow">Launcher photo</div><h2>${hesc(prof?.name||'Choose photo')}</h2></div><button type="button" data-hp="close" title="Close">✕</button></div>
+ <div class="hp-bar"><span class="small">Pick from ViceHub artwork &amp; saved photos, or upload your own image file.</span><div class="hp-bar-actions"><button type="button" class="primary" data-hp="upload">Choose image file…</button>${hasPhoto?'<button type="button" data-hp="remove">Remove photo</button>':''}</div></div>
+ <div class="hp-body">${savedItems.length?`<div class="hp-sec">Your saved photos</div>${renderItems(savedItems)}`:''}${builtinItems.length?`<div class="hp-sec">ViceHub artwork</div>${renderItems(builtinItems)}`:'<p class="small">No built-in artwork found. Use Choose image file… above.</p>'}</div>`;
+ photoDlg.showModal();
+}
+photoDlg.addEventListener('click',async e=>{
+ const item=e.target.closest('[data-hp-source]');
+ if(item){
+  item.disabled=true;
+  try{
+   syncFrom(await post('/api/hub-photo-preset',JSON.stringify({id:pickTarget,source:item.dataset.hpSource})));
+   online=true;apply(draft||saved);if(dlg.open)draw();photoDlg.close();note('Launcher photo updated.');
+  }catch(err){note(err.message);item.disabled=false}
+  return;
+ }
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.hp==='close'){photoDlg.close()}
+ else if(b.dataset.hp==='upload'){picker.value='';picker.click()}
+ else if(b.dataset.hp==='remove'){
+  b.disabled=true;
+  try{
+   syncFrom(await post('/api/hub-photo-remove',JSON.stringify({id:pickTarget})));
+   apply(draft||saved);if(dlg.open)draw();photoDlg.close();note('Photo removed.');
+  }catch(err){note(err.message);b.disabled=false}
+ }
 });
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.id==='hubSettingsOpen')open();
+ else if(b.dataset.hubphotoPicker){openPhotoPicker(b.dataset.hubphotoPicker)}
  else if(b.dataset.hubphoto){pickTarget=b.dataset.hubphoto;picker.value='';picker.click()}});
 async function shrink(file,max){
  if(file.type==='image/gif'||!window.createImageBitmap)return file;
@@ -342,8 +411,8 @@ async function shrink(file,max){
 }
 picker.addEventListener('change',async()=>{const f=picker.files[0];if(!f||!pickTarget)return;const target=pickTarget;
  try{if(f.size>40*1024*1024)throw Error('Choose a picture smaller than 40 MB.');const blob=await shrink(f,target==='wallpaper'?2560:1600);if(blob.size>15*1024*1024)throw Error('That picture is still larger than 15 MB after resizing.');
-  syncFrom(await post('/api/hub-photo?id='+encodeURIComponent(target),blob,blob.type||'application/octet-stream'));online=true;if(draft&&target==='wallpaper'){draft.wallpaperRemoved=false;delete draft.clearCustomWallpaper}apply(draft||saved);if(dlg.open)draw();note(target==='wallpaper'?'Wallpaper updated.':'Launcher photo updated.')}
+  syncFrom(await post('/api/hub-photo?id='+encodeURIComponent(target),blob,blob.type||'application/octet-stream'));online=true;if(draft&&target==='wallpaper'){draft.wallpaperRemoved=false;delete draft.clearCustomWallpaper}apply(draft||saved);if(dlg.open)draw();if(photoDlg.open)photoDlg.close();note(target==='wallpaper'?'Wallpaper updated.':'Launcher photo updated.')}
  catch(err){note(err.message)}picker.value=''});
 apply(saved);fetchCustom();
-window.hubCustomize={apply:()=>apply(cur()),open,openThemes:()=>openWelcome(false)};
+window.hubCustomize={apply:()=>apply(cur()),open,openThemes:()=>openWelcome(false),openPhotoPicker};
 })();

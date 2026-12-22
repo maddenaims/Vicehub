@@ -48,7 +48,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(d.locate(exe)['saves'], str(saves))
 
     def test_unset_launchers_do_not_guess_when_readonly(self):
-        found = d.locate(self.mk('am/AmericasLauncher.exe')); self.assertEqual((found['saves'], found['mods']), ('', ''))
+        self.assertNotIn('americaslauncher.exe', d.KNOWN)
         self.assertEqual(d.locate(self.mk('v/vodka-launcher.exe'))['saves'], '')
 
     def test_complete_creates_missing_mod_and_save_folders(self):
@@ -64,12 +64,6 @@ class DiscoveryTests(unittest.TestCase):
         d.complete(vsp, create_missing=True)
         self.assertTrue(Path(vsp['mods']).is_dir())
         self.assertTrue(Path(vsp['saves']).is_dir())
-
-        # Americas is a runner manager and should stay unset.
-        am_exe = self.mk('fresh_am/AmericasLauncher.exe')
-        amp = hub.new_profile(name='Americas', exe=str(am_exe))
-        d.complete(amp, create_missing=True)
-        self.assertEqual((amp['saves'], amp['mods']), ('', ''))
 
     def test_complete_keeps_chosen_paths(self):
         exe = self.mk('x/custom.exe'); (self.root/'x/saves').mkdir(); ini = self.mk('x/game.ini')

@@ -17,11 +17,13 @@ from pathlib import Path
 USER_AGENT = 'Vicehub-LauncherUpdater/1.0'
 MAX_ZIP_BYTES = 2 * 1024 * 1024 * 1024  # 2 GB
 VER_RE = re.compile(r'v?(\d+\.\d+(?:\.\d+)*(?:[-._a-zA-Z0-9]*)?)')
+_SPLIT_ZIP_RE = re.compile(r'^(?P<base>.+\.zip)\.(?P<part>\d{3})$', re.I)
+_NON_WIN_TOKENS = ('linux', 'macos', 'darwin', 'osx', 'ps5', 'android', 'arm64', 'source', 'src', 'symbols', 'pdb', 'benchmark', 'virage')
 
 
 def parse_release_url(raw):
-    """Parse a GitHub or Gitea/Forgejo repository/release URL into (kind, host, owner, repo, tag)."""
-    text = str(raw or '').strip()
+    """Parse a GitHub or Gitea/gtahub repository or releases URL into (kind, host, owner, repo, tag)."""
+    text = str(raw or '').strip().strip('"\'<>')
     if not text:
         return None
     if not re.match(r'^https?://', text, re.I):
@@ -29,17 +31,19 @@ def parse_release_url(raw):
     parsed = urllib.parse.urlsplit(text)
     host = (parsed.netloc or '').strip().lower()
     if not host or '.' not in host:
-        raise ValueError('Enter a valid GitHub or Gitea/gtahub repository URL.')
+        raise ValueError('Enter a valid GitHub or gtahub/Gitea repository URL.')
     parts = [urllib.parse.unquote(p) for p in parsed.path.strip('/').split('/') if p]
+    if host == 'api.github.com' and len(parts) >= 3 and parts[0].lower() == 'repos':
+        parts = parts[1:]
     if len(parts) < 2:
-        raise ValueError('URL must include owner and repository (for example, /owner/repo).')
+        raise ValueError('URL must include owner and repository (for example, github.com/owner/repo or .../releases).')
     owner, repo = parts[0], parts[1].removesuffix('.git')
     if not owner or not repo or owner in ('.', '..') or repo in ('.', '..'):
         raise ValueError('Invalid owner or repository name in URL.')
     tag = ''
-    if len(parts) >= 4 and parts[2].lower() == 'releases' and parts[3].lower() == 'tag' and len(parts) >= 5:
+    if len(parts) >= 5 and parts[2].lower() == 'releases' and parts[3].lower() == 'tag':
         tag = '/'.join(parts[4:])
-    kind = 'github' if host in ('github.com', 'www.github.com') else 'gitea'
+    kind = 'github' if host in ('github.com', 'www.github.com', 'mobile.github.com', 'api.github.com') else 'gitea'
     return {
         'kind': kind,
         'host': 'github.com' if kind == 'github' else host,
@@ -48,6 +52,55 @@ def parse_release_url(raw):
         'repo': repo,
         'tag': tag,
     }
+
+
+def setup_updates(hub, items):
+    """Save update URLs and prerelease flags for autodetected launchers and clear their prompt flag."""
+    if not isinstance(items, list):
+        raise ValueError('Expected a list of launcher update entries.')
+    validated = []
+    for entry in items:
+        if not isinstance(entry, dict):
+            continue
+        pid = str(entry.get('id') or '').strip()
+        if not pid:
+            continue
+        skip = bool(entry.get('skip'))
+        rel_url = '' if skip else str(entry.get('releaseUrl') or '').strip()
+        if rel_url:
+            parse_release_url(rel_url)
+        validated.append((pid, skip, rel_url, bool(entry.get('includePrerelease', False))))
+    configured_ids = []
+    with hub.LOCK:
+        for pid, skip, rel_url, include_pre in validated:
+            p = next((x for x in hub.state['profiles'] if x['id'] == pid), None)
+            if not p:
+                continue
+            p.pop('needsReleasePrompt', None)
+            if not skip:
+                if p.get('releaseUrl', '') != rel_url or bool(p.get('includePrerelease')) != include_pre:
+                    p.pop('releaseStatus', None)
+                p['releaseUrl'] = rel_url
+                p['includePrerelease'] = include_pre
+                if rel_url:
+                    configured_ids.append(pid)
+                    hub.event('Configured update link for ' + p['name'])
+        hub.persist()
+    return configured_ids
+
+
+def toggle_prerelease(hub, profile_id, enabled):
+    """Toggle includePrerelease for a launcher and immediately re-check its updates."""
+    with hub.LOCK:
+        p = next((x for x in hub.state['profiles'] if x['id'] == profile_id), None)
+        if not p:
+            raise ValueError('Launcher not found.')
+        p['includePrerelease'] = bool(enabled)
+        p.pop('releaseStatus', None)
+        has_url = bool((p.get('releaseUrl') or '').strip())
+        hub.persist()
+    if has_url:
+        check_all(hub, profile_id)
 
 
 def _http_json(url, timeout=15):
@@ -105,6 +158,117 @@ def _score_zip_asset(name, hints=()):
     return score
 
 
+def _group_split_zips(assets):
+    groups = {}
+    for a in (assets or []):
+        name = str(a.get('name') or '').strip()
+        m = _SPLIT_ZIP_RE.match(name)
+        if not m:
+            continue
+        base = m.group('base')
+        part = int(m.group('part'))
+        groups.setdefault(base.lower(), []).append((part, base, a))
+    out = []
+    for _, items in groups.items():
+        items.sort(key=lambda x: x[0])
+        if [p for p, _, _ in items] != list(range(1, len(items) + 1)):
+            continue
+        base_name = items[0][1]
+        parts = [a for _, _, a in items]
+        out.append({
+            'name': base_name,
+            'url': parts[0]['url'],
+            'size': sum(int(p.get('size') or 0) for p in parts),
+            'digest': '',
+            'isZip': True,
+            'isSplit': True,
+            'parts': parts,
+        })
+    return out
+
+
+def _is_lmb_profile(profile, repo_info=None):
+    exe_name = Path(str((profile or {}).get('exe') or '')).name.lower()
+    if exe_name in ('larp-launcher.exe', 'larp.exe', 'larpmorebetter.exe') or 'larp-launcher' in exe_name or 'larpmorebetter' in exe_name:
+        return True
+    pname = str((profile or {}).get('name') or '').lower()
+    if 'larp more better' in pname or re.search(r'(^|[^a-z0-9])lmb([^a-z0-9]|$)', pname):
+        return True
+    repo = str((repo_info or {}).get('repo') or '').lower()
+    if 'larp-more-better' in repo or 'larpmorebetter' in repo:
+        return True
+    return False
+
+
+def _minor_pair(ver):
+    m = re.match(r'^(\d+\.\d+)', _norm_ver(ver))
+    return m.group(1) if m else ''
+
+
+def _is_dropin_name(name):
+    low = str(name or '').lower()
+    return 'dropin' in low or 'drop-in' in low
+
+
+def _pick_lmb_asset(zip_assets, installed_ver='', latest_tag='', preferred_name=''):
+    """Select the best LMB update archive: matching drop-in first, then hotfix drop-in, then full/split ZIP."""
+    zips = list(zip_assets or [])
+    if not zips:
+        return None, ''
+    if preferred_name:
+        for a in zips:
+            if a['name'].lower() == preferred_name.lower():
+                mode = 'dropin' if _is_dropin_name(a['name']) else ('full_split' if a.get('isSplit') else 'full')
+                return a, mode
+
+    inst = _norm_ver(installed_ver)
+    lat = _norm_ver(latest_tag)
+
+    def _ok_win(a):
+        low = a['name'].lower()
+        return not any(bad in low for bad in _NON_WIN_TOKENS)
+
+    # 1. Targeted drop-in matching installed version: *-dropin-from-<installed>.zip
+    if inst:
+        pat = re.compile(r'drop-?in[-_.]from[-_.]v?' + re.escape(inst) + r'(?:[^a-z0-9]|$)', re.I)
+        matches = [a for a in zips if not a.get('isSplit') and _ok_win(a) and pat.search(a['name'])]
+        if matches:
+            matches.sort(key=lambda a: (1 if 'larpmorebetter' in a['name'].lower() else 0, a.get('size') or 0), reverse=True)
+            return matches[0], 'dropin'
+
+    # 2. Hotfix drop-in (same minor version, generic *-dropin.zip without -from-)
+    if inst and lat and _minor_pair(inst) and _minor_pair(inst) == _minor_pair(lat):
+        hotfixes = [
+            a for a in zips
+            if not a.get('isSplit') and _ok_win(a) and _is_dropin_name(a['name'])
+            and not re.search(r'drop-?in[-_.]from[-_.]', a['name'], re.I)
+        ]
+        if hotfixes:
+            hotfixes.sort(key=lambda a: (1 if 'larpmorebetter' in a['name'].lower() else 0, a.get('size') or 0), reverse=True)
+            return hotfixes[0], 'dropin'
+
+    # 3. Full standalone .zip archive
+    full_singles = [
+        a for a in zips
+        if not a.get('isSplit') and _ok_win(a) and not _is_dropin_name(a['name'])
+        and 'patch' not in a['name'].lower() and 'diff' not in a['name'].lower()
+    ]
+    if full_singles:
+        full_singles.sort(key=lambda a: (1 if 'larpmorebetter' in a['name'].lower() else 0, a.get('size') or 0), reverse=True)
+        return full_singles[0], 'full'
+
+    # 4. Full split-ZIP archive (.zip.001 .. .zip.00N)
+    full_splits = [
+        a for a in zips
+        if a.get('isSplit') and _ok_win(a) and not _is_dropin_name(a['name'])
+    ]
+    if full_splits:
+        full_splits.sort(key=lambda a: (1 if 'larpmorebetter' in a['name'].lower() else 0, a.get('size') or 0), reverse=True)
+        return full_splits[0], 'full_split'
+
+    return None, ''
+
+
 def _pick_zip_asset(assets, preferred_name='', hints=()):
     zips = [a for a in assets if str(a.get('name') or '').lower().endswith('.zip')]
     if not zips:
@@ -113,7 +277,7 @@ def _pick_zip_asset(assets, preferred_name='', hints=()):
         for a in zips:
             if a['name'].lower() == preferred_name.lower():
                 return a
-    zips.sort(key=lambda a: (_score_zip_asset(a['name'], hints=hints), a.get('size') or 0), reverse=True)
+    zips.sort(key=lambda a: (_score_zip_asset(a['name'], hints=hints), 0 if a.get('isSplit') else 1, a.get('size') or 0), reverse=True)
     return zips[0]
 
 
@@ -160,6 +324,10 @@ def fetch_releases(raw_url, include_prerelease=False):
                 'isZip': aname.lower().endswith('.zip'),
             })
         zip_assets = [a for a in assets if a['isZip']]
+        existing_names = {a['name'].lower() for a in zip_assets}
+        for sp in _group_split_zips(assets):
+            if sp['name'].lower() not in existing_names:
+                zip_assets.append(sp)
         best_zip = _pick_zip_asset(zip_assets, hints=_extract_hints(info['repo']))
         out.append({
             'tag': tag,
@@ -182,7 +350,7 @@ def fetch_releases(raw_url, include_prerelease=False):
 
 
 def infer_installed_version(profile):
-    """Return explicitly recorded version, or infer from .vicehub-release.json or launcher folder name."""
+    """Return explicitly recorded version, or infer from .vicehub-release.json, LMB bin/version.json, or folder name."""
     explicit = str(profile.get('installedVersion') or '').strip()
     if explicit:
         return explicit
@@ -195,6 +363,17 @@ def infer_installed_version(profile):
                 meta = json.loads(meta_file.read_text(encoding='utf-8'))
                 if meta.get('tag'):
                     return str(meta['tag']).strip()
+            except Exception:
+                pass
+        lmb_ver = folder / 'bin' / 'version.json'
+        if lmb_ver.is_file():
+            try:
+                vdata = json.loads(lmb_ver.read_text(encoding='utf-8-sig'))
+                if isinstance(vdata, dict):
+                    for k in ('version', 'tag', 'tag_name', 'release'):
+                        val = str(vdata.get(k) or '').strip()
+                        if val:
+                            return val
             except Exception:
                 pass
         m = VER_RE.search(folder.name)
@@ -235,7 +414,11 @@ def check_profile(profile):
         info = parse_release_url(url) or {}
         exe_stem = Path(profile['exe']).stem if profile.get('exe') else ''
         hints = _extract_hints(info.get('repo'), profile.get('name'), exe_stem)
-        best_zip = _pick_zip_asset(latest['zipAssets'], hints=hints) or latest['defaultZip']
+        if _is_lmb_profile(profile, info):
+            best_zip, update_mode = _pick_lmb_asset(latest['zipAssets'], installed_ver=installed, latest_tag=latest['tag'])
+        else:
+            best_zip = _pick_zip_asset(latest['zipAssets'], hints=hints) or latest['defaultZip']
+            update_mode = ('full_split' if best_zip.get('isSplit') else 'full') if best_zip else ''
         has_update = not versions_match(installed, latest['tag']) if installed else True
         return {
             'checkedAt': checked_at,
@@ -248,6 +431,7 @@ def check_profile(profile):
             'body': latest['body'][:12000],
             'zipAssets': latest['zipAssets'],
             'defaultZip': best_zip,
+            'updateMode': update_mode,
             'hasUpdate': has_update,
             'versionKnown': bool(installed),
             'error': '',
@@ -344,8 +528,45 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
+def _download_asset_to_zip(asset, dest_zip):
+    """Download a single ZIP or concatenate split .zip.001..00N parts into dest_zip."""
+    parts = list(asset.get('parts') or []) if asset.get('isSplit') else [asset]
+    if not parts:
+        raise ValueError('Release archive has no downloadable parts.')
+    total = 0
+    with Path(dest_zip).open('wb') as out:
+        for part in parts:
+            req = urllib.request.Request(part['url'], headers={'User-Agent': USER_AGENT})
+            h = hashlib.sha256()
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                while True:
+                    chunk = resp.read(1024 * 256)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > MAX_ZIP_BYTES:
+                        raise ValueError('Release ZIP exceeds the 2 GB safety limit.')
+                    h.update(chunk)
+                    out.write(chunk)
+            digest_spec = str(part.get('digest') or '')
+            if digest_spec.startswith('sha256:'):
+                expected = digest_spec.split(':', 1)[1].strip().lower()
+                if expected and h.hexdigest().lower() != expected:
+                    raise ValueError(f"Downloaded archive ({part.get('name', 'part')}) failed SHA-256 verification.")
+
+
+def _should_preserve_lmb_path(rel, dest):
+    """Preserve user config (lmb.toml), saves (data/), and mods (mods/) when updating LMB."""
+    rel_low = rel.replace('\\', '/').lstrip('/').lower()
+    if rel_low == 'lmb.toml' and dest.exists():
+        return True
+    if (rel_low.startswith('data/') or rel_low.startswith('mods/')) and dest.exists():
+        return True
+    return False
+
+
 def apply_update(hub, profile_id, asset_name=''):
-    """Download the latest release ZIP and extract it over the launcher's folder."""
+    """Download the latest release ZIP (or LMB drop-in / split archive) and extract it over the launcher's folder."""
     with hub.LOCK:
         p = next((x for x in hub.state['profiles'] if x['id'] == profile_id), None)
         if not p:
@@ -361,44 +582,45 @@ def apply_update(hub, profile_id, asset_name=''):
     target_dir = exe.parent.resolve()
     if target_dir == target_dir.parent or target_dir == hub.HOME or target_dir.is_relative_to(hub.DATA):
         raise ValueError('Refusing to extract into a drive root or Vicehub directory.')
-    if _is_exe_running(exe):
-        raise ValueError(f'{exe.name} is currently running. Close the launcher/game first, then click Update.')
+    info = parse_release_url(url) or {}
+    is_lmb = _is_lmb_profile(prof_copy, info)
+    check_exes = [exe]
+    if is_lmb:
+        check_exes.extend([target_dir / 'bin' / 'larp.exe', target_dir / 'bin' / 'larp-znver5.exe'])
+    for running_candidate in check_exes:
+        if _is_exe_running(running_candidate):
+            raise ValueError(f'{running_candidate.name} is currently running. Close the launcher/game first, then click Update.')
 
     releases = fetch_releases(url, include_prerelease=bool(prof_copy.get('includePrerelease')))
     if not releases:
         raise ValueError('No releases found at the configured link.')
     latest = releases[0]
-    info = parse_release_url(url) or {}
+    installed_ver = infer_installed_version(prof_copy)
     hints = _extract_hints(info.get('repo'), prof_copy.get('name'), exe.stem)
-    asset = _pick_zip_asset(latest['zipAssets'], preferred_name=asset_name, hints=hints)
+    if is_lmb:
+        asset, update_mode = _pick_lmb_asset(
+            latest['zipAssets'],
+            installed_ver=installed_ver,
+            latest_tag=latest['tag'],
+            preferred_name=asset_name,
+        )
+    else:
+        asset = _pick_zip_asset(latest['zipAssets'], preferred_name=asset_name, hints=hints)
+        update_mode = ('full_split' if asset.get('isSplit') else 'full') if asset else ''
     if not asset:
         raise ValueError(
             f"Release {latest['tag']} has no .zip asset to extract. Check the patch notes for manual update instructions."
         )
+
+    lmb_toml_path = target_dir / 'lmb.toml'
+    lmb_toml_backup = lmb_toml_path.read_bytes() if (is_lmb and lmb_toml_path.is_file()) else None
 
     fd, tmp_path = tempfile.mkstemp(suffix='.zip', prefix='launcher-upd-', dir=hub.DATA / 'staging')
     os.close(fd)
     tmp = Path(tmp_path)
     extracted = 0
     try:
-        req = urllib.request.Request(asset['url'], headers={'User-Agent': USER_AGENT})
-        with urllib.request.urlopen(req, timeout=120) as resp, tmp.open('wb') as out:
-            total = 0
-            while True:
-                chunk = resp.read(1024 * 256)
-                if not chunk:
-                    break
-                total += len(chunk)
-                if total > MAX_ZIP_BYTES:
-                    raise ValueError('Release ZIP exceeds the 2 GB safety limit.')
-                out.write(chunk)
-
-        digest_spec = str(asset.get('digest') or '')
-        if digest_spec.startswith('sha256:'):
-            expected = digest_spec.split(':', 1)[1].strip().lower()
-            actual = _sha256_file(tmp).lower()
-            if expected and actual != expected:
-                raise ValueError('Downloaded ZIP failed SHA-256 verification.')
+        _download_asset_to_zip(asset, tmp)
 
         with zipfile.ZipFile(tmp, 'r') as zf:
             infos = zf.infolist()
@@ -422,7 +644,11 @@ def apply_update(hub, profile_id, asset_name=''):
                     rel = rel[len(prefix):]
                 if rel:
                     rel_names.append(rel.lower())
-            if not any(r == exe_lower or r.endswith('/' + exe_lower) for r in rel_names):
+            has_expected = any(r == exe_lower or r.endswith('/' + exe_lower) for r in rel_names)
+            if not has_expected and is_lmb and update_mode == 'dropin':
+                lmb_dropin_markers = ('bin/larp.exe', 'bin/larp-znver5.exe', 'bin/version.json', 'larp.exe', 'larp-znver5.exe')
+                has_expected = any(r in lmb_dropin_markers or r.endswith('/larp.exe') or r.endswith('/larp-znver5.exe') for r in rel_names)
+            if not has_expected:
                 raise ValueError(
                     f"Selected ZIP ({asset['name']}) does not contain {exe.name}. Open Patch notes and choose the main launcher ZIP."
                 )
@@ -437,6 +663,8 @@ def apply_update(hub, profile_id, asset_name=''):
                 dest = (target_dir / rel).resolve()
                 if not dest.is_relative_to(target_dir):
                     raise ValueError('Release ZIP attempted to write outside the launcher folder.')
+                if is_lmb and _should_preserve_lmb_path(rel, dest):
+                    continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 part = dest.with_name(dest.name + '.vhupd-' + uuid.uuid4().hex[:6])
                 try:
@@ -447,9 +675,13 @@ def apply_update(hub, profile_id, asset_name=''):
                 finally:
                     part.unlink(missing_ok=True)
 
+        if lmb_toml_backup is not None and not lmb_toml_path.is_file():
+            lmb_toml_path.write_bytes(lmb_toml_backup)
+
         meta = {
             'tag': latest['tag'],
             'asset': asset['name'],
+            'updateMode': update_mode,
             'updatedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
             'releaseUrl': url,
         }
@@ -470,17 +702,20 @@ def apply_update(hub, profile_id, asset_name=''):
                     'body': latest['body'][:12000],
                     'zipAssets': latest['zipAssets'],
                     'defaultZip': asset,
+                    'updateMode': update_mode,
                     'hasUpdate': False,
                     'versionKnown': True,
                     'error': '',
                 }
-                hub.event(f"{p['name']}: updated to {latest['tag']} ({extracted} files extracted)")
+                mode_note = ' via drop-in' if update_mode == 'dropin' else (' via split archive' if update_mode == 'full_split' else '')
+                hub.event(f"{p['name']}: updated to {latest['tag']}{mode_note} ({extracted} files extracted)")
                 hub.persist()
 
         return {
             'ok': True,
             'tag': latest['tag'],
             'asset': asset['name'],
+            'updateMode': update_mode,
             'extracted': extracted,
             'profile': prof_copy['name'],
         }
@@ -558,8 +793,6 @@ def shader_cache_dirs(hub, profile):
         cands.extend([_local() / 'larp' / 'cache', _local() / 'larp' / 'shader_cache'])
     elif name == 'victory-suspect-launcher.exe' or 'victory' in name:
         cands.extend([_local() / 'VIctorySuspect' / 'cache', _local() / 'VIctorySuspect' / 'data' / '7952987A' / 'cache'])
-    elif name == 'americaslauncher.exe' or 'americas' in name:
-        cands.extend([_local() / 'AmericasLauncher' / 'cache'])
     return _safe_dir_list(cands, hub)
 
 
@@ -578,8 +811,6 @@ def log_dirs(hub, profile):
         cands.append(_local() / 'larp' / 'logs')
     elif name == 'victory-suspect-launcher.exe' or 'victory' in name:
         cands.append(_local() / 'VIctorySuspect' / 'logs')
-    elif name == 'americaslauncher.exe' or 'americas' in name:
-        cands.append(_local() / 'AmericasLauncher' / 'logs')
     return _safe_dir_list(cands, hub)
 
 
