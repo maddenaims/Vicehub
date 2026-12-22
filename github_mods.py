@@ -240,6 +240,13 @@ def add(h, args):
                 msg = 'Added ' + data['name'] + ' ' + pick['tag'] + '. Choose a launcher to install it.'
             root, data = mm.package(h, data['id'])
             data.update(github=record(repo, pick, host), latest=latest); mm.save(root, data); h.persist()
+            if not _is_exe_choice(pick):
+                try:
+                    import mod_profiles
+                    mod_profiles.master_list_add(h, dict(mod=data['id'], name=data['name'], author=repo.split('/')[0], version=pick.get('tag', '')))
+                    msg = 'Added ' + data['name'] + ' ' + pick['tag'] + ' to your library and Master Mod List.'
+                except Exception:
+                    pass
             return [msg], data['id']
     finally: path.unlink(missing_ok=True)
 

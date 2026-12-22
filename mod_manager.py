@@ -1200,8 +1200,10 @@ class Links(HTMLParser):
 
 def url_ok(url):
     parsed=urllib.parse.urlsplit(url);host=(parsed.hostname or '').lower()
-    allowed=['gta6-mods.fr','github.com','api.github.com','objects.githubusercontent.com','release-assets.githubusercontent.com','codeload.github.com','git.gtahub.st','gtahub.st']
-    if parsed.scheme!='https' or host not in allowed or parsed.username or parsed.password or parsed.port not in (None,443):raise ValueError('Download host unsupported. Open the source page and import its ZIP instead.')
+    allowed=['gta6-mods.fr','github.com','api.github.com','objects.githubusercontent.com','release-assets.githubusercontent.com','codeload.github.com','git.gtahub.st','gtahub.st','lucia.st']
+    if parsed.scheme!='https' or host not in allowed or parsed.username or parsed.password or parsed.port not in (None,443):
+        detail=f"{parsed.scheme or 'unknown'}://{host or 'unknown'}"+(f":{parsed.port}" if parsed.port else '')
+        raise ValueError(f'Download host unsupported ({detail}). Open the source page and import its ZIP instead.')
     for info in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM):
         if not ipaddress.ip_address(info[4][0]).is_global:raise ValueError('Local network addresses are blocked.')
 

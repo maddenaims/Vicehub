@@ -536,7 +536,12 @@ class Handler(BaseHTTPRequestHandler):
                 hub=sys.modules[__name__];tmp=mod_manager.download(args['url'],mod_manager.library(hub),allow_exe=True)
                 try:
                     fname=Path(urlsplit(args['url']).path).name
-                    with LOCK:mod_manager.import_package(hub,tmp,args.get('name','Downloaded mod'),fname,args.get('source',args['url']));persist();return self.respond(view())
+                    with LOCK:
+                        pkg=mod_manager.import_package(hub,tmp,args.get('name','Downloaded mod'),fname,args.get('source',args['url']));persist()
+                        if pkg and pkg.get('kind')!='installer':
+                            try: mod_profiles.master_list_add(hub,dict(mod=pkg['id'],name=pkg['name']))
+                            except Exception: pass
+                        return self.respond(dict(view(),added=(pkg or {}).get('id','')))
                 finally:tmp.unlink(missing_ok=True)
             if action=='mod-run-installer':
                 with LOCK:

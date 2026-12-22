@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.6.1
+
+- **GTAHub (`lucia.st`) Download Redirect Support & Clearer Host Errors (`mod_manager.py`)**: Allowlisted **`lucia.st`** so GTAHub release asset downloads follow redirects cleanly without failing, and updated `url_ok()` to include the rejected `scheme://host[:port]` in error messages when a host isn't supported.
+- **Auto-Add Link Imports to Master Mod List (`github_mods.py`, `server.py`)**: Any non-installer mod added via GitHub, GTAHub, or direct link is now automatically added to the **Master Mod List** alongside the Mod Library.
+- **Instant Home Page Loadout Switching & Clean Labels (`index.html`)**: Selecting a loadout (or **Vanilla**) on a Home launcher card now applies immediately with no confirmation popup, shows just the loadout name (instead of `Mods: Custom (X active)` or framework/count clutter) while remembering the active selection per launcher, and displays a compact ready-to-launch status line (`✓ All mods loaded successfully`, `✓ Ready to launch (Vanilla)`, or `⚠ Ready (X skipped)` with tooltip details).
+- **Browse Mods `+` Auto-Download & Git/ZIP Prompt (`browse.js`, `github.js`, `server.py`)**: Clicking **`+`** in **Browse Mods** now reuses the existing single library copy when already downloaded, automatically downloads direct ZIPs into your library when available, or prompts you to **Link Git / GTAHub (recommended)** for update tracking or **Import ZIP**, attaching the package straight to your selected loadout instead of leaving pending stubs.
+
 ## 2.6.0
 
 - **VISE-First Default Setup & One-Click `+ Enable VISE` (`index.html`, `settings.js`, `mod_manager.py`, `mod_profiles.py`, `browse.js`)**: Fresh/Vanilla launchers now feature a one-click **`+ Enable VISE`** button on Home cards and in Settings → Launchers (restoring from launcher stash, installing from Mod Library, or downloading from GitHub). VISE is now the recommended default framework across compatibility checks, dependency installs, and Loadout Builder (`VISE (all mods)`), running both VISE mods and ViceHook `.asi` mods via VISE's built-in compatibility bridge while keeping standalone ViceHook as an optional fallback.

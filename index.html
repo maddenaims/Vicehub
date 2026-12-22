@@ -173,6 +173,10 @@ button.is-running:hover{background:#dc4f4f!important;box-shadow:0 6px 18px rgba(
 .home-loadout-lbl{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);white-space:nowrap}
 .home-loadout-select{flex:1;min-width:0;width:auto!important;margin:0!important;padding:4px 8px!important;font-size:12.5px!important;border-radius:6px!important;background:rgba(16,22,30,.75)!important;border:1px solid rgba(255,255,255,.08)!important;color:var(--text)!important;cursor:pointer}
 .home-loadout-select:focus{outline:none;border-color:rgba(189,237,148,.5)!important}
+.home-loadout-status{font-size:11.5px;color:var(--muted);margin-top:4px;padding-left:2px;line-height:1.3;min-height:15px}
+.home-loadout-status.is-ready{color:#bded94}
+.home-loadout-status.is-busy{color:#d8e2ec}
+.home-loadout-status.is-warn{color:#f5c56b}
 .home-launcher-grid .actions{display:flex!important;align-items:center;gap:8px!important;margin-top:auto!important;padding-top:10px;border-top:1px solid rgba(255,255,255,.08);grid-column:auto!important;grid-row:auto!important;align-self:stretch!important;flex-wrap:wrap}
 .home-play-btn{display:inline-flex!important;align-items:center;justify-content:center;gap:7px;flex:1;min-width:110px!important;padding:9px 14px!important;font-size:13.5px!important;font-weight:700;border-radius:9px!important;line-height:1}
 .home-launcher-grid .actions [data-install-launcher],.home-launcher-grid .actions [data-add-manual]{flex:1;padding:9px 14px!important;font-size:13.5px!important;border-radius:9px!important}
@@ -629,16 +633,21 @@ if(page==='launchers'){
   const otherLoadouts=allLoadouts.filter(l=>l.profile!==p.id);
   const installedCount=(state.packages||[]).filter(m=>m.kind!=='installer'&&(m.installations||[]).some(ins=>ins.profile===p.id)).length;
   const curFw=(state.frameworks||{})[p.id]?.framework||'none';
-  const activeLoadout=pLoadouts.find(l=>l.active);
+  const lastLoKey='vh_home_loadout_'+p.id;
+  let lastLoId='';try{lastLoId=localStorage.getItem(lastLoKey)||''}catch{}
+  const matchedLast=lastLoId&&lastLoId!=='__vanilla__'?allLoadouts.find(l=>l.id===lastLoId):null;
+  const activeLoadout=pLoadouts.find(l=>l.active)||matchedLast;
   const isVanillaActive=!activeLoadout&&installedCount===0&&curFw==='none';
   const loCurVal=activeLoadout?activeLoadout.id:(isVanillaActive?'__vanilla__':'__custom__');
-  const fmtLoOpt=(l,isOther)=>{const fwTag=(l.framework==='vise'||l.framework==='vicehook')?` [${l.frameworkLabel}]`:'';const fromTag=isOther?` · ${l.launcher}`:'';return `<option value="${esc(l.id)}" ${l.id===loCurVal?'selected':''}>${esc(l.name)}${fwTag} (${l.count} mod${l.count===1?'':'s'}${fromTag})${l.active&&!isOther?' ✓':''}</option>`};
-  const loOpts=(loCurVal==='__custom__'?`<option value="__custom__" selected disabled>Mods: Custom (${installedCount} active)</option>`:'')
-   +`<option value="__vanilla__" ${loCurVal==='__vanilla__'?'selected':''}>Vanilla (no mods)${isVanillaActive?' ✓':''}</option>`
-   +pLoadouts.map(l=>fmtLoOpt(l,false)).join('')
-   +(otherLoadouts.length?`<optgroup label="Other launchers' loadouts">${otherLoadouts.map(l=>fmtLoOpt(l,true)).join('')}</optgroup>`:'')
+  const fmtLoOpt=l=>`<option value="${esc(l.id)}" ${l.id===loCurVal?'selected':''}>${esc(l.name)}</option>`;
+  const loOpts=(loCurVal==='__custom__'?`<option value="__custom__" selected disabled>Custom</option>`:'')
+   +`<option value="__vanilla__" ${loCurVal==='__vanilla__'?'selected':''}>Vanilla</option>`
+   +pLoadouts.map(l=>fmtLoOpt(l)).join('')
+   +(otherLoadouts.length?`<optgroup label="Other launchers' loadouts">${otherLoadouts.map(l=>fmtLoOpt(l)).join('')}</optgroup>`:'')
    +`<option value="__manage__">+ Create / edit loadouts…</option>`;
-  const loadoutRow=`<div class="home-loadout-row"><span class="home-loadout-lbl">Loadout</span><select class="home-loadout-select" data-home-loadout="${p.id}" data-prev-val="${esc(loCurVal)}" aria-label="Mod loadout for ${esc(p.name)}" ${isRun?'disabled':''}>${loOpts}</select></div>`;
+  const loStatusCls=activeLoadout||isVanillaActive?' is-ready':'';
+  const loStatusTxt=activeLoadout?'✓ All mods loaded successfully':(isVanillaActive?'✓ Ready to launch (Vanilla)':`Custom (${installedCount} active)`);
+  const loadoutRow=`<div class="home-loadout-row"><span class="home-loadout-lbl">Loadout</span><select class="home-loadout-select" data-home-loadout="${p.id}" data-prev-val="${esc(loCurVal)}" aria-label="Mod loadout for ${esc(p.name)}" ${isRun?'disabled':''}>${loOpts}</select></div><div class="home-loadout-status${loStatusCls}" data-loadout-status="${p.id}">${loStatusTxt}</div>`;
   return `<article class="card home-launcher-card" draggable="true" data-profile-id="${p.id}"><span class="home-card-badge home-play-badge${isRun?' is-running':''}" data-base-label="${baseLabel}">${isRun?'● RUNNING':baseLabel}</span><button type="button" class="home-card-trash" data-delete-launcher="${p.id}" data-tip="Delete launcher and its data" title="Delete launcher and its data" aria-label="Delete launcher and its data">${TRASH_SVG}</button><div class="art a${i%4}"><span class="catalog-art-code">${shortCode}</span></div><div class="body"><div class="lc-info"><div class="lc-title-row"><h2>${esc(p.name)}</h2>${lastPill}</div><div class="lc-pills">${verPill}${fwPill}${savePill}${ptPill}</div><div class="lc-meta">${meta}</div>${loadoutRow}</div><div class="actions">${fixBtn}${safeBtn}<button class="home-play-btn ${isRun?'danger is-running':'primary'}" data-home-play="1" data-action="${isRun?'stop-game':'launch'}" data-direct="1" data-id="${p.id}" title="${isRun?'Stop game':'Start the game directly'}">${isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>')}</button></div></div></article>`;
  }).join('');
  const hasOneClickCatalog=catalog.some(c=>c.oneClick);
@@ -674,32 +683,36 @@ if(page==='launchers'){
     if(typeof libraryView!=='undefined')libraryView='loadouts';
     page='mods';render();return;
    }
+   const stEl=document.querySelector(`.home-loadout-status[data-loadout-status="${pid}"]`);
+   const setSt=(cls,txt,tip='')=>{if(!stEl)return;stEl.className='home-loadout-status'+(cls?' '+cls:'');stEl.textContent=txt;stEl.title=tip;};
+   const saveLast=v=>{try{if(v)localStorage.setItem('vh_home_loadout_'+pid,v);else localStorage.removeItem('vh_home_loadout_'+pid);}catch{}};
    if(val==='__vanilla__'){
     const cnt=(state.packages||[]).filter(m=>m.kind!=='installer'&&(m.installations||[]).some(ins=>ins.profile===pid)).length;
     const fw=(state.frameworks||{})[pid]?.framework||'none';
-    if(!cnt&&fw==='none'){ls.dataset.prevVal=val;toast((prof?.name||'Launcher')+' is already Vanilla.');return}
-    const fwNote=fw!=='none'?` Any active ${fw==='vise'?'VISE':'ViceHook'} loader DLLs will be stashed inside the launcher so they can be swapped back later.`:'';
-    if(!confirm(`Switch ${prof?.name||'launcher'} to Vanilla (no mods)?\n\nThis will safely remove ${cnt} tracked hub mod${cnt===1?'':'s'} (your edited config files are stashed automatically).${fwNote}`)){ls.value=prev;return}
-    ls.disabled=true;
+    if(!cnt&&fw==='none'){saveLast('__vanilla__');ls.dataset.prevVal=val;setSt('is-ready','✓ Ready to launch (Vanilla)');toast('Ready to launch (Vanilla).');return}
+    ls.disabled=true;setSt('is-busy','Switching to Vanilla…');
     const ok=await api('mod-loadout-apply',{profile:pid,vanilla:true});
-    if(ok){const r=state.loadoutResult||{};const st=r.frameworkSwap?.stashed?.length?`, stashed ${r.frameworkSwap.stashed.length} loader file(s)`:'';toast(`Switched ${prof?.name||'launcher'} to Vanilla: -${(r.removed||[]).length} mod(s) removed${st}.`)}
-    else ls.value=prev;
+    if(ok){saveLast('__vanilla__');toast('Ready to launch (Vanilla).');}
+    else{ls.value=prev;ls.disabled=false;setSt('is-warn','Could not switch to Vanilla');}
     return;
    }
+   ls.disabled=true;setSt('is-busy','Applying loadout…');
    try{
-    const r=await fetch('/api/mod-loadout-preview?'+new URLSearchParams({id:val,profile:pid}));
-    const d=await r.json();if(!r.ok)throw Error(d.error);
-    const fs=d.frameworkSwap;
-    const fwLine=fs?.willSwap?`\n• Framework swap: ${fs.fromLabel} → ${fs.toLabel} (incompatible DLLs stashed inside launcher${fs.hasStash?', restoring stashed '+fs.toLabel:fs.hasHubLoader?', auto-installing '+fs.toLabel+' from library':', install '+fs.toLabel+' if missing'})`:'';
-    const msg=`Switch ${d.launcher} to "${d.name}"?${fwLine}\n\n• Install (${d.toInstall.length}): ${d.toInstall.map(x=>x.name).join(', ')||'None'}\n• Remove (${d.toRemove.length}): ${d.toRemove.map(x=>x.name).join(', ')||'None'}\n• Keep (${d.kept.length}): ${d.kept.map(x=>x.name).join(', ')||'None'}`+(d.pendingDownload?.length?`\n• Queued from Browse (not downloaded): ${d.pendingDownload.map(x=>x.name).join(', ')}`:'')+(d.missing?.length?`\n• Missing from hub: ${d.missing.map(x=>x.name).join(', ')}`:'')+(d.incompatible?.length?`\n• Incompatible (skipped): ${d.incompatible.map(x=>x.name).join(', ')}`:'');
-    if(!confirm(msg)){ls.value=prev;return}
-    ls.disabled=true;
-    if(await api('mod-loadout-apply',{loadout:val,profile:pid})){
+    const ok=await api('mod-loadout-apply',{loadout:val,profile:pid});
+    if(ok){
+     saveLast(val);
      const res=state.loadoutResult||{};
-     const sw=res.frameworkSwap?` · ${res.frameworkSwap.targetFramework==='vise'?'VISE':'ViceHook'} active`:'';
-     toast(`Switched ${d.launcher} to "${res.name||d.name}": +${(res.installed||[]).length} installed, -${(res.removed||[]).length} removed${sw}.`);
-    }else ls.value=prev;
-   }catch(err){toast(err.message);ls.value=prev}
+     const skipped=res.skipped||[];
+     if(skipped.length){
+      const tip=skipped.map(s=>`${s.name}: ${s.reason}`).join('\n');
+      toast(`${res.name||'Loadout'} loaded (${skipped.length} skipped).`);
+      const el2=document.querySelector(`.home-loadout-status[data-loadout-status="${pid}"]`);
+      if(el2){el2.className='home-loadout-status is-warn';el2.textContent=`⚠ Ready (${skipped.length} skipped)`;el2.title=tip;}
+     }else{
+      toast('All mods loaded successfully — ready to launch.');
+     }
+    }else{ls.value=prev;ls.disabled=false;setSt('is-warn','Could not apply loadout');}
+   }catch(err){toast(err.message);ls.value=prev;ls.disabled=false;setSt('is-warn',err.message||'Could not apply loadout');}
   };
  });
 }

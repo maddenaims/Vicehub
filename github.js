@@ -28,7 +28,7 @@ $('#ghAdd').onclick=async()=>{if(!ghInfo)return;const adding=!ghMod,args={url:gh
  if(adding){args.name=$('#ghName').value.trim();if(ghPresetSource)args.source=ghPresetSource}else args.mod=ghMod.id;
  $('#ghAdd').disabled=true;const ok=await ghPost('mod-github-add',args,`Downloading from ${ghInfo.hostLabel||'GitHub'}…`);$('#ghAdd').disabled=!ghInfo;
  if(!ok){$('#ghError')?.remove();$('#ghResult').insertAdjacentHTML('beforeend',`<div class="notice" id="ghError">${esc($('#toast').textContent)}</div>`)}
- if(ok){ghDialog.close();page='mods';if(adding)librarySelected=state.added||null;render()}};
+ if(ok){ghDialog.close();const cb=adding&&window._onGhAdded;window._onGhAdded=null;if(cb){await cb(state.added);}else{page='mods';if(adding)librarySelected=state.added||null;render()}}};
 
 const ghMods=()=>(state.packages||[]).filter(m=>m.github||m.detectedRepo);
 const checkableMods=()=>(state.packages||[]).filter(m=>m.github||m.detectedRepo||(m.source||'').includes('gta6-mods.fr/')||!m.latest?.checked);

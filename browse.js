@@ -704,42 +704,86 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.masterToggle){
   const url=b.dataset.masterToggle,name=b.dataset.masterName||'Mod',author=b.dataset.masterAuthor||'',version=b.dataset.masterVersion||'',image=b.dataset.masterImage||'';
   const tgtLo=browseTargetObj();
-  if(tgtLo){
-   const nu=normModUrl(url);
-   const already=isUrlInLoadout(tgtLo,url);
-   let nextMods=(tgtLo.mods||[]).map(e=>({mod:e.mod||'',name:e.name||'Mod',url:e.url||'',author:e.author||'',image:e.image||'',mode:e.mode||'mods',prefix:e.prefix||'',pendingDownload:!!e.pendingDownload}));
-   if(already){
-    nextMods=nextMods.filter(e=>normModUrl(e.url)!==nu);
-   }else{
-    nextMods.push({mod:'',name,url,author,image,mode:'mods',prefix:'',pendingDownload:true});
+  const nu=normModUrl(url);
+  const findLibPkg=()=>((state.packages||[]).find(m=>m.kind!=='installer'&&normModUrl(m.source)===nu))||null;
+  const refreshBrowseUi=()=>{if(page==='browse'&&!modDetailOverlay.hidden&&detailPage)renderModPage();if(page==='browse')modFill();if(lbDialog.open)renderLoadoutBuilder();};
+  const addPkgToLo=async(lo,pkg)=>{
+   const nextMods=(lo.mods||[]).map(e=>({mod:e.mod||'',name:e.name||'Mod',url:e.url||'',author:e.author||'',image:e.image||'',mode:e.mode||'mods',prefix:e.prefix||'',pendingDownload:!!e.pendingDownload}));
+   if(nextMods.some(e=>(pkg.id&&e.mod===pkg.id)||normModUrl(e.url)===nu))return true;
+   nextMods.push({mod:pkg.id||'',name:pkg.name||name,url:pkg.source||url,author,image,mode:'mods',prefix:'',pendingDownload:false});
+   return await api('mod-loadout-save',{id:lo.id,profile:lo.profile,name:lo.name,mods:nextMods});
+  };
+  const promptSource=(gitPreset='')=>{
+   let dlg=document.getElementById('browseSourceDialog');
+   if(!dlg){
+    dlg=document.createElement('dialog');dlg.id='browseSourceDialog';dlg.style.width='520px';
+    dlg.innerHTML=`<h2 id="bsTitle"></h2><p id="bsMsg" class="small" style="line-height:1.5;margin:10px 0 18px"></p><div class="actions" style="display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap"><button type="button" id="bsCancel">Cancel</button><button type="button" id="bsZip">Import ZIP</button><button type="button" id="bsGit" class="primary">Link Git / GTAHub (recommended)</button></div>`;
+    document.body.append(dlg);
    }
+   dlg.querySelector('#bsTitle').textContent=`Add "${name}"`;
+   dlg.querySelector('#bsMsg').textContent=`This mod can't be downloaded directly from Browse Mods. Link its Git repository (recommended so ViceHub can check for updates) or import its ZIP file. ViceHub keeps one shared copy in your library that your loadouts pull from.`;
+   dlg.querySelector('#bsCancel').onclick=()=>dlg.close();
+   dlg.querySelector('#bsZip').onclick=()=>{dlg.close();pickZIP(url);};
+   dlg.querySelector('#bsGit').onclick=()=>{
+    dlg.close();
+    if(tgtLo){window._onGhAdded=async newId=>{const pkg=(state.packages||[]).find(m=>m.id===newId)||findLibPkg();if(pkg){await addPkgToLo(tgtLo,pkg);toast(`Added "${pkg.name||name}" to "${tgtLo.name}".`);}refreshBrowseUi();};}
+    ghOpen(null,gitPreset,name,url);
+   };
+   dlg.showModal();
+  };
+  if(tgtLo&&isUrlInLoadout(tgtLo,url)){
+   const nextMods=(tgtLo.mods||[]).filter(e=>normModUrl(e.url)!==nu).map(e=>({mod:e.mod||'',name:e.name||'Mod',url:e.url||'',author:e.author||'',image:e.image||'',mode:e.mode||'mods',prefix:e.prefix||'',pendingDownload:!!e.pendingDownload}));
    if(await api('mod-loadout-save',{id:tgtLo.id,profile:tgtLo.profile,name:tgtLo.name,mods:nextMods})){
-    toast(already?`Removed "${name}" from "${tgtLo.name}".`:`Added "${name}" to "${tgtLo.name}" & Master Mod List.`);
-    if(page==='browse'&&!modDetailOverlay.hidden&&detailPage)renderModPage();
-    if(page==='browse')modFill();
-    if(lbDialog.open)renderLoadoutBuilder();
+    toast(`Removed "${name}" from "${tgtLo.name}".`);
+    refreshBrowseUi();
+   }
+   return;
+  }
+  const existingPkg=findLibPkg();
+  if(existingPkg){
+   if(tgtLo){
+    if(await addPkgToLo(tgtLo,existingPkg)){toast(`Added "${existingPkg.name||name}" to "${tgtLo.name}".`);refreshBrowseUi();}
+    return;
+   }
+   const existing=masterEntryForUrl(url);
+   if(existing){
+    if(existing.loadoutCount&&!existing.staged){toast('This mod is in '+existing.loadoutCount+' loadout(s). Remove it from those loadouts to remove it from the Master Mod List.');return}
+    if(existing.staged&&await api('mod-master-remove',{id:existing.stagedId||'',mod:existing.mod||'',url})){toast('Removed "'+name+'" from Master Mod List.');refreshBrowseUi();}
+   }else if(await api('mod-master-add',{mod:existingPkg.id,url,name:existingPkg.name||name,author,version,image})){
+    toast('Added "'+name+'" to Master Mod List.');refreshBrowseUi();
    }
    return;
   }
   const existing=masterEntryForUrl(url);
-  if(existing){
-   if(existing.loadoutCount&&!existing.staged){toast('This mod is in '+existing.loadoutCount+' loadout(s). Remove it from those loadouts to remove it from the Master Mod List.');return}
-   if(existing.staged){
-    if(await api('mod-master-remove',{id:existing.stagedId||'',mod:existing.mod||'',url})){
-     toast('Removed "'+name+'" from Master Mod List.');
-     if(page==='browse'&&!modDetailOverlay.hidden&&detailPage)renderModPage();
-     if(page==='browse')modFill();
-     if(lbDialog.open)renderLoadoutBuilder();
+  if(!tgtLo&&existing&&existing.staged){
+   if(await api('mod-master-remove',{id:existing.stagedId||'',mod:existing.mod||'',url})){toast('Removed "'+name+'" from Master Mod List.');refreshBrowseUi();}
+   return;
+  }
+  // Not in hub library yet: check if Browse Mods has a direct downloadable ZIP; otherwise prompt for Git link or ZIP.
+  b.disabled=true;
+  let gitPreset='';
+  try{
+   let d=(detailPage&&normModUrl(detailPage.url)===nu)?detailPage:null;
+   if(!d){
+    toast(`Checking download for "${name}"…`);
+    const r=await fetch('/api/mod-detail?'+new URLSearchParams({url}));
+    if(r.ok)d=await r.json();
+   }
+   gitPreset=(d?.github&&d.github[0])||'';
+   const directDl=(d?.downloads||[]).find(x=>x.url&&!x.external&&!x.page&&!x.exe);
+   if(directDl){
+    toast(`Downloading "${name}"…`);
+    if(await api('mod-download',{url:directDl.url,name,source:url})){
+     const pkg=(state.added&&(state.packages||[]).find(m=>m.id===state.added))||findLibPkg();
+     if(tgtLo&&pkg){await addPkgToLo(tgtLo,pkg);toast(`Downloaded "${name}" & added to "${tgtLo.name}".`);}
+     else{toast(`Downloaded "${name}" into your library.`);}
+     refreshBrowseUi();
+     return;
     }
    }
-  }else{
-   if(await api('mod-master-add',{url,name,author,version,image})){
-    toast('Added "'+name+'" to Master Mod List.');
-    if(page==='browse'&&!modDetailOverlay.hidden&&detailPage)renderModPage();
-    if(page==='browse')modFill();
-    if(lbDialog.open)renderLoadoutBuilder();
-   }
-  }
+  }catch(_){}
+  finally{b.disabled=false;}
+  promptSource(gitPreset);
   return;
  }
  if('masterRemoveId' in b.dataset||'masterRemoveUrl' in b.dataset||'masterRemoveMod' in b.dataset){
