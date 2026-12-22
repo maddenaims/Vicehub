@@ -1111,6 +1111,9 @@ async function reviewLoadout(id,profile=''){
    const src=fix.source==='library'?'Use local package':fix.source==='stash'?'Restore saved files':'Download from GitHub · '+fix.source;
    rows.push([fix.name,src+(fix.requiredBy?.length?' · Required by '+fix.requiredBy.map(x=>x.name).join(', '):'')]);
   }
+  if(['vise','vicehook'].includes(plan.frameworkSwap.toFramework)){
+   rows.push(['Automatic updates','ViceHub checks managed dependencies every 6 hours when you apply a loadout. Shared packages update through Mod Library.']);
+  }
   rows.push(['Existing files','Replacements are backed up. Unmanaged mods can remain active.']);
   if(!await modReview(plan.name,'Apply to '+plan.launcher,rows,(libraryCount||plan.fixes.length)?'Install fixes and apply':'Apply loadout'))return false;
   if(!await api('mod-loadout-apply',{profile:plan.profile,loadout:id,vanilla,revision:plan.revision,installFixes:true}))return false;

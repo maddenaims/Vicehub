@@ -84,6 +84,20 @@ class HubTests(unittest.TestCase):
         # Now both launchers match -> no prompt.
         self.assertFalse(hub.session_sync.check(hub, b['id'])['needsPrompt'])
 
+    def test_recycle_failure_preserves_launcher_for_recovery(self):
+        p = self.profile('LarpMoreBetter')
+        folder = Path(p['exe']).parent
+        (folder/'saves'/'slot').write_text('progress')
+        recovered = []
+        with patch.object(hub.session_sync, '_send_to_recycle_bin', side_effect=ValueError('The system call level is not correct')):
+            hub.session_sync.delete_launcher_files(hub,p,recovery_paths=recovered)
+        self.assertEqual(len(recovered),1)
+        self.assertFalse(folder.exists())
+        backup = Path(recovered[0])
+        self.assertEqual(backup.parent,hub.DATA/'removed-launchers')
+        self.assertEqual((backup/'saves'/'slot').read_text(),'progress')
+        self.assertTrue((backup/'mods').is_dir())
+
     def test_reorder_and_safe_delete_launcher_files(self):
         a = self.profile('a'); b = self.profile('b'); c = self.profile('c')
         hub.session_sync.reorder_profiles(hub, [c['id'], a['id'], b['id']])

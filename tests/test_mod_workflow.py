@@ -253,6 +253,51 @@ class Workflow(unittest.TestCase):
             self.apply(None,vanilla=True)
         self.assertEqual((self.mods/'a.ini').read_text(),'keep')
 
+    def test_managed_vicehook_install_and_update(self):
+        import github_mods as gh
+        lid = self.save(self.add('Lua script', {'demo.lua':'print(1)'}))
+        def asset(n, name):
+            return dict(kind='release', id=str(n), tag='v'+str(n), file=name,
+                        prerelease=False, published='2026-01-0'+str(n), notes='')
+        choices = [asset(1,'garage.zip'), asset(1,'ViceHook-1.0-windows-x64.zip')]
+        def download(h, pick):
+            self.assertIn('windows-x64',pick['file'])
+            path = self.mods.parent/'runtime.zip'
+            with zipfile.ZipFile(path,'w') as z:
+                z.writestr('bin/ViceHook.dll',pick['tag'])
+                z.writestr('bin/ViceLua.asi','lua')
+                z.writestr('bin/ViceLuau.asi','luau')
+                z.writestr('vicerpf/tool.exe','ignored')
+            return path
+        with patch.object(gh,'choices',return_value=choices) as search, patch.object(gh,'get',side_effect=download):
+            self.apply(lid,installFixes=True)
+            self.assertEqual((self.mods/'ViceHook.dll').read_text(),'v1')
+            self.assertFalse((self.mods/'vicerpf').exists())
+            self.apply(lid,installFixes=True)
+            self.assertEqual(search.call_count,1)
+            pkg=next(m for m in mm.listing(hub) if m.get('managedDependency'))
+            root,data=mm.package(hub,pkg['id'])
+            data['latest']={}
+            mm.save(root,data)
+            choices.insert(0,asset(2,'ViceHook-2.0-windows-x64.zip'))
+            self.apply(lid,installFixes=True)
+            self.assertEqual((self.mods/'ViceHook.dll').read_text(),'v2')
+            root,data=mm.package(hub,pkg['id'])
+            self.assertEqual(data['github']['tag'],'v2')
+            data['latest']={}
+            mm.save(root,data)
+            search.side_effect=OSError('offline')
+            self.apply(lid,installFixes=True)
+            self.assertEqual((self.mods/'ViceHook.dll').read_text(),'v2')
+
+    def test_runtime_assets_exclude_sdk_and_preview(self):
+        import github_mods as gh
+        sdk=dict(kind='release', prerelease=False, file='VISE-Developer-SDK-1.2-windows-x64.zip')
+        bundle=dict(sdk,file='VISE-Runner-Bundle-1.2-windows-x64.zip')
+        self.assertEqual(gh.runtime_choices('letilav0/VISE',[sdk,dict(bundle,prerelease=True),bundle]),[bundle])
+        with self.assertRaises(ValueError):
+            gh.validate_runtime('vicehook',['garage.asi'])
+
     def test_dependency_download_approved_and_verified(self):
         lid=self.save(self.add('Theme',{'demo.asi':'demo'}))
         def download(h,args):

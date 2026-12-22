@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.2
+
+- Apply a loadout to install missing ViceHook, ViceLua, ViceLuau, VISE and VI Radio dependencies from their official GitHub releases. ViceHub selects the Windows runtime and verifies required files.
+- ViceHub checks managed dependencies for updates when you apply a loadout, normally once every six hours. Update packages shared by multiple launchers in Mod Library.
+- If Windows cannot recycle a launcher folder, ViceHub tries to move it to data/removed-launchers and shows the recovery path. If the move fails, the launcher stays listed.
+
 ## 2.7.1
 
 - Correct the release version mismatch that prevented in-app updates from older versions, including 2.2.0.

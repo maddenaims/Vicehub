@@ -126,8 +126,32 @@ def pattern(name):
     return re.sub(r'v?\d+(?:[._-]\d+)*', '#', name.lower())
 
 
+# Repositories also publish SDKs, examples and development tools.
+_RUNTIME_FILES = {
+    '0x000NULL/vicehook': r'ViceHook-v?[0-9.]+-windows-x64\.zip',
+    'letilav0/VISE': r'VISE-Runner-Bundle-v?[0-9.]+-windows-x64\.zip',
+    'c4k3ss/GTA-VI-Spotify-Radio': r'vi_radio\.zip',
+}
+
+
+def runtime_choices(repo, found):
+    return [c for c in found if c['kind']=='release' and not c['prerelease']
+            and re.fullmatch(_RUNTIME_FILES[repo], c['file'], re.I)]
+
+
+def validate_runtime(key, files):
+    names = {Path(f).name.lower() for f in files}
+    spec = mm.KNOWN_DEPENDENCIES[key]
+    required = {'vicehook.dll','vicelua.asi','viceluau.asi'} if spec['repo']=='0x000NULL/vicehook' else {spec['files'][0]}
+    if not required.issubset(names):
+        raise ValueError('Incomplete runtime archive. Missing ' + ', '.join(sorted(required-names)))
+
+
 def newest(current, found):
     """(choice or None, note). The newest file matching the one already in the hub."""
+    repo = current.get('repo')
+    if repo in _RUNTIME_FILES and re.fullmatch(_RUNTIME_FILES[repo],current.get('file',''),re.I):
+        found = runtime_choices(repo,found)
     pool = [c for c in found if c['kind'] == current['kind'] and (not c['prerelease'] or current.get('prerelease'))]
     if not pool:
         # e.g. the mod was added from source and its author has started publishing releases
@@ -218,12 +242,24 @@ def find_choice(raw, cid=''):
 
 def add(h, args):
     """Add a GitHub or GTAHub file as a new mod, or with `mod` switch an existing mod to it. Returns (messages, mod id)."""
-    repo, pick, latest = find_choice(args.get('url'), args.get('choice') or '')
+    key = args.get('dependency')
+    if key:
+        repo = mm.KNOWN_DEPENDENCIES[key]['repo']
+        candidates = runtime_choices(repo, choices(repo))
+        if not candidates:
+            raise ValueError('No stable Windows runtime ZIP found in '+repo)
+        pick = candidates[0]
+        latest = status(record(repo,pick),candidates)
+    else:
+        repo, pick, latest = find_choice(args.get('url'), args.get('choice') or '')
     host = pick.get('host') or 'github.com'
     latest['via'] = 'github'
     latest['autoUpdate'] = bool(latest['available'])
     path = get(h, pick)
     try:
+        if key:
+            with zipfile.ZipFile(path) as archive:
+                validate_runtime(key,archive.namelist())
         with h.LOCK:
             if args.get('mod'):
                 if _is_exe_choice(pick):
@@ -239,6 +275,7 @@ def add(h, args):
                 data = mm.import_zip(h, path, args.get('name') or repo.split('/')[1], source)
                 msg = 'Added ' + data['name'] + ' ' + pick['tag'] + '. Choose a launcher to install it.'
             root, data = mm.package(h, data['id'])
+            if key: data['managedDependency'] = key
             data.update(github=record(repo, pick, host), latest=latest); mm.save(root, data); h.persist()
             if not _is_exe_choice(pick):
                 try:
@@ -471,6 +508,38 @@ def check_all(h, only=None):
     return picks
 
 
+def refresh_dependencies(h, profile, framework, needed):
+    # Only manage packages ViceHub fetched itself. Never rewrite another launcher
+    # or a stashed loader as a side effect of applying this loadout.
+    for pkg in mm.listing(h):
+        key = pkg.get('managedDependency')
+        if not key or key not in mm.KNOWN_DEPENDENCIES:
+            continue
+        if not any(mm.provides(pkg,k) for k in needed):
+            continue
+        if not any(i['profile']==profile for i in pkg['installations']):
+            continue
+        if pkg['compatibility'].get('isLoader') and pkg['compatibility']['loaderFramework']!=framework:
+            continue
+        gh = pkg.get('github') or {}
+        if gh.get('repo') != mm.KNOWN_DEPENDENCIES[key]['repo'] or gh.get('host','github.com')!='github.com':
+            continue
+        latest = pkg.get('latest') or {}
+        checked = _iso_dt(latest.get('checked'))
+        if checked and checked.tzinfo and not latest.get('available') and time.time()-checked.timestamp()<21600:
+            continue
+        try:
+            if len(pkg['installations'])>1:
+                if check(h,pkg['id']):
+                    h.event(pkg['name']+' is shared. Update all copies together in Mod Library.')
+                continue
+            if h.save_manager.running_game().get('running'):
+                return
+            update(h,{'mod':pkg['id'],'runtimeOnly':True})
+        except (OSError,ValueError,zipfile.BadZipFile) as exc:
+            h.event('Kept installed '+pkg['name']+'. Update failed: '+str(exc))
+
+
 def update(h, args):
     """Update one mod, or every mod with a newer release. One failure does not stop the others."""
     picks = check(h, args.get('mod'))
@@ -481,6 +550,8 @@ def update(h, args):
             with h.LOCK: _, data = mm.package(h, pid)
             gh_host = (data.get('github') or {}).get('host') or 'github.com'
             path = get(h, pick)
+            if args.get('runtimeOnly') and h.save_manager.running_game().get('running'):
+                raise ValueError('Game started during download.')
             done_latest = status(record(data['github']['repo'], pick, gh_host), [pick])
             with h.LOCK:
                 if _is_exe_choice(pick):
@@ -642,6 +713,11 @@ def apply(h, pid, zip_path, repo, pick, latest, site=None, label='', host='githu
     journal, recoveries, kept = [], [], 0
     try:
         new = dict(data, **mm.unpack(zip_path, staged))
+        key = data.get('managedDependency')
+        if key:
+            if repo != mm.KNOWN_DEPENDENCIES[key]['repo'] or host!='github.com' or not pick or not runtime_choices(repo,[pick]):
+                raise ValueError('Choose the official stable runtime ZIP for this dependency.')
+            validate_runtime(key,new['files'])
         jobs = []
         for ins in data['installations']:
             try:

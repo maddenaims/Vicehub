@@ -639,14 +639,19 @@ class Handler(BaseHTTPRequestHandler):
                             import_settings=bool(args.get('importSettings')),
                             import_mods=bool(args.get('importMods')),
                         )
+                    recovery_paths=[]
                     delete_files=bool(args.get('deleteFiles'))
                     if delete_files:
-                        session_sync.delete_launcher_files(hub, p)
+                        session_sync.delete_launcher_files(hub, p, recovery_paths=recovery_paths)
                     session_sync.detach_mod_installations(hub, p['id'])
                     state['profiles'].remove(p)
                     if state.get('lastLaunchedId') == p['id']:
                         state['lastLaunchedId'] = ''
                         state['lastLaunchedAt'] = ''
+                    if recovery_paths:
+                        persist()
+                        self.respond(dict(view(),recoveryPaths=recovery_paths))
+                        return
                     event(('Deleted ' + p['name'] + ' and moved its files to Recycle Bin') if delete_files else ('Removed ' + p['name'] + ' from the hub; its files were not changed'))
                 elif action=='launch':
                     if not p: raise ValueError('Launcher not found.')

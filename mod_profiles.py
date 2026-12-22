@@ -1234,6 +1234,10 @@ def apply_loadout(h, args):
             if missing:
                 raise ValueError(pkg['name']+' still needs '+', '.join(d['name'] for d in missing)+'. Check the dependency ZIP layout.')
         h.event(f"Applied {data['name']} on {p['name']}")
+    if args.get('installFixes') and target in ('vise','vicehook'):
+        import github_mods
+        needed = {target, *_requirements(h,want,pkgs,target)}
+        github_mods.refresh_dependencies(h,pid,target,needed)
     return dict(id=data['id'],name=data['name'],profile=pid,launcher=p['name'],installed=installed,
                 removed=removed,kept=kept,skipped=[],frameworkSwap=swap)
 

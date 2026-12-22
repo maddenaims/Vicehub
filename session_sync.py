@@ -477,7 +477,29 @@ def _send_to_recycle_bin(folder):
         raise ValueError(f'Could not move {folder.name} to Recycle Bin: {err or "access denied (close the game first)."}')
 
 
-def delete_launcher_files(hub, profile, use_recycle_bin=True):
+def _recycle_or_archive(hub, target):
+    try:
+        _send_to_recycle_bin(target)
+    except (ValueError, OSError) as exc:
+        if not target.exists():
+            return
+        # Keep the directory intact. A rename cannot silently copy across volumes
+        # or permanently erase files when the Windows shell is unavailable.
+        recovery = hub.DATA / 'removed-launchers'
+        try:
+            recovery.mkdir(exist_ok=True)
+            if recovery.is_symlink() or recovery.is_junction() or target.is_symlink() or target.is_junction():
+                raise ValueError('Cannot move a linked folder into recovery.')
+            dest = recovery / (target.name + '-' + time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:8])
+            target.rename(dest)
+        except OSError as error:
+            raise ValueError(f'Windows could not recycle or move {target}. Close the game and launcher, then retry. {error}') from exc
+        return str(dest)
+    if target.exists():
+        raise ValueError(f'Windows did not remove {target}. Close the game and launcher, then retry.')
+
+
+def delete_launcher_files(hub, profile, use_recycle_bin=True, recovery_paths=None):
     """Safely delete a launcher's local folder (and separate saves/mods folders if dedicated)."""
     other_profiles = [p for p in (hub.state.get('profiles') or []) if p.get('id') != profile.get('id')]
     candidates = []
@@ -492,6 +514,8 @@ def delete_launcher_files(hub, profile, use_recycle_bin=True):
     unique = []
     for c in candidates:
         try:
+            if c.is_symlink() or c.is_junction():
+                raise ValueError(f'Cannot delete a linked launcher folder: {c}')
             r = c.resolve()
         except OSError:
             continue
@@ -505,7 +529,11 @@ def delete_launcher_files(hub, profile, use_recycle_bin=True):
         if not _is_safe_delete_target(hub, target, other_profiles):
             continue
         if os.name == 'nt' and use_recycle_bin:
-            _send_to_recycle_bin(target)
+            archived = _recycle_or_archive(hub, target)
+            if archived:
+                hub.event('Recycle Bin unavailable. Kept launcher files in ' + archived)
+                if recovery_paths is not None:
+                    recovery_paths.append(archived)
         else:
             shutil.rmtree(target)
         deleted.append(str(target))

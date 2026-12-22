@@ -115,7 +115,7 @@ KNOWN_DEPENDENCIES={
     'vise':dict(id='vise',name='VISE (VI Script Extender)',kind='framework',repo='letilav0/VISE',files=('vise_core.dll','vise.ini'),installMode='root',description='VI Script Extender with built-in ViceHook bridge'),
     'viceluau':dict(id='viceluau',name='ViceLuau',kind='addon',repo='0x000NULL/vicehook',files=('viceluau.asi',),installMode='mods',description='Luau script runtime for ViceHook'),
     'vicelua':dict(id='vicelua',name='ViceLua',kind='addon',repo='0x000NULL/vicehook',files=('vicelua.asi',),installMode='mods',description='Lua 5.4 script runtime for ViceHook'),
-    'vi_radio':dict(id='vi_radio',name='VI Radio (vi_radio)',kind='framework',repo='c4k3ss/vi_radio',files=('vi_radio.asi','viradio.asi','vi_radio.dll'),installMode='mods',description='Custom in-game radio station framework'),
+    'vi_radio':dict(id='vi_radio',name='VI Radio (vi_radio)',kind='framework',repo='c4k3ss/GTA-VI-Spotify-Radio',files=('vi_radio.asi','viradio.asi','vi_radio.dll'),installMode='mods',description='Custom in-game radio station framework'),
 }
 
 def _find_file_ci(folder,filename):
@@ -540,7 +540,7 @@ def fetch_dependency(h,key,required_by=None):
     spec=KNOWN_DEPENDENCIES[key]
     try:
         if not spec.get('repo'): raise ValueError('No repository configured.')
-        _,mid=github_mods.add(h,dict(url=spec['repo'],name=spec['name']))
+        _,mid=github_mods.add(h,dict(url=spec['repo'],name=spec['name'],dependency=key))
         pkg=package(h,mid)[1]
         if not provides(pkg,key):
             raise ValueError('Release does not contain '+spec['files'][0]+'. Choose another release or import the ZIP.')
@@ -1110,7 +1110,7 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
         for rel in raw_files:
             if Path(rel).name.lower()=='vicehook.dll' and '/' in rel:
                 wrapper=rel.rsplit('/',1)[0]
-                if all(r.startswith(wrapper+'/') for r in raw_files): prefix=wrapper
+                if wrapper.lower()=='bin' or all(r.startswith(wrapper+'/') for r in raw_files): prefix=wrapper
                 break
     if not prefix and mode=='mods' and not comp.get('isLoader'):
         prefix=automatic_prefix(raw_files)
