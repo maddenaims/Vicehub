@@ -43,6 +43,7 @@ internal class HubWindow:Form {
     Process worker;
     CaptureOverlay overlay;
     LaunchSplashForm launchSplash;
+    NotifyIcon tray;
     string hubUrl="";
     bool closing=false;
     // Hub settings: title bar and border follow the hub theme (Windows 11; Windows 10 gets dark mode only).
@@ -59,6 +60,37 @@ internal class HubWindow:Form {
     void LoadFrame(){
         try{string f=Path.Combine(home,"data","window-frame.txt");if(!File.Exists(f))return;string[] v=File.ReadAllText(f).Trim().Split(',');
             int[] parsed=new int[]{ParseColor(v[0]),ParseColor(v[1]),ParseColor(v[2]),1};if(parsed[0]>=0&&parsed[1]>=0&&parsed[2]>=0){frame=parsed;BackColor=Color.FromArgb(parsed[0]&0xFF,(parsed[0]>>8)&0xFF,(parsed[0]>>16)&0xFF);}}catch{}
+    }
+    void InitTray(){
+        try{
+            tray=new NotifyIcon();
+            tray.Text="Vicehub";
+            tray.Icon=this.Icon??SystemIcons.Application;
+            ContextMenuStrip menu=new ContextMenuStrip();
+            menu.Items.Add("Show Vicehub",null,delegate{ RestoreFromTray(); });
+            menu.Items.Add("Minimize to Tray",null,delegate{ MinimizeToTray(); });
+            menu.Items.Add(new ToolStripSeparator());
+            menu.Items.Add("Exit Vicehub",null,delegate{ Close(); });
+            tray.ContextMenuStrip=menu;
+            tray.DoubleClick+=delegate{ RestoreFromTray(); };
+            tray.Visible=true;
+        }catch{}
+    }
+    void MinimizeToTray(){
+        try{
+            if(tray!=null)tray.Visible=true;
+            ShowInTaskbar=false;
+            Hide();
+        }catch{}
+    }
+    void RestoreFromTray(){
+        try{
+            ShowInTaskbar=true;
+            if(!Visible)Show();
+            if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+            Activate();
+            BringToFront();
+        }catch{}
     }
     void PickPathDialog(string reqId,string kind,string title,string initial,string filter){
         string chosen="";
@@ -95,6 +127,8 @@ internal class HubWindow:Form {
             object type;if(m==null||!m.TryGetValue("type",out type))return;
             string kind=type as string;
             if(kind=="hub-close"){BeginInvoke(new Action(Close));return;}  // an update is waiting for the app to close
+            if(kind=="hub-minimize-tray"){BeginInvoke(new Action(MinimizeToTray));return;}
+            if(kind=="hub-restore-tray"){BeginInvoke(new Action(RestoreFromTray));return;}
             if(kind=="hub-launch-splash"){
                 object ol,oa,ob,oi;
                 m.TryGetValue("launcher",out ol);m.TryGetValue("accent",out oa);m.TryGetValue("bg",out ob);m.TryGetValue("image",out oi);
@@ -141,12 +175,13 @@ internal class HubWindow:Form {
         Text="Vicehub";BackColor=Color.FromArgb(16,19,24);StartPosition=FormStartPosition.CenterScreen;
         ClientSize=new Size(1440,900);MinimumSize=new Size(880,640);
         if(File.Exists(Path.Combine(home,"Vicehub.ico")))Icon=new Icon(Path.Combine(home,"Vicehub.ico"));
+        InitTray();
         loading.Text="Starting Vicehub…";loading.ForeColor=Color.FromArgb(189,237,148);loading.Font=new Font("Segoe UI",18,FontStyle.Bold);loading.TextAlign=ContentAlignment.MiddleCenter;loading.Dock=DockStyle.Fill;
         view.Dock=DockStyle.Fill;view.DefaultBackgroundColor=BackColor;view.Visible=false;
         view.CreationProperties=new CoreWebView2CreationProperties { UserDataFolder=Path.Combine(home,"data","desktop-webview") };
         Controls.Add(view);Controls.Add(loading);
         Shown+=async delegate { await InitializeHub(); };
-        FormClosed+=delegate { if(launchSplash!=null)try{launchSplash.Close();}catch{} if(overlay!=null)overlay.Stop(); StopWorker(); };
+        FormClosed+=delegate { if(tray!=null){try{tray.Visible=false;tray.Dispose();}catch{} tray=null;} if(launchSplash!=null)try{launchSplash.Close();}catch{} if(overlay!=null)overlay.Stop(); StopWorker(); };
         LoadFrame();view.DefaultBackgroundColor=BackColor;
     }
     async Task InitializeHub() {

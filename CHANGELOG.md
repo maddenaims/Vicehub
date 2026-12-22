@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.3.0
+
+- **Browse Mods Expanding Hovering Detail Panel & Apple-Style Radial Preloader**: Clicking a mod card on **Browse Mods** now overlays a frosted circular 12-spoke Apple-style radial spinner while mod details and the hero image preload, then smoothly expands the clicked card into a centered hovering detail panel over a blurred backdrop (close via outside click, top-right `×`, or `Esc`, with clean in-flight cancellation).
+- **Mod Loadouts (Profiles), File-Level Conflict Inspector & Inline Mod Config Editor**: Save, rename, preview, and switch full mod sets per launcher in one click (automatically stashing and restoring locally edited mod configs), inspect and resolve overlapping mod files with persistent load-order ownership (`mod-load-order.json`), and edit, validate, save, or reset mod `.ini`/`.toml`/`.json`/`.xml`/`.cfg` files directly inside ViceHub.
+- **Diagnostics, Automatic Crash Drawer, Safe Mode & System Doctor**: Automatically inspects crashes (exits under 25s or manual scans of `ViceHook.log`, `VISE.log`, launcher logs, `.dmp` dumps, and Windows Application Error Event Viewer) with one-click diagnostic report copying, adds **Launch in Safe Mode** (temporarily stashing mods and auto-restoring on exit), and introduces a **System Health Check (Doctor)** panel.
+- **Playtime & Session History + CapFrameX Benchmark Compare**: Automatically tracks per-launcher playtime and session history via game exit hooks (displayed on Home cards and Tools & Health) and adds side-by-side CapFrameX benchmark comparison across 2–4 runs with Avg, 1% Low, and 0.1% Low FPS deltas.
+- **Save Vault Version History, Tags, Notes & Pinning**: Keeps a rolling 5-revision history per auto-grabbed save slot (`data/saves/history/`) with one-click revision restore, plus save tagging, notes, pinning, and tag filtering.
+- **Hub Backup & Restore Wizard, `Ctrl+K` Command Palette, Gamepad Navigation & System Tray**: Export and restore full hub `.zip` backups (config, saves, mods, loadouts, presets, and artwork with automatic pre-restore safety snapshots), navigate anywhere via global `Ctrl+K` Command Palette or controller/gamepad input, and minimize to a Windows System Tray icon on launch with automatic restore on game exit.
+
 ## 2.2.2
 
 - **Automatic Cross-Launcher Save Grabbing**: Automatically pulls live save slots from all configured launchers into the ViceHub save vault on startup, when adding or configuring a launcher, after a game closes, and periodically while idle—making every launcher's saves immediately ready to play or import in any other launcher.

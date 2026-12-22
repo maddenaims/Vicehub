@@ -706,11 +706,35 @@ def auto_grab(h, force=False, include_dismissed=False, profiles=None):
                 fingerprint=fp,
             )
             if auto_key in by_auto_key:
-                sid, _ = by_auto_key[auto_key]
+                sid, prev_meta = by_auto_key[auto_key]
+                history = list(prev_meta.get('history') or [])
+                prev_zip = vault / (sid + '.zip')
+                if prev_zip.is_file() and prev_meta.get('fingerprint') != fp:
+                    hdir = vault / 'history' / sid
+                    hdir.mkdir(parents=True, exist_ok=True)
+                    rev_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
+                    shutil.copy2(prev_zip, hdir / (rev_id + '.zip'))
+                    history.insert(0, dict(
+                        id=rev_id,
+                        created=prev_meta.get('created', ''),
+                        mission=prev_meta.get('mission', ''),
+                        completion=prev_meta.get('completion'),
+                        files=prev_meta.get('files', 0),
+                        fingerprint=prev_meta.get('fingerprint', ''),
+                    ))
+                    max_hist = int(cfg.get('maxHistory', 5) or 5)
+                    for old in history[max_hist:]:
+                        (hdir / (old['id'] + '.zip')).unlink(missing_ok=True)
+                    history = history[:max_hist]
                 part = vault / (sid + '.zip.part')
                 part.write_bytes(data)
                 part.replace(vault / (sid + '.zip'))
                 full_meta = dict(id=sid, created=time.strftime('%Y-%m-%d %H:%M:%S'), **meta)
+                if history:
+                    full_meta['history'] = history
+                for keep_key in ('notes', 'tags', 'pinned'):
+                    if keep_key in prev_meta:
+                        full_meta[keep_key] = prev_meta[keep_key]
                 mpath = vault / (sid + '.json')
                 mtmp = mpath.with_suffix('.json.tmp')
                 mtmp.write_text(json.dumps(full_meta), encoding='utf-8')
@@ -738,7 +762,99 @@ def auto_grab(h, force=False, include_dismissed=False, profiles=None):
     return {'grabbed': grabbed, 'updated': updated, 'total': grabbed + updated, 'enabled': bool(cfg.get('enabled', True)), 'lastRun': cfg['lastRun']}
 
 
+def update_meta(h, args):
+    """Update notes, tags, and pinned state on a vault save."""
+    sid = str(args.get('save') or '').strip()
+    mpath = _vault_meta_path(h, sid)
+    meta = json.loads(mpath.read_text(encoding='utf-8'))
+    if 'notes' in args:
+        meta['notes'] = str(args.get('notes') or '').strip()[:500]
+    if 'tags' in args:
+        raw_tags = args.get('tags') or []
+        if isinstance(raw_tags, str):
+            raw_tags = [t.strip() for t in raw_tags.split(',')]
+        clean = []
+        seen = set()
+        for t in raw_tags:
+            s = str(t or '').strip()[:24]
+            if s and s.lower() not in seen:
+                seen.add(s.lower())
+                clean.append(s)
+        meta['tags'] = clean[:8]
+    if 'pinned' in args:
+        meta['pinned'] = bool(args.get('pinned'))
+    mtmp = mpath.with_suffix('.json.tmp')
+    mtmp.write_text(json.dumps(meta), encoding='utf-8')
+    mtmp.replace(mpath)
+    h.event('Updated save details: ' + meta.get('name', sid))
+    return meta
+
+
+def restore_revision(h, args):
+    """Roll back a vault save to one of its archived auto-grab history revisions."""
+    sid = str(args.get('save') or '').strip()
+    rev_id = str(args.get('revision') or '').strip()
+    if not re.fullmatch(r'[A-Za-z0-9_-]{6,40}', rev_id):
+        raise ValueError('Invalid revision ID.')
+    mpath = _vault_meta_path(h, sid)
+    meta = json.loads(mpath.read_text(encoding='utf-8'))
+    history = list(meta.get('history') or [])
+    rev = next((r for r in history if r.get('id') == rev_id), None)
+    if not rev:
+        raise ValueError('Save revision not found.')
+    vault = h.DATA / 'saves'
+    rev_zip = vault / 'history' / sid / (rev_id + '.zip')
+    if not rev_zip.is_file():
+        raise ValueError('Save revision archive is missing.')
+    cur_zip = vault / (sid + '.zip')
+    # Archive current zip before replacing so rollback is itself reversible
+    if cur_zip.is_file():
+        hdir = vault / 'history' / sid
+        hdir.mkdir(parents=True, exist_ok=True)
+        bak_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
+        shutil.copy2(cur_zip, hdir / (bak_id + '.zip'))
+        history.insert(0, dict(
+            id=bak_id,
+            created=meta.get('created', ''),
+            mission=meta.get('mission', ''),
+            completion=meta.get('completion'),
+            files=meta.get('files', 0),
+            fingerprint=meta.get('fingerprint', ''),
+        ))
+    shutil.copy2(rev_zip, cur_zip)
+    meta['created'] = rev.get('created') or time.strftime('%Y-%m-%d %H:%M:%S')
+    if rev.get('mission') is not None:
+        meta['mission'] = rev['mission']
+    if rev.get('completion') is not None:
+        meta['completion'] = rev['completion']
+    if rev.get('files'):
+        meta['files'] = rev['files']
+    if rev.get('fingerprint'):
+        meta['fingerprint'] = rev['fingerprint']
+    meta['history'] = history[:8]
+    mtmp = mpath.with_suffix('.json.tmp')
+    mtmp.write_text(json.dumps(meta), encoding='utf-8')
+    mtmp.replace(mpath)
+    h.event(f"Restored revision {rev_id} for save '{meta.get('name', sid)}'")
+    return meta
+
+
+def _vault_meta_path(h, sid):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{4,80}', sid):
+        raise ValueError('Invalid save ID.')
+    p = (h.DATA / 'saves' / (sid + '.json')).resolve()
+    if not p.is_file() or not p.is_relative_to((h.DATA / 'saves').resolve()):
+        raise ValueError('Save not found in hub vault.')
+    return p
+
+
 _AUTO_GRAB_MONITOR_STARTED = False
+_EXIT_HOOKS = []
+
+
+def register_exit_hook(fn):
+    if fn not in _EXIT_HOOKS:
+        _EXIT_HOOKS.append(fn)
 
 
 def start_auto_grab_monitor(h):
@@ -758,12 +874,17 @@ def start_auto_grab_monitor(h):
         was_running = False
         last_check = time.monotonic()
         while True:
-            time.sleep(15.0)
+            time.sleep(5.0)
             try:
                 is_running = bool(running_game().get('running'))
                 now = time.monotonic()
                 if was_running and not is_running:
-                    time.sleep(3.0)
+                    time.sleep(2.0)
+                    for hook in list(_EXIT_HOOKS):
+                        try:
+                            hook(h)
+                        except Exception:
+                            pass
                     with h.LOCK:
                         auto_grab(h)
                     last_check = time.monotonic()
@@ -787,6 +908,10 @@ def action(h, name, args):
         rename(h, args)
     elif name == 'save-delete':
         delete(h, args)
+    elif name == 'save-meta':
+        return update_meta(h, args)
+    elif name == 'save-restore-revision':
+        return restore_revision(h, args)
     elif name == 'save-auto-grab':
         return auto_grab(h, force=True, include_dismissed=bool(args.get('includeDismissed', True)))
     elif name == 'save-auto-grab-toggle':

@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import sys
 import settings_manager
 import mod_manager
+import mod_profiles
 import github_mods
 import app_update
 import save_manager
@@ -16,6 +17,9 @@ import fastermp
 import launcher_updates
 import launcher_installer
 import session_sync
+import diagnostics
+import playtime
+import backup_manager
 import re
 import tempfile
 from urllib.parse import urlsplit, parse_qs
@@ -230,10 +234,38 @@ def restore(p, sid):
         finally: shutil.rmtree(scratch)
     event('Restored save to ' + p['name']); persist()
 
+def _desktop_prefs():
+    p = DATA / 'desktop-prefs.json'
+    default = {'minimizeToTrayOnLaunch': False, 'restoreOnExit': True, 'gamepadEnabled': True}
+    if not p.is_file(): return default
+    try:
+        d = json.loads(p.read_text(encoding='utf-8'))
+        return {**default, **(d if isinstance(d, dict) else {})}
+    except (OSError, ValueError): return default
+
+def _save_desktop_prefs(args):
+    cur = _desktop_prefs()
+    for k in ('minimizeToTrayOnLaunch', 'restoreOnExit', 'gamepadEnabled'):
+        if k in args: cur[k] = bool(args[k])
+    p = DATA / 'desktop-prefs.json'
+    tmp = p.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(cur, indent=2), encoding='utf-8')
+    tmp.replace(p)
+    return cur
+
+def _on_game_exit(hub):
+    with LOCK:
+        rec = playtime.end_session(hub)
+        diagnostics.restore_safe_mode(hub)
+        if rec and rec.get('durationSec', 999) < 25:
+            diagnostics.inspect_crash(hub, rec['profile'], duration_sec=rec['durationSec'], quick_exit=True, save_report=True)
+        persist()
+
 def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:s['id'],reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),frameworks=mod_manager.frameworks_view(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]),launcherCatalog=launcher_installer.catalog_view(sys.modules[__name__]),gameDir=launcher_installer.get_game_dir(sys.modules[__name__]))
+    hub = sys.modules[__name__]
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),modLoadouts=mod_profiles.loadouts_listing(hub),modConflicts=mod_profiles.scan_conflicts(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -276,6 +308,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/customize.js': return self.respond((HOME/'customize.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/fastermp.js': return self.respond((HOME/'fastermp.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/launcher_updates.js': return self.respond((HOME/'launcher_updates.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/diagnostics.js': return self.respond((HOME/'diagnostics.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/command_palette.js': return self.respond((HOME/'command_palette.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/api/hub-custom': return self.respond(customize.view(sys.modules[__name__]))
             if self.path.startswith('/hub-art/'): return customize.serve_art(self,sys.modules[__name__])
             if self.path=='/api/capture-status': return self.respond(recordings.live_status(sys.modules[__name__]) or {})
@@ -309,8 +343,34 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/mod-downloads': return self.respond(mod_manager.downloads(query['url'][0]))
             if route.path=='/api/mod-plan':
                 with LOCK:
-                    _,_,_,entries,compat_info,skipped=mod_manager.plan_with_compat(sys.modules[__name__],query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0])
+                    _,_,_,entries,compat_info,skipped=mod_manager.plan_with_compat(sys.modules[__name__],query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0],allow_overrides=(query.get('allowOverrides',[''])[0]=='1'))
                     return self.respond({'files':entries,'compatibility':compat_info,'skipped':skipped})
+            if route.path=='/api/mod-loadout-preview':
+                with LOCK: return self.respond(mod_profiles.preview_loadout(sys.modules[__name__],query['id'][0]))
+            if route.path=='/api/mod-conflicts':
+                with LOCK: return self.respond({'conflicts':mod_profiles.scan_conflicts(sys.modules[__name__],query.get('profile',[''])[0])})
+            if route.path=='/api/mod-configs':
+                with LOCK: return self.respond({'configs':mod_profiles.list_mod_configs(sys.modules[__name__],query['mod'][0],query.get('profile',[''])[0])})
+            if route.path=='/api/mod-config-read':
+                with LOCK: return self.respond(mod_profiles.read_mod_config(sys.modules[__name__],query['mod'][0],query['profile'][0],query['relative'][0]))
+            if route.path=='/api/doctor':
+                with LOCK: return self.respond(diagnostics.run_doctor(sys.modules[__name__]))
+            if route.path=='/api/crash-inspect':
+                with LOCK: return self.respond(diagnostics.inspect_crash(sys.modules[__name__],query.get('profile',[''])[0]))
+            if route.path=='/api/benchmarks':
+                return self.respond({'runs':playtime.benchmarks_listing(sys.modules[__name__])})
+            if route.path=='/api/benchmarks-compare':
+                ids=[x for x in query.get('ids',[''])[0].split(',') if x]
+                return self.respond(playtime.compare_benchmarks(sys.modules[__name__],ids))
+            if route.path=='/api/backups':
+                with LOCK: return self.respond(backup_manager.summary(sys.modules[__name__]))
+            if route.path=='/api/desktop-prefs':
+                return self.respond(_desktop_prefs())
+            if self.path.startswith('/api/backup-download/'):
+                fname=Path(self.path.split('/')[-1]).name
+                zp=(DATA/'hub-backups'/fname).resolve()
+                if not zp.is_file() or not zp.is_relative_to((DATA/'hub-backups').resolve()): return self.respond({'error':'Backup not found'},404)
+                return self.respond(zp.read_bytes(),mime='application/zip')
             if self.path=='/api/game-status':
                 return self.respond(save_manager.running_game())
             if self.path=='/api/state':
@@ -449,6 +509,26 @@ class Handler(BaseHTTPRequestHandler):
                 p=next((p for p in state['profiles'] if p['id']==args.get('id')),None)
                 if action=='save-launch':
                     save_manager.prepare_launch(sys.modules[__name__],p,args); action='launch'
+                if action in ('mod-loadout-save','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-conflict-resolve','mod-config-save','mod-config-reset'):
+                    res=mod_profiles.action(sys.modules[__name__],action,args)
+                    persist()
+                    extra={}
+                    if action=='mod-loadout-apply': extra['loadoutResult']=res
+                    elif action in ('mod-config-save','mod-config-reset'): extra['configResult']=res
+                    elif action=='mod-conflict-resolve': extra['conflictResult']=res
+                    self.respond(dict(view(), **extra)); return
+                if action.startswith('diag-'):
+                    res=diagnostics.action(sys.modules[__name__],action,args)
+                    persist(); self.respond(dict(view(), diagResult=res)); return
+                if action.startswith('playtime-'):
+                    res=playtime.action(sys.modules[__name__],action,args)
+                    persist(); self.respond(dict(view(), playtimeResult=res)); return
+                if action.startswith('backup-'):
+                    res=backup_manager.action(sys.modules[__name__],action,args)
+                    persist(); self.respond(dict(view(), backupResult=res, backups=backup_manager.summary(sys.modules[__name__]))); return
+                if action=='desktop-prefs':
+                    prefs=_save_desktop_prefs(args)
+                    self.respond(dict(view(), desktopPrefs=prefs)); return
                 if action.startswith('mod-'):
                     mod_manager.action(sys.modules[__name__],action,args)
                 elif action.startswith('save-'):
@@ -517,11 +597,14 @@ class Handler(BaseHTTPRequestHandler):
                             import_mods=bool(args.get('importMods')),
                             remove_extra_mods=bool(args.get('removeExtraMods')),
                         )
+                    safe_mode=bool(args.get('safeMode'))
+                    if safe_mode: diagnostics.enter_safe_mode(sys.modules[__name__],p['id'])
                     if recordings.settings(sys.modules[__name__]).get('autoStart'): recordings.ensure_apps_async(sys.modules[__name__])
                     if args.get('direct') and save_manager.direct_play(sys.modules[__name__],p): pass
                     elif exe.suffix.lower()=='.exe': subprocess.Popen([str(exe)],cwd=exe.parent)
                     else: os.startfile(str(exe),cwd=str(exe.parent))
-                    session_sync.record_launch(sys.modules[__name__],p); event('Opened '+p['name'])
+                    playtime.start_session(sys.modules[__name__],p,safe_mode=safe_mode)
+                    session_sync.record_launch(sys.modules[__name__],p); event(('Opened '+p['name']+' in Safe Mode (No Mods)') if safe_mode else ('Opened '+p['name']))
                 elif action=='snapshot': snapshot(p,args.get('label',''))
                 elif action=='restore': restore(p,args['snapshot'])
                 elif action=='open-data': os.startfile(str(DATA))
@@ -548,6 +631,7 @@ if __name__=='__main__':
         threading.Thread(target=auto_discover, daemon=True).start()
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     recordings.start_monitor(sys.modules[__name__])
+    save_manager.register_exit_hook(_on_game_exit)
     save_manager.start_auto_grab_monitor(sys.modules[__name__])
     app_update.clean_up(sys.modules[__name__])
     url=f'http://127.0.0.1:{server.server_port}'

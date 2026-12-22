@@ -520,7 +520,7 @@ def exclude_managed(h,profile,entries):
     if 'conflicts' in h.state:
         h.state['conflicts']=[c for c in h.state['conflicts'] if not(c['profile']==profile['id'] and c['file'] in excluded)]
 
-def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=None):
+def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=None,allow_overrides=False):
     """Plan installation with ViceHook/VISE compatibility checks, bundled ViceHook.dll stripping, and VISE routing."""
     root,data=package(h,pid)
     if data.get('kind')=='installer':raise ValueError('This mod is an EXE installer. Use Run installer instead.')
@@ -550,7 +550,13 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
     vise_route=bool(mode=='mods' and compat_info.get('routeMode')=='vise' and launcher_root)
     asi_stems={Path(m.rsplit('/',1)[-1]).stem.lower() for _,m in mapped_pairs if m.lower().endswith('.asi')}
     result=[];seen=set()
-    owned={str(Path(f['target']).resolve()).casefold() for item in listing(h) for ins in item['installations'] if ins['id']!=replacing for f in ins['files']}
+    owned={}
+    for item in listing(h):
+        for ins in item['installations']:
+            if ins['id']==replacing:continue
+            for f in ins['files']:
+                if f.get('overriddenBy'):continue
+                owned[str(Path(f['target']).resolve()).casefold()]=dict(mod=item['id'],name=item['name'])
     for rel,mapped in mapped_pairs:
         dest_base=target;dest_rel=mapped;routed='mods' if mode=='mods' else 'root'
         if vise_route:
@@ -569,34 +575,54 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
         key=str(resolved).casefold()
         if key in seen:raise ValueError('Duplicate destination path.')
         seen.add(key)
-        if key in owned:raise ValueError('Another hub-managed mod already owns '+mapped+'. Remove it first.')
+        conflict_owner=owned.get(key)
+        if conflict_owner and not allow_overrides:
+            raise ValueError('Another hub-managed mod already owns '+mapped+'. Remove it first or allow file overrides.')
         if path.exists() and not path.is_file():raise ValueError('A directory occupies '+mapped)
         # Block replacing the launcher's executable or the hub itself.
         if resolved==Path(p['exe']).resolve() or resolved.is_relative_to(h.HOME):raise ValueError('A package cannot replace a launcher or hub file.')
-        result.append(dict(source=rel,target=str(path),exists=path.exists(),relative=mapped,routed=routed))
+        entry=dict(source=rel,target=str(path),exists=path.exists(),relative=mapped,routed=routed)
+        if conflict_owner:entry['conflictOwner']=conflict_owner
+        result.append(entry)
     if not result:raise ValueError('No files match this ZIP subfolder.' if not skipped else 'Only bundled ViceHook.dll was in this package and it was skipped to protect the launcher.')
     return root,data,p,result,compat_info,skipped
 
-def plan(h,pid,profile,mode='mods',prefix='',files=None,replacing=None):
+def plan(h,pid,profile,mode='mods',prefix='',files=None,replacing=None,allow_overrides=False):
     """files and replacing are for updates: the new version's file list and the installation it takes over."""
-    root,data,p,result,_,_=plan_with_compat(h,pid,profile,mode,prefix,files,replacing)
+    root,data,p,result,_,_=plan_with_compat(h,pid,profile,mode,prefix,files,replacing,allow_overrides=allow_overrides)
     return root,data,p,result
 
 def install(h,args):
-    root,data,p,entries=plan(h,args['mod'],args['profile'],args.get('mode','mods'),args.get('prefix',''))
+    allow_ov=bool(args.get('allowOverrides'))
+    root,data,p,entries=plan(h,args['mod'],args['profile'],args.get('mode','mods'),args.get('prefix',''),allow_overrides=allow_ov)
     if any(i['profile']==p['id'] for i in data['installations']):raise ValueError('Already installed here. Remove it before reinstalling.')
     iid=uuid.uuid4().hex;recovery=root/'recovery'/iid;recovery.mkdir(parents=True)
     done=[]
+    overridden_keys=set()
     try:
         for i,e in enumerate(entries):
             dest=Path(e['target']);old=recovery/str(i)
             if dest.exists():shutil.copy2(dest,old)
             record=dict(target=str(dest),previous=str(old) if old.exists() else None,relative=e['relative'])
+            if e.get('conflictOwner'):
+                overridden_keys.add(str(dest.resolve()).casefold())
             done.append(record)
             h.backup_copy(root/'content'/e['source'],dest)
             record['hash']=h.digest(dest)
         data['installations'].append(dict(id=iid,profile=p['id'],launcher=p['name'],files=done,mode=args.get('mode','mods'),prefix=args.get('prefix','').replace('\\','/').strip('/')))
-        save(root,data);h.event('Installed '+data['name']+' into '+p['name'])
+        save(root,data)
+        if overridden_keys:
+            for item in listing(h):
+                if item['id']==data['id']:continue
+                changed=False
+                for ins in item['installations']:
+                    if ins['profile']!=p['id']:continue
+                    for rec in ins['files']:
+                        if not rec.get('overriddenBy') and str(Path(rec['target']).resolve()).casefold() in overridden_keys:
+                            rec['overriddenBy']=data['id'];changed=True
+                if changed:
+                    oroot,_=package(h,item['id']);save(oroot,item)
+        h.event('Installed '+data['name']+' into '+p['name'])
         exclude_managed(h,p,done)
     except Exception:
         for rec in reversed(done):
@@ -614,19 +640,38 @@ def remove(h,args):
         h.event('Stopped tracking '+data['name']+' in '+ins['launcher']+'; files left untouched')
         return
     for rec in ins['files']:
+        if rec.get('overriddenBy'):continue
         path=Path(rec['target'])
         if any(x.is_symlink() or x.is_junction() for x in [path,*path.parents]):raise ValueError('Destination became a link. Removal stopped.')
         if path.exists() and h.digest(path)!=rec['hash']:raise ValueError('Local edits found in '+rec['relative']+'. Back up or move that file before removing this mod.')
     completed=[]
     rollback=root/'removal-recovery'/uuid.uuid4().hex;rollback.mkdir(parents=True)
+    restored_keys=set()
     try:
         for i,rec in enumerate(ins['files']):
+            if rec.get('overriddenBy'):continue
             path=Path(rec['target']);current=rollback/str(i)
             if path.exists():shutil.copy2(path,current)
             completed.append((path,current))
             if rec['previous']:h.backup_copy(Path(rec['previous']),path)
             else:path.unlink(missing_ok=True)
+            restored_keys.add(str(path.resolve()).casefold())
         data['installations'].remove(ins);save(root,data)
+        # Release any overridden records in other mods that pointed to this removed mod
+        if restored_keys:
+            for item in listing(h):
+                if item['id']==data['id']:continue
+                changed=False
+                for oins in item['installations']:
+                    if oins['profile']!=args['profile']:continue
+                    for orec in oins['files']:
+                        if orec.get('overriddenBy')==data['id'] and str(Path(orec['target']).resolve()).casefold() in restored_keys:
+                            orec.pop('overriddenBy',None)
+                            op=Path(orec['target'])
+                            if op.is_file():orec['hash']=h.digest(op)
+                            changed=True
+                if changed:
+                    oroot,_=package(h,item['id']);save(oroot,item)
         # Suppress shared files removed in this setup so sync cannot reinstall them.
         profile=next((p for p in h.state['profiles'] if p['id']==args['profile']),None)
         if profile:exclude_managed(h,profile,ins['files'])

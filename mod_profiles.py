@@ -1,0 +1,795 @@
+"""Mod loadouts (profiles), file-level conflict inspector/resolution, and inline mod config editor."""
+import json, re, shutil, uuid
+from pathlib import Path
+import mod_manager
+import settings_manager
+
+CONFIG_EXTS = {'.ini', '.toml', '.json', '.xml', '.cfg', '.txt'}
+IGNORED_CONFIG_NAMES = {
+    'readme.txt', 'license.txt', 'licence.txt', 'changelog.txt',
+    'manifest.txt', 'version.txt', 'credits.txt', 'notes.txt',
+    'install.txt', 'instructions.txt', 'origin.txt',
+}
+MAX_CONFIG_BYTES = 512 * 1024
+
+
+def _loadouts_dir(h):
+    d = h.DATA / 'mod-loadouts'
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _saved_configs_dir(h):
+    d = _loadouts_dir(h) / 'saved-configs'
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _load_order_path(h):
+    return h.DATA / 'mod-load-order.json'
+
+
+def _read_load_order(h):
+    p = _load_order_path(h)
+    if not p.is_file():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_load_order(h, data):
+    p = _load_order_path(h)
+    tmp = p.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    tmp.replace(p)
+
+
+def _profile_by_id(h, profile_id):
+    p = next((x for x in h.state.get('profiles', []) if x['id'] == profile_id), None)
+    if not p:
+        raise ValueError('Launcher not found.')
+    return p
+
+
+def _installed_zip_mods_for_profile(h, profile_id):
+    """Return list of (pkg_dict, installation_dict) for non-installer hub mods installed on profile_id."""
+    out = []
+    for pkg in mod_manager.listing(h):
+        if pkg.get('kind') == 'installer':
+            continue
+        ins = next((i for i in pkg.get('installations', []) if i['profile'] == profile_id), None)
+        if ins:
+            out.append((pkg, ins))
+    return out
+
+
+# ------------------------------------------------------------------ Mod Loadouts (Profiles)
+
+def loadouts_listing(h, profile_id=''):
+    folder = _loadouts_dir(h)
+    pkgs = {m['id']: m for m in mod_manager.listing(h)}
+    installed_by_profile = {}
+    for m in pkgs.values():
+        if m.get('kind') == 'installer':
+            continue
+        for ins in m.get('installations', []):
+            installed_by_profile.setdefault(ins['profile'], set()).add(m['id'])
+
+    items = []
+    for f in sorted(folder.glob('*.json'), key=lambda x: x.stat().st_mtime, reverse=True):
+        try:
+            data = json.loads(f.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if profile_id and data.get('profile') != profile_id:
+            continue
+        pid = data.get('profile', '')
+        prof = next((p for p in h.state.get('profiles', []) if p['id'] == pid), None)
+        mods = data.get('mods') or []
+        want_ids = {entry['mod'] for entry in mods}
+        cur_ids = installed_by_profile.get(pid, set())
+        missing = [entry['name'] for entry in mods if entry['mod'] not in pkgs]
+        items.append(dict(
+            id=data['id'],
+            name=data.get('name', 'Loadout'),
+            profile=pid,
+            launcher=prof['name'] if prof else data.get('launcher', 'Unknown launcher'),
+            profileExists=bool(prof),
+            created=data.get('created', ''),
+            updated=data.get('updated', data.get('created', '')),
+            mods=[dict(
+                mod=e['mod'],
+                name=pkgs[e['mod']]['name'] if e['mod'] in pkgs else e.get('name', 'Missing mod'),
+                mode=e.get('mode', 'mods'),
+                prefix=e.get('prefix', ''),
+                missing=e['mod'] not in pkgs,
+            ) for e in mods],
+            count=len(mods),
+            missingCount=len(missing),
+            active=bool(prof) and (cur_ids == want_ids),
+        ))
+    items.sort(key=lambda x: (not x['active'], x['launcher'].lower(), x['name'].lower()))
+    return items
+
+
+def _read_loadout(h, lid):
+    if not re.fullmatch('[a-f0-9]{32}', str(lid or '')):
+        raise ValueError('Invalid loadout ID.')
+    path = _loadouts_dir(h) / f'{lid}.json'
+    if not path.is_file():
+        raise ValueError('Mod loadout not found.')
+    return path, json.loads(path.read_text(encoding='utf-8'))
+
+
+def capture_loadout(h, args):
+    p = _profile_by_id(h, args['profile'])
+    name = str(args.get('name') or '').strip()
+    if not name:
+        raise ValueError('Give the mod loadout a name.')
+    if len(name) > 80:
+        name = name[:80]
+
+    existing_id = str(args.get('id') or '').strip()
+    now = h.time.strftime('%Y-%m-%d %H:%M:%S')
+    if existing_id:
+        path, prev = _read_loadout(h, existing_id)
+        lid = prev['id']
+        created = prev.get('created', now)
+    else:
+        lid = uuid.uuid4().hex
+        path = _loadouts_dir(h) / f'{lid}.json'
+        created = now
+
+    if args.get('empty'):
+        entries = []
+    elif isinstance(args.get('mods'), list):
+        pkgs = {m['id']: m for m in mod_manager.listing(h)}
+        entries = []
+        seen = set()
+        for raw in args['mods']:
+            mid = raw['mod'] if isinstance(raw, dict) else str(raw)
+            if mid in seen or mid not in pkgs:
+                continue
+            pkg = pkgs[mid]
+            if pkg.get('kind') == 'installer':
+                continue
+            seen.add(mid)
+            ins = next((i for i in pkg.get('installations', []) if i['profile'] == p['id']), None)
+            mode = (raw.get('mode') if isinstance(raw, dict) else None) or (ins.get('mode') if ins else 'mods')
+            prefix = (raw.get('prefix') if isinstance(raw, dict) else None) or (ins.get('prefix') if ins else '')
+            entries.append(dict(mod=mid, name=pkg['name'], mode=mode, prefix=prefix))
+    else:
+        entries = []
+        for pkg, ins in sorted(_installed_zip_mods_for_profile(h, p['id']), key=lambda x: x[0]['name'].lower()):
+            entries.append(dict(
+                mod=pkg['id'],
+                name=pkg['name'],
+                mode=ins.get('mode', 'mods'),
+                prefix=ins.get('prefix', ''),
+            ))
+
+    data = dict(
+        id=lid,
+        name=name,
+        profile=p['id'],
+        launcher=p['name'],
+        created=created,
+        updated=now,
+        mods=entries,
+    )
+    tmp = path.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    tmp.replace(path)
+    h.event(f"Saved mod loadout '{name}' for {p['name']} ({len(entries)} mod{'s' if len(entries) != 1 else ''})")
+    return data
+
+
+def rename_loadout(h, args):
+    path, data = _read_loadout(h, args['loadout'])
+    name = str(args.get('name') or '').strip()
+    if not name:
+        raise ValueError('Give the mod loadout a name.')
+    data['name'] = name[:80]
+    data['updated'] = h.time.strftime('%Y-%m-%d %H:%M:%S')
+    tmp = path.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(data, indent=2), encoding='utf-8')
+    tmp.replace(path)
+    h.event(f"Renamed mod loadout to '{data['name']}'")
+    return data
+
+
+def delete_loadout(h, args):
+    path, data = _read_loadout(h, args['loadout'])
+    path.unlink(missing_ok=True)
+    h.event(f"Deleted mod loadout '{data.get('name', 'Loadout')}'")
+
+
+def preview_loadout(h, lid):
+    _, data = _read_loadout(h, lid)
+    p = _profile_by_id(h, data['profile'])
+    pkgs = {m['id']: m for m in mod_manager.listing(h)}
+    cur = {pkg['id']: pkg for pkg, _ in _installed_zip_mods_for_profile(h, p['id'])}
+    want = data.get('mods') or []
+    want_ids = {e['mod'] for e in want}
+
+    to_remove = [dict(mod=mid, name=pkg['name']) for mid, pkg in cur.items() if mid not in want_ids]
+    to_install = []
+    kept = []
+    missing = []
+    incompatible = []
+    for e in want:
+        mid = e['mod']
+        if mid not in pkgs:
+            missing.append(dict(mod=mid, name=e.get('name', 'Missing mod')))
+            continue
+        pkg = pkgs[mid]
+        if mid in cur:
+            kept.append(dict(mod=mid, name=pkg['name']))
+        else:
+            chk = mod_manager.check_compatibility(pkg, p)
+            if not chk['compatible']:
+                incompatible.append(dict(mod=mid, name=pkg['name'], reason=chk['reason']))
+            else:
+                to_install.append(dict(mod=mid, name=pkg['name']))
+    return dict(
+        id=data['id'],
+        name=data['name'],
+        profile=p['id'],
+        launcher=p['name'],
+        toInstall=to_install,
+        toRemove=to_remove,
+        kept=kept,
+        missing=missing,
+        incompatible=incompatible,
+    )
+
+
+def _stash_edited_files_before_remove(h, profile_id, pkg_root, pkg_data, ins):
+    """Back up any locally edited files (especially configs) so loadout switching never fails or loses user tweaks."""
+    changed = False
+    stash_base = _saved_configs_dir(h) / profile_id / pkg_data['id']
+    for rec in ins.get('files', []):
+        if rec.get('overriddenBy'):
+            continue
+        path = Path(rec['target'])
+        if not path.is_file() or path.is_symlink():
+            continue
+        cur_hash = h.digest(path)
+        if cur_hash != rec.get('hash'):
+            # Save the user's edited version so restoring this mod via a loadout brings their tweaks back.
+            dest = stash_base / mod_manager.safe_name(rec['relative'])
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(path, dest)
+            rec['hash'] = cur_hash
+            changed = True
+    if changed:
+        mod_manager.save(pkg_root, pkg_data)
+
+
+def _restore_stashed_configs(h, profile_id, pkg_id):
+    """After a loadout re-installs a mod, restore any stashed user config edits and update tracked hashes."""
+    stash_base = _saved_configs_dir(h) / profile_id / pkg_id
+    if not stash_base.is_dir():
+        return
+    root, data = mod_manager.package(h, pkg_id)
+    ins = next((i for i in data.get('installations', []) if i['profile'] == profile_id), None)
+    if not ins:
+        return
+    updated = False
+    for rec in ins.get('files', []):
+        if rec.get('overriddenBy'):
+            continue
+        stashed = stash_base / mod_manager.safe_name(rec['relative'])
+        if stashed.is_file():
+            target = Path(rec['target'])
+            if target.is_file() and not target.is_symlink():
+                h.backup_copy(stashed, target)
+                rec['hash'] = h.digest(target)
+                updated = True
+    if updated:
+        mod_manager.save(root, data)
+
+
+def apply_loadout(h, args):
+    _, data = _read_loadout(h, args['loadout'])
+    p = _profile_by_id(h, data['profile'])
+    if hasattr(h, 'save_manager'):
+        rg = h.save_manager.running_game()
+        if isinstance(rg, dict) and rg.get('running'):
+            raise ValueError('Close the running game before switching mod loadouts.')
+
+    pkgs = {m['id']: m for m in mod_manager.listing(h)}
+    cur_list = _installed_zip_mods_for_profile(h, p['id'])
+    cur_ids = {pkg['id'] for pkg, _ in cur_list}
+    want = data.get('mods') or []
+    want_ids = {e['mod'] for e in want}
+
+    removed = []
+    installed = []
+    kept = []
+    skipped = []
+
+    # 1. Remove mods not in the target loadout (stashing any user config edits first).
+    for pkg, ins in cur_list:
+        if pkg['id'] in want_ids:
+            kept.append(pkg['name'])
+            continue
+        root, fresh = mod_manager.package(h, pkg['id'])
+        fresh_ins = next((i for i in fresh.get('installations', []) if i['profile'] == p['id']), None)
+        if fresh_ins:
+            _stash_edited_files_before_remove(h, p['id'], root, fresh, fresh_ins)
+            mod_manager.remove(h, {'mod': pkg['id'], 'profile': p['id']})
+            removed.append(pkg['name'])
+
+    # 2. Install mods in the target loadout that aren't currently installed.
+    for entry in want:
+        mid = entry['mod']
+        if mid in cur_ids:
+            continue
+        if mid not in pkgs:
+            skipped.append(dict(name=entry.get('name', 'Missing mod'), reason='Package was deleted from hub'))
+            continue
+        pkg = pkgs[mid]
+        chk = mod_manager.check_compatibility(pkg, p)
+        if not chk['compatible']:
+            skipped.append(dict(name=pkg['name'], reason=chk['reason']))
+            continue
+        try:
+            mod_manager.install(h, {
+                'mod': mid,
+                'profile': p['id'],
+                'mode': entry.get('mode', 'mods'),
+                'prefix': entry.get('prefix', ''),
+                'allowOverrides': True,
+            })
+            _restore_stashed_configs(h, p['id'], mid)
+            installed.append(pkg['name'])
+        except Exception as exc:
+            skipped.append(dict(name=pkg['name'], reason=str(exc)))
+
+    h.event(f"Applied mod loadout '{data['name']}' on {p['name']} (+{len(installed)} installed, -{len(removed)} removed, {len(kept)} kept)")
+    return dict(
+        id=data['id'],
+        name=data['name'],
+        profile=p['id'],
+        launcher=p['name'],
+        installed=installed,
+        removed=removed,
+        kept=kept,
+        skipped=skipped,
+    )
+
+
+# ------------------------------------------------------------------ File-Level Conflict Inspector
+
+def _simulate_package_targets(h, pkg, profile):
+    """Return list of (normalized_target_key, target_str, display_rel) for a ZIP package on profile."""
+    if pkg.get('kind') == 'installer':
+        return []
+    ins = next((i for i in pkg.get('installations', []) if i['profile'] == profile['id']), None)
+    if ins:
+        out = []
+        for rec in ins.get('files', []):
+            t = Path(rec['target'])
+            key = str(t.resolve()).casefold()
+            out.append((key, str(t), rec.get('relative') or t.name, not bool(rec.get('overriddenBy'))))
+        return out
+
+    # Not installed: simulate default mods-folder routing without raising on ownership
+    if not profile.get('mods'):
+        return []
+    mods_dir = Path(profile['mods'])
+    if not mods_dir.is_dir():
+        return []
+    chk = mod_manager.check_compatibility(pkg, profile)
+    if not chk['compatible']:
+        return []
+    launcher_root = Path(profile['exe']).parent if profile.get('exe') else None
+    vise_route = bool(chk.get('routeMode') == 'vise' and launcher_root)
+    raw_files = list(pkg.get('files') or [])
+    mapped_pairs = []
+    for rel in raw_files:
+        base = rel.rsplit('/', 1)[-1].lower()
+        if chk.get('stripViceHook') and base == 'vicehook.dll':
+            continue
+        mapped_pairs.append((rel, rel))
+    asi_stems = {Path(m.rsplit('/', 1)[-1]).stem.lower() for _, m in mapped_pairs if m.lower().endswith('.asi')}
+    out = []
+    for _, mapped in mapped_pairs:
+        dest_base = mods_dir
+        dest_rel = mapped
+        if vise_route:
+            low = mapped.lower()
+            parts = low.split('/')
+            if low.endswith('.asi') or (len(parts) > 1 and parts[0] in asi_stems):
+                dest_base = launcher_root / 'plugins'
+            elif low.endswith(('.luau', '.vmod')):
+                dest_base = launcher_root / 'scripts'
+                if parts[0] == 'scripts' and len(parts) > 1:
+                    dest_rel = '/'.join(mapped.split('/')[1:])
+            elif parts[0] == 'scripts' and len(parts) > 1:
+                dest_base = launcher_root / 'scripts'
+                dest_rel = '/'.join(mapped.split('/')[1:])
+        try:
+            path = dest_base / dest_rel
+            key = str(path.resolve()).casefold()
+            out.append((key, str(path), mapped, False))
+        except OSError:
+            continue
+    return out
+
+
+def scan_conflicts(h, profile_id=''):
+    """Find file-level overlaps across hub-managed mods per launcher."""
+    pkgs = mod_manager.listing(h)
+    load_orders = _read_load_order(h)
+    profiles = [p for p in h.state.get('profiles', []) if not profile_id or p['id'] == profile_id]
+    conflicts = []
+
+    for prof in profiles:
+        pid = prof['id']
+        order = load_orders.get(pid, [])
+        # key -> {target, relative, claimants: [...]}
+        by_path = {}
+        for pkg in pkgs:
+            ins = next((i for i in pkg.get('installations', []) if i['profile'] == pid), None)
+            installed = bool(ins)
+            for key, target_str, rel, owns_disk in _simulate_package_targets(h, pkg, prof):
+                entry = by_path.setdefault(key, dict(target=target_str, relative=rel, claimants=[]))
+                prio = order.index(pkg['id']) if pkg['id'] in order else 9999
+                entry['claimants'].append(dict(
+                    mod=pkg['id'],
+                    name=pkg['name'],
+                    installed=installed,
+                    isOwner=bool(installed and owns_disk),
+                    priority=prio,
+                ))
+
+        for key, entry in by_path.items():
+            if len(entry['claimants']) < 2:
+                continue
+            claimants = entry['claimants']
+            installed_count = sum(1 for c in claimants if c['installed'])
+            # Sort: current disk owner first, then installed, then load order priority, then name
+            claimants.sort(key=lambda c: (not c['isOwner'], not c['installed'], c['priority'], c['name'].lower()))
+            owner = next((dict(mod=c['mod'], name=c['name']) for c in claimants if c['isOwner']), None)
+            conflicts.append(dict(
+                id=h.hashlib.sha256((pid + ':' + key).encode('utf-8')).hexdigest()[:16],
+                profile=pid,
+                launcher=prof['name'],
+                relative=entry['relative'],
+                target=entry['target'],
+                owner=owner,
+                installedCount=installed_count,
+                severity='active' if installed_count >= 2 else ('warning' if installed_count == 1 else 'potential'),
+                claimants=claimants,
+            ))
+
+    severity_rank = {'active': 0, 'warning': 1, 'potential': 2}
+    conflicts.sort(key=lambda c: (severity_rank.get(c['severity'], 3), c['launcher'].lower(), c['relative'].lower()))
+    return conflicts
+
+
+def resolve_conflict(h, args):
+    """Give a chosen installed mod ownership of a contested file and write its copy to disk."""
+    p = _profile_by_id(h, args['profile'])
+    target_raw = str(args.get('target') or '').strip()
+    winner_id = str(args.get('winner') or '').strip()
+    if not target_raw or not winner_id:
+        raise ValueError('Choose a conflicting file and a winning mod.')
+    target_key = str(Path(target_raw).resolve()).casefold()
+
+    win_root, win_data = mod_manager.package(h, winner_id)
+    win_ins = next((i for i in win_data.get('installations', []) if i['profile'] == p['id']), None)
+    if not win_ins:
+        raise ValueError(f"{win_data['name']} is not installed in {p['name']} yet. Install it first to make it the owner.")
+
+    win_rec = next((r for r in win_ins.get('files', []) if str(Path(r['target']).resolve()).casefold() == target_key), None)
+    if not win_rec:
+        raise ValueError(f"{win_data['name']} does not contain that file.")
+
+    # Locate the winner's original file inside its retained package content/
+    prefix = (win_ins.get('prefix') or '').strip('/')
+    src_rel = (prefix + '/' + win_rec['relative']) if prefix else win_rec['relative']
+    src_file = win_root / 'content' / mod_manager.safe_name(src_rel)
+    if not src_file.is_file():
+        # Fallback: match by relative suffix in package files
+        match = next((f for f in win_data.get('files', []) if f.lower() == win_rec['relative'].lower() or f.lower().endswith('/' + win_rec['relative'].lower())), None)
+        if not match:
+            raise ValueError('Original file is missing from the hub package.')
+        src_file = win_root / 'content' / mod_manager.safe_name(match)
+
+    dest = Path(win_rec['target'])
+    h.backup_copy(src_file, dest)
+    win_rec['hash'] = h.digest(dest)
+    win_rec.pop('overriddenBy', None)
+    mod_manager.save(win_root, win_data)
+
+    # Mark any other installed mod claiming this same path as overridden by winner_id
+    for pkg in mod_manager.listing(h):
+        if pkg['id'] == winner_id:
+            continue
+        ins = next((i for i in pkg.get('installations', []) if i['profile'] == p['id']), None)
+        if not ins:
+            continue
+        changed = False
+        for rec in ins.get('files', []):
+            if str(Path(rec['target']).resolve()).casefold() == target_key:
+                rec['overriddenBy'] = winner_id
+                changed = True
+        if changed:
+            proot, _ = mod_manager.package(h, pkg['id'])
+            mod_manager.save(proot, pkg)
+
+    # Record load-order preference (put winner at the top of this launcher's priority list)
+    orders = _read_load_order(h)
+    cur_order = [m for m in orders.get(p['id'], []) if m != winner_id]
+    cur_order.insert(0, winner_id)
+    orders[p['id']] = cur_order
+    _write_load_order(h, orders)
+
+    h.event(f"Resolved file conflict for {win_rec['relative']} in {p['name']} → {win_data['name']} now owns it")
+    return dict(profile=p['id'], target=str(dest), winner=winner_id, winnerName=win_data['name'])
+
+
+# ------------------------------------------------------------------ Inline Mod Config Editor
+
+def _is_config_file(path):
+    p = Path(path)
+    if p.suffix.lower() not in CONFIG_EXTS:
+        return False
+    if p.name.lower() in IGNORED_CONFIG_NAMES:
+        return False
+    return True
+
+
+def _find_package_default(pkg_root, pkg_data, ins, relative):
+    """Return Path to pristine default config inside package content/, or None."""
+    content = pkg_root / 'content'
+    if not content.is_dir():
+        return None
+    prefix = (ins.get('prefix') or '').strip('/')
+    candidates = []
+    if prefix:
+        candidates.append(prefix + '/' + relative)
+    candidates.append(relative)
+    for rel in candidates:
+        try:
+            cand = content / mod_manager.safe_name(rel)
+            if cand.is_file():
+                return cand
+        except ValueError:
+            pass
+    low = relative.replace('\\', '/').lower()
+    for f in pkg_data.get('files', []):
+        fl = f.replace('\\', '/').lower()
+        if fl == low or fl.endswith('/' + low):
+            cand = content / mod_manager.safe_name(f)
+            if cand.is_file():
+                return cand
+    return None
+
+
+def _mod_config_entries(h, mod_id, profile_id=''):
+    """Collect all editable config files for a mod across its installations (tracked + runtime-generated companion configs)."""
+    root, data = mod_manager.package(h, mod_id)
+    results = []
+    seen = set()
+
+    for ins in data.get('installations', []):
+        pid = ins['profile']
+        if profile_id and pid != profile_id:
+            continue
+        prof = next((p for p in h.state.get('profiles', []) if p['id'] == pid), None)
+        if not prof:
+            continue
+
+        # 1. Tracked config files
+        companion_dirs = set()
+        asi_stems = set()
+        for rec in ins.get('files', []):
+            if rec.get('overriddenBy'):
+                continue
+            fp = Path(rec['target'])
+            if fp.suffix.lower() in ('.asi', '.dll'):
+                asi_stems.add((fp.parent, fp.stem))
+            if fp.parent != Path(prof.get('mods') or ''):
+                companion_dirs.add(fp.parent)
+            if not fp.is_file() or fp.is_symlink() or not _is_config_file(fp):
+                continue
+            try:
+                if fp.stat().st_size > MAX_CONFIG_BYTES:
+                    continue
+            except OSError:
+                continue
+            key = str(fp.resolve()).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            default_src = _find_package_default(root, data, ins, rec['relative'])
+            modified = bool(default_src and h.digest(fp) != h.digest(default_src))
+            results.append(dict(
+                mod=mod_id,
+                profile=pid,
+                launcher=prof['name'],
+                name=fp.name,
+                relative=rec['relative'].replace('\\', '/'),
+                path=str(fp),
+                format=fp.suffix.lower()[1:],
+                canReset=bool(default_src),
+                modified=modified,
+                tracked=True,
+                _defaultPath=default_src,
+            ))
+
+        # 2. Runtime-generated companion configs (e.g., ModName.ini next to ModName.asi, or files in ModName/)
+        extra_candidates = []
+        for parent_dir, stem in asi_stems:
+            for ext in ('.ini', '.toml', '.json', '.cfg'):
+                cand = parent_dir / (stem + ext)
+                if cand.is_file() and not cand.is_symlink():
+                    extra_candidates.append((cand, cand.name))
+            sub = parent_dir / stem
+            if sub.is_dir() and not sub.is_symlink() and not sub.is_junction():
+                companion_dirs.add(sub)
+        for cdir in companion_dirs:
+            if not cdir.is_dir() or cdir.is_symlink() or cdir.is_junction():
+                continue
+            # Only scan if inside the launcher's mods or root folder
+            mods_root = Path(prof['mods']).resolve() if prof.get('mods') else None
+            launcher_root = Path(prof['exe']).parent.resolve() if prof.get('exe') else None
+            try:
+                cdir_res = cdir.resolve()
+            except OSError:
+                continue
+            if not ((mods_root and cdir_res.is_relative_to(mods_root)) or (launcher_root and cdir_res.is_relative_to(launcher_root))):
+                continue
+            for fp in sorted(cdir.iterdir(), key=lambda x: x.name.lower()):
+                if fp.is_file() and not fp.is_symlink() and _is_config_file(fp):
+                    rel = (cdir.name + '/' + fp.name)
+                    extra_candidates.append((fp, rel))
+
+        for fp, rel in extra_candidates:
+            try:
+                if fp.stat().st_size > MAX_CONFIG_BYTES:
+                    continue
+                key = str(fp.resolve()).casefold()
+            except OSError:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            results.append(dict(
+                mod=mod_id,
+                profile=pid,
+                launcher=prof['name'],
+                name=fp.name,
+                relative=rel.replace('\\', '/'),
+                path=str(fp),
+                format=fp.suffix.lower()[1:],
+                canReset=False,
+                modified=False,
+                tracked=False,
+                _defaultPath=None,
+            ))
+
+    results.sort(key=lambda x: (x['launcher'].lower(), x['relative'].lower()))
+    return results
+
+
+def list_mod_configs(h, mod_id, profile_id=''):
+    entries = _mod_config_entries(h, mod_id, profile_id)
+    return [{k: v for k, v in e.items() if not k.startswith('_')} for e in entries]
+
+
+def read_mod_config(h, mod_id, profile_id, relative):
+    entries = _mod_config_entries(h, mod_id, profile_id)
+    want = str(relative or '').replace('\\', '/').lower()
+    entry = next((e for e in entries if e['relative'].lower() == want), None)
+    if not entry:
+        raise ValueError('Config file not found for this mod.')
+    fp = Path(entry['path'])
+    if any(x.is_symlink() or x.is_junction() for x in [fp, *fp.parents]):
+        raise ValueError('Linked config files are unsupported.')
+    content = fp.read_text(encoding='utf-8-sig', errors='replace')
+    out = {k: v for k, v in entry.items() if not k.startswith('_')}
+    out['content'] = content
+    out['revision'] = h.digest(fp)
+    return out
+
+
+def save_mod_config(h, args):
+    mod_id = args['mod']
+    profile_id = args['profile']
+    relative = args['relative']
+    content = args.get('content', '')
+    revision = args.get('revision', '')
+
+    entries = _mod_config_entries(h, mod_id, profile_id)
+    want = str(relative or '').replace('\\', '/').lower()
+    entry = next((e for e in entries if e['relative'].lower() == want), None)
+    if not entry:
+        raise ValueError('Config file not found for this mod.')
+    fp = Path(entry['path'])
+    if any(x.is_symlink() or x.is_junction() for x in [fp, *fp.parents]):
+        raise ValueError('Linked config files are unsupported.')
+    if revision and h.digest(fp) != revision:
+        raise ValueError('This config file changed on disk. Reload it before saving.')
+
+    settings_manager.validate(fp, content)
+    settings_manager.write(h, fp, content)
+    new_hash = h.digest(fp)
+
+    # Update tracked hash in package.json so removing the mod later doesn't falsely complain about local edits
+    root, data = mod_manager.package(h, mod_id)
+    ins = next((i for i in data.get('installations', []) if i['profile'] == profile_id), None)
+    if ins:
+        fp_key = str(fp.resolve()).casefold()
+        changed = False
+        for rec in ins.get('files', []):
+            if str(Path(rec['target']).resolve()).casefold() == fp_key:
+                rec['hash'] = new_hash
+                changed = True
+        if changed:
+            mod_manager.save(root, data)
+
+    h.event(f"Updated mod config {entry['relative']} ({data['name']} · {entry['launcher']})")
+    return read_mod_config(h, mod_id, profile_id, entry['relative'])
+
+
+def reset_mod_config(h, args):
+    mod_id = args['mod']
+    profile_id = args['profile']
+    relative = args['relative']
+
+    entries = _mod_config_entries(h, mod_id, profile_id)
+    want = str(relative or '').replace('\\', '/').lower()
+    entry = next((e for e in entries if e['relative'].lower() == want), None)
+    if not entry:
+        raise ValueError('Config file not found for this mod.')
+    default_path = entry.get('_defaultPath')
+    if not default_path or not Path(default_path).is_file():
+        raise ValueError('No default config exists in the retained mod package.')
+
+    fp = Path(entry['path'])
+    if any(x.is_symlink() or x.is_junction() for x in [fp, *fp.parents]):
+        raise ValueError('Linked config files are unsupported.')
+    h.backup_copy(Path(default_path), fp)
+    new_hash = h.digest(fp)
+
+    root, data = mod_manager.package(h, mod_id)
+    ins = next((i for i in data.get('installations', []) if i['profile'] == profile_id), None)
+    if ins:
+        fp_key = str(fp.resolve()).casefold()
+        changed = False
+        for rec in ins.get('files', []):
+            if str(Path(rec['target']).resolve()).casefold() == fp_key:
+                rec['hash'] = new_hash
+                changed = True
+        if changed:
+            mod_manager.save(root, data)
+
+    h.event(f"Reset mod config {entry['relative']} to package default ({data['name']} · {entry['launcher']})")
+    return read_mod_config(h, mod_id, profile_id, entry['relative'])
+
+
+def action(h, name, args):
+    if name == 'mod-loadout-save':
+        return capture_loadout(h, args)
+    if name == 'mod-loadout-rename':
+        return rename_loadout(h, args)
+    if name == 'mod-loadout-delete':
+        delete_loadout(h, args)
+        return None
+    if name == 'mod-loadout-apply':
+        return apply_loadout(h, args)
+    if name == 'mod-conflict-resolve':
+        return resolve_conflict(h, args)
+    if name == 'mod-config-save':
+        return save_mod_config(h, args)
+    if name == 'mod-config-reset':
+        return reset_mod_config(h, args)
+    raise ValueError('Unknown mod profile action.')
