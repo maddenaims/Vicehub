@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.6.3
+
+- **Preserve Active Framework Loader on Loadout Apply (`mod_profiles.py`)**: Fixed `apply_loadout()` uninstalling the active framework loader (`VISE` or `ViceHook`) when applying a loadout on the same framework (`framework_changed == False`) that does not explicitly list the loader package. The active loader is now kept intact whenever `target_fw` is `'any'` or matches the loader's framework.
+
 ## 2.6.2
 
 - **VISE Bundle Wrapper Folder Auto-Stripping (`mod_manager.py`)**: Automatically strips single top-level wrapper directories (such as `VISE-Runner-Bundle-0.9.7-windows-x64/`) when installing VISE packages so `xinput1_4.dll`, `vise_core.dll`, `ViceHook.dll`, `vise.ini`, `profiles\`, and `plugins\` deploy directly into the runner's `bin\` directory alongside `larp.exe`.

@@ -787,7 +787,9 @@ def apply_loadout(h, args):
     # Framework loader packages are stashed/swapped intact in Step 2 so user vise.ini / ViceHook.ini edits stay preserved in .vicehub-stash.
     for pkg, ins in cur_list:
         comp = pkg.get('compatibility') or mod_manager.classify_package(pkg.get('files') or [], None, pkg.get('name', ''), pkg.get('source', ''), pkg.get('kind', ''))
-        if comp.get('isLoader') and framework_changed:
+        if comp.get('isLoader') and (framework_changed or target_fw in ('any', comp.get('loaderFramework'))):
+            if not framework_changed:
+                kept.append(pkg['name'])
             continue
         if pkg['id'] in want_ids and not framework_changed:
             kept.append(pkg['name'])
