@@ -66,11 +66,303 @@ def _installed_zip_mods_for_profile(h, profile_id):
     return out
 
 
+def _master_list_path(h):
+    return h.DATA / 'mod-master-list.json'
+
+
+def _read_master_list(h):
+    p = _master_list_path(h)
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding='utf-8'))
+        return data if isinstance(data, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def _write_master_list(h, items):
+    p = _master_list_path(h)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(items, indent=2), encoding='utf-8')
+    tmp.replace(p)
+
+
+def _norm_url(url):
+    return str(url or '').strip().rstrip('/').lower()
+
+
+def _pkg_by_source(pkgs):
+    by_src = {}
+    for m in pkgs.values():
+        src = _norm_url(m.get('source', ''))
+        if src:
+            by_src[src] = m
+    return by_src
+
+
+def _entry_key(e):
+    if e.get('mod'):
+        return 'pkg:' + str(e['mod'])
+    if e.get('url') or e.get('source'):
+        return 'url:' + _norm_url(e.get('url') or e.get('source'))
+    return 'name:' + str(e.get('name', '')).strip().lower()
+
+
+def _resolve_loadout_entry(entry, pkgs, by_src):
+    mid = str(entry.get('mod') or '').strip()
+    url = str(entry.get('url') or entry.get('source') or '').strip()
+    if mid and mid in pkgs:
+        pkg = pkgs[mid]
+        return dict(
+            mod=mid,
+            name=pkg['name'],
+            mode=entry.get('mode', 'mods'),
+            prefix=entry.get('prefix', ''),
+            url=pkg.get('source', url),
+            author=entry.get('author', ''),
+            image=entry.get('image', ''),
+            pendingDownload=False,
+            missing=False,
+        )
+    if url and _norm_url(url) in by_src:
+        pkg = by_src[_norm_url(url)]
+        return dict(
+            mod=pkg['id'],
+            name=pkg['name'],
+            mode=entry.get('mode', 'mods'),
+            prefix=entry.get('prefix', ''),
+            url=pkg.get('source', url),
+            author=entry.get('author', ''),
+            image=entry.get('image', ''),
+            pendingDownload=False,
+            missing=False,
+        )
+    if entry.get('pendingDownload') or (url and not mid):
+        return dict(
+            mod='',
+            name=entry.get('name', 'Queued mod'),
+            mode=entry.get('mode', 'mods'),
+            prefix=entry.get('prefix', ''),
+            url=url,
+            author=entry.get('author', ''),
+            image=entry.get('image', ''),
+            pendingDownload=True,
+            missing=False,
+        )
+    return dict(
+        mod=mid,
+        name=entry.get('name', 'Missing mod'),
+        mode=entry.get('mode', 'mods'),
+        prefix=entry.get('prefix', ''),
+        url=url,
+        author=entry.get('author', ''),
+        image=entry.get('image', ''),
+        pendingDownload=False,
+        missing=True,
+    )
+
+
+def master_list_view(h):
+    """Unified master mod list: every mod in at least one loadout + explicitly staged/browsed mods."""
+    pkgs = {m['id']: m for m in mod_manager.listing(h) if m.get('kind') != 'installer'}
+    by_src = _pkg_by_source(pkgs)
+    items_map = {}
+
+    def ensure_item(key, base):
+        if key not in items_map:
+            items_map[key] = dict(
+                key=key,
+                type=base.get('type', 'browsed'),
+                mod=base.get('mod', ''),
+                stagedId=base.get('stagedId', ''),
+                name=base.get('name', 'Mod'),
+                url=base.get('url', ''),
+                author=base.get('author', ''),
+                version=base.get('version', ''),
+                image=base.get('image', ''),
+                downloaded=bool(base.get('downloaded')),
+                missing=bool(base.get('missing')),
+                staged=bool(base.get('staged')),
+                loadouts=[],
+                addedAt=base.get('addedAt', ''),
+            )
+        else:
+            cur = items_map[key]
+            if base.get('staged'):
+                cur['staged'] = True
+                cur['stagedId'] = base.get('stagedId') or cur['stagedId']
+            if not cur['url'] and base.get('url'):
+                cur['url'] = base['url']
+            if not cur['image'] and base.get('image'):
+                cur['image'] = base['image']
+            if not cur['author'] and base.get('author'):
+                cur['author'] = base['author']
+            if not cur['version'] and base.get('version'):
+                cur['version'] = base['version']
+            if base.get('downloaded') and not cur['downloaded']:
+                cur['downloaded'] = True
+                cur['type'] = 'package'
+                cur['mod'] = base.get('mod', cur['mod'])
+                cur['missing'] = False
+        return items_map[key]
+
+    # 1. Include every mod currently in at least one saved loadout.
+    for lo in loadouts_listing(h):
+        ref = dict(id=lo['id'], name=lo['name'], launcher=lo['launcher'])
+        for e in lo.get('mods') or []:
+            k = _entry_key(e)
+            is_pkg = bool(e.get('mod')) and e['mod'] in pkgs
+            it = ensure_item(k, dict(
+                type='package' if is_pkg else 'browsed',
+                mod=e.get('mod', ''),
+                name=e.get('name', 'Mod'),
+                url=e.get('url', ''),
+                author=e.get('author', ''),
+                image=e.get('image', ''),
+                downloaded=is_pkg,
+                missing=bool(e.get('missing')),
+            ))
+            if not any(x['id'] == ref['id'] for x in it['loadouts']):
+                it['loadouts'].append(ref)
+
+    # 2. Merge explicitly added/staged master list entries (e.g. from Browse Mods or Library).
+    for raw in _read_master_list(h):
+        mid = str(raw.get('mod') or '').strip()
+        url = str(raw.get('url') or '').strip()
+        if mid and mid in pkgs:
+            pkg = pkgs[mid]
+            k = 'pkg:' + mid
+            ensure_item(k, dict(
+                type='package',
+                mod=mid,
+                stagedId=raw.get('id', ''),
+                name=pkg['name'],
+                url=pkg.get('source', url),
+                author=raw.get('author', ''),
+                version=raw.get('version', ''),
+                image=raw.get('image', ''),
+                downloaded=True,
+                staged=True,
+                addedAt=raw.get('addedAt', ''),
+            ))
+        elif url and _norm_url(url) in by_src:
+            pkg = by_src[_norm_url(url)]
+            k = 'pkg:' + pkg['id']
+            ensure_item(k, dict(
+                type='package',
+                mod=pkg['id'],
+                stagedId=raw.get('id', ''),
+                name=pkg['name'],
+                url=pkg.get('source', url),
+                author=raw.get('author', ''),
+                version=raw.get('version', ''),
+                image=raw.get('image', ''),
+                downloaded=True,
+                staged=True,
+                addedAt=raw.get('addedAt', ''),
+            ))
+        else:
+            k = 'url:' + _norm_url(url) if url else 'staged:' + str(raw.get('id', ''))
+            ensure_item(k, dict(
+                type='browsed',
+                mod='',
+                stagedId=raw.get('id', ''),
+                name=raw.get('name', 'Queued mod'),
+                url=url,
+                author=raw.get('author', ''),
+                version=raw.get('version', ''),
+                image=raw.get('image', ''),
+                downloaded=False,
+                staged=True,
+                addedAt=raw.get('addedAt', ''),
+            ))
+
+    result = list(items_map.values())
+    for it in result:
+        it['loadoutCount'] = len(it['loadouts'])
+        if it['mod'] and it['mod'] in pkgs:
+            it['compatibility'] = pkgs[it['mod']].get('compatibility')
+            it['installations'] = pkgs[it['mod']].get('installations', [])
+    result.sort(key=lambda x: (0 if x['loadoutCount'] else 1, x['name'].lower()))
+    return result
+
+
+def master_list_add(h, args):
+    items = _read_master_list(h)
+    mid = str(args.get('mod') or '').strip()
+    url = str(args.get('url') or '').strip()
+    name = str(args.get('name') or '').strip()[:120]
+    if not mid and not url:
+        raise ValueError('Select a mod package or browsed mod URL to add.')
+
+    pkgs = {m['id']: m for m in mod_manager.listing(h)}
+    if mid:
+        if mid not in pkgs:
+            raise ValueError('Mod package not found in library.')
+        pkg = pkgs[mid]
+        if any(x.get('mod') == mid for x in items):
+            return dict(added=False, already=True, name=pkg['name'])
+        entry = dict(
+            id=uuid.uuid4().hex,
+            type='package',
+            mod=mid,
+            name=pkg['name'],
+            url=pkg.get('source', ''),
+            author=str(args.get('author') or '').strip()[:80],
+            version=str(args.get('version') or '').strip()[:40],
+            image=str(args.get('image') or '').strip()[:500],
+            addedAt=h.time.strftime('%Y-%m-%d %H:%M:%S'),
+        )
+    else:
+        if not name:
+            raise ValueError('Mod name is required.')
+        nu = _norm_url(url)
+        if any(_norm_url(x.get('url', '')) == nu for x in items):
+            return dict(added=False, already=True, name=name)
+        entry = dict(
+            id=uuid.uuid4().hex,
+            type='browsed',
+            mod='',
+            name=name,
+            url=url,
+            author=str(args.get('author') or '').strip()[:80],
+            version=str(args.get('version') or '').strip()[:40],
+            image=str(args.get('image') or '').strip()[:500],
+            addedAt=h.time.strftime('%Y-%m-%d %H:%M:%S'),
+        )
+    items.append(entry)
+    _write_master_list(h, items)
+    h.event(f"Added '{entry['name']}' to Master Mod List")
+    return dict(added=True, entry=entry)
+
+
+def master_list_remove(h, args):
+    sid = str(args.get('id') or '').strip()
+    mid = str(args.get('mod') or '').strip()
+    url = _norm_url(args.get('url') or '')
+    items = _read_master_list(h)
+    kept = []
+    removed_name = ''
+    for x in items:
+        match = (sid and x.get('id') == sid) or (mid and x.get('mod') == mid) or (url and _norm_url(x.get('url', '')) == url)
+        if match and not removed_name:
+            removed_name = x.get('name', 'Mod')
+            continue
+        kept.append(x)
+    if len(kept) != len(items):
+        _write_master_list(h, kept)
+        h.event(f"Removed '{removed_name}' from Master Mod List")
+    return dict(removed=bool(removed_name), name=removed_name)
+
+
 # ------------------------------------------------------------------ Mod Loadouts (Profiles)
 
 def loadouts_listing(h, profile_id=''):
     folder = _loadouts_dir(h)
     pkgs = {m['id']: m for m in mod_manager.listing(h)}
+    by_src = _pkg_by_source(pkgs)
     installed_by_profile = {}
     for m in pkgs.values():
         if m.get('kind') == 'installer':
@@ -88,10 +380,11 @@ def loadouts_listing(h, profile_id=''):
             continue
         pid = data.get('profile', '')
         prof = next((p for p in h.state.get('profiles', []) if p['id'] == pid), None)
-        mods = data.get('mods') or []
-        want_ids = {entry['mod'] for entry in mods}
+        resolved = [_resolve_loadout_entry(e, pkgs, by_src) for e in (data.get('mods') or [])]
+        want_ids = {e['mod'] for e in resolved if e['mod']}
         cur_ids = installed_by_profile.get(pid, set())
-        missing = [entry['name'] for entry in mods if entry['mod'] not in pkgs]
+        missing = [e['name'] for e in resolved if e.get('missing')]
+        pending = [e['name'] for e in resolved if e.get('pendingDownload')]
         items.append(dict(
             id=data['id'],
             name=data.get('name', 'Loadout'),
@@ -100,16 +393,11 @@ def loadouts_listing(h, profile_id=''):
             profileExists=bool(prof),
             created=data.get('created', ''),
             updated=data.get('updated', data.get('created', '')),
-            mods=[dict(
-                mod=e['mod'],
-                name=pkgs[e['mod']]['name'] if e['mod'] in pkgs else e.get('name', 'Missing mod'),
-                mode=e.get('mode', 'mods'),
-                prefix=e.get('prefix', ''),
-                missing=e['mod'] not in pkgs,
-            ) for e in mods],
-            count=len(mods),
+            mods=resolved,
+            count=len(resolved),
             missingCount=len(missing),
-            active=bool(prof) and (cur_ids == want_ids),
+            pendingCount=len(pending),
+            active=bool(prof) and (not pending) and (not missing) and (cur_ids == want_ids),
         ))
     items.sort(key=lambda x: (not x['active'], x['launcher'].lower(), x['name'].lower()))
     return items
@@ -147,20 +435,61 @@ def capture_loadout(h, args):
         entries = []
     elif isinstance(args.get('mods'), list):
         pkgs = {m['id']: m for m in mod_manager.listing(h)}
+        by_src = _pkg_by_source(pkgs)
         entries = []
         seen = set()
         for raw in args['mods']:
-            mid = raw['mod'] if isinstance(raw, dict) else str(raw)
-            if mid in seen or mid not in pkgs:
-                continue
-            pkg = pkgs[mid]
-            if pkg.get('kind') == 'installer':
-                continue
-            seen.add(mid)
-            ins = next((i for i in pkg.get('installations', []) if i['profile'] == p['id']), None)
-            mode = (raw.get('mode') if isinstance(raw, dict) else None) or (ins.get('mode') if ins else 'mods')
-            prefix = (raw.get('prefix') if isinstance(raw, dict) else None) or (ins.get('prefix') if ins else '')
-            entries.append(dict(mod=mid, name=pkg['name'], mode=mode, prefix=prefix))
+            if isinstance(raw, dict):
+                mid = str(raw.get('mod') or '').strip()
+                url = str(raw.get('url') or raw.get('source') or '').strip()
+                rname = str(raw.get('name') or '').strip()[:120]
+                mode = raw.get('mode') or 'mods'
+                prefix = raw.get('prefix') or ''
+                author = str(raw.get('author') or '').strip()[:80]
+                image = str(raw.get('image') or '').strip()[:500]
+            else:
+                mid = str(raw or '').strip()
+                url = ''
+                rname = ''
+                mode = 'mods'
+                prefix = ''
+                author = ''
+                image = ''
+            if (not mid or mid not in pkgs) and url and _norm_url(url) in by_src:
+                mid = by_src[_norm_url(url)]['id']
+            if mid and mid in pkgs:
+                pkg = pkgs[mid]
+                if pkg.get('kind') == 'installer':
+                    continue
+                key = 'pkg:' + mid
+                if key in seen:
+                    continue
+                seen.add(key)
+                ins = next((i for i in pkg.get('installations', []) if i['profile'] == p['id']), None)
+                entries.append(dict(
+                    mod=mid,
+                    name=pkg['name'],
+                    mode=(raw.get('mode') if isinstance(raw, dict) else None) or (ins.get('mode') if ins else mode),
+                    prefix=(raw.get('prefix') if isinstance(raw, dict) else None) or (ins.get('prefix') if ins else prefix),
+                    url=pkg.get('source', url),
+                    author=author,
+                    image=image,
+                ))
+            elif url:
+                key = 'url:' + _norm_url(url)
+                if key in seen:
+                    continue
+                seen.add(key)
+                entries.append(dict(
+                    mod='',
+                    name=rname or 'Queued mod',
+                    mode=mode,
+                    prefix=prefix,
+                    url=url,
+                    author=author,
+                    image=image,
+                    pendingDownload=True,
+                ))
     else:
         entries = []
         for pkg, ins in sorted(_installed_zip_mods_for_profile(h, p['id']), key=lambda x: x[0]['name'].lower()):
@@ -169,6 +498,7 @@ def capture_loadout(h, args):
                 name=pkg['name'],
                 mode=ins.get('mode', 'mods'),
                 prefix=ins.get('prefix', ''),
+                url=pkg.get('source', ''),
             ))
 
     data = dict(
@@ -211,16 +541,21 @@ def preview_loadout(h, lid):
     _, data = _read_loadout(h, lid)
     p = _profile_by_id(h, data['profile'])
     pkgs = {m['id']: m for m in mod_manager.listing(h)}
+    by_src = _pkg_by_source(pkgs)
     cur = {pkg['id']: pkg for pkg, _ in _installed_zip_mods_for_profile(h, p['id'])}
-    want = data.get('mods') or []
-    want_ids = {e['mod'] for e in want}
+    want = [_resolve_loadout_entry(e, pkgs, by_src) for e in (data.get('mods') or [])]
+    want_ids = {e['mod'] for e in want if e.get('mod')}
 
     to_remove = [dict(mod=mid, name=pkg['name']) for mid, pkg in cur.items() if mid not in want_ids]
     to_install = []
     kept = []
     missing = []
+    pending_download = []
     incompatible = []
     for e in want:
+        if e.get('pendingDownload'):
+            pending_download.append(dict(name=e.get('name', 'Queued mod'), url=e.get('url', '')))
+            continue
         mid = e['mod']
         if mid not in pkgs:
             missing.append(dict(mod=mid, name=e.get('name', 'Missing mod')))
@@ -243,6 +578,7 @@ def preview_loadout(h, lid):
         toRemove=to_remove,
         kept=kept,
         missing=missing,
+        pendingDownload=pending_download,
         incompatible=incompatible,
     )
 
@@ -294,18 +630,23 @@ def _restore_stashed_configs(h, profile_id, pkg_id):
 
 
 def apply_loadout(h, args):
-    _, data = _read_loadout(h, args['loadout'])
-    p = _profile_by_id(h, data['profile'])
+    if args.get('vanilla') and args.get('profile'):
+        p = _profile_by_id(h, args['profile'])
+        data = dict(id='', name='Vanilla (no mods)', profile=p['id'], launcher=p['name'], mods=[])
+    else:
+        _, data = _read_loadout(h, args['loadout'])
+        p = _profile_by_id(h, data['profile'])
     if hasattr(h, 'save_manager'):
         rg = h.save_manager.running_game()
         if isinstance(rg, dict) and rg.get('running'):
             raise ValueError('Close the running game before switching mod loadouts.')
 
     pkgs = {m['id']: m for m in mod_manager.listing(h)}
+    by_src = _pkg_by_source(pkgs)
     cur_list = _installed_zip_mods_for_profile(h, p['id'])
     cur_ids = {pkg['id'] for pkg, _ in cur_list}
-    want = data.get('mods') or []
-    want_ids = {e['mod'] for e in want}
+    want = [_resolve_loadout_entry(e, pkgs, by_src) for e in (data.get('mods') or [])]
+    want_ids = {e['mod'] for e in want if e.get('mod')}
 
     removed = []
     installed = []
@@ -326,6 +667,9 @@ def apply_loadout(h, args):
 
     # 2. Install mods in the target loadout that aren't currently installed.
     for entry in want:
+        if entry.get('pendingDownload'):
+            skipped.append(dict(name=entry.get('name', 'Queued mod'), reason='Queued from Browse — download to install'))
+            continue
         mid = entry['mod']
         if mid in cur_ids:
             continue
@@ -786,6 +1130,10 @@ def action(h, name, args):
         return None
     if name == 'mod-loadout-apply':
         return apply_loadout(h, args)
+    if name == 'mod-master-add':
+        return master_list_add(h, args)
+    if name == 'mod-master-remove':
+        return master_list_remove(h, args)
     if name == 'mod-conflict-resolve':
         return resolve_conflict(h, args)
     if name == 'mod-config-save':

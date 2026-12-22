@@ -267,7 +267,7 @@ def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
     hub = sys.modules[__name__]
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),modLoadouts=mod_profiles.loadouts_listing(hub),modConflicts=mod_profiles.scan_conflicts(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),modLoadouts=mod_profiles.loadouts_listing(hub),masterModList=mod_profiles.master_list_view(hub),modConflicts=mod_profiles.scan_conflicts(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -363,6 +363,8 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK: return self.respond({'rollbacks':launcher_updates.list_rollbacks(sys.modules[__name__],query.get('id',[''])[0])})
             if route.path=='/api/mod-loadout-preview':
                 with LOCK: return self.respond(mod_profiles.preview_loadout(sys.modules[__name__],query['id'][0]))
+            if route.path=='/api/mod-patchnotes':
+                return self.respond(github_mods.get_patch_notes(sys.modules[__name__],query['mod'][0]))
             if route.path=='/api/mod-conflicts':
                 with LOCK: return self.respond({'conflicts':mod_profiles.scan_conflicts(sys.modules[__name__],query.get('profile',[''])[0])})
             if route.path=='/api/mod-configs':
@@ -555,7 +557,7 @@ class Handler(BaseHTTPRequestHandler):
                 p=next((p for p in state['profiles'] if p['id']==args.get('id')),None)
                 if action=='save-launch':
                     save_manager.prepare_launch(sys.modules[__name__],p,args); action='launch'
-                if action in ('mod-loadout-save','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-conflict-resolve','mod-config-save','mod-config-reset'):
+                if action in ('mod-loadout-save','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-master-add','mod-master-remove','mod-conflict-resolve','mod-config-save','mod-config-reset'):
                     res=mod_profiles.action(sys.modules[__name__],action,args)
                     persist()
                     extra={}
