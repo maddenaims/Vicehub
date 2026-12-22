@@ -504,6 +504,34 @@ def run_doctor(h):
                 detail=f"{rg.get('process') or 'Game'} (PID {rg.get('pid')}) is currently running. Close it before updating launchers or switching mod loadouts.",
             ))
 
+    # 7. Shader cache & Hub storage summary checks
+    try:
+        sc = scan_shader_caches(h)
+        sc_mb = sc['totalBytes'] / (1024 * 1024)
+        checks.append(dict(
+            id='shader-caches',
+            category='Storage',
+            title='GPU & Launcher Shader Caches',
+            status='warn' if sc_mb >= 1024 else 'ok',
+            detail=f"{sc['totalFiles']} file(s) across {sum(1 for b in sc['buckets'] if b['exists'])} cache location(s) ({sc_mb:.1f} MB)." + (' Clearing stale caches can fix stutter or shader heap errors after runner updates.' if sc_mb >= 1024 else ''),
+        ))
+    except Exception:
+        pass
+
+    try:
+        st = storage_breakdown(h)
+        cleanable_mb = sum(b['bytes'] for b in st['buckets'] if b['cleanable']) / (1024 * 1024)
+        if cleanable_mb >= 500:
+            checks.append(dict(
+                id='hub-storage',
+                category='Storage',
+                title='Vicehub Cleanable Storage',
+                status='warn',
+                detail=f"{cleanable_mb:.1f} MB in backups, rollbacks, staging, and thumbnail caches can be safely cleaned below.",
+            ))
+    except Exception:
+        pass
+
     errors = sum(1 for c in checks if c['status'] == 'error')
     warnings = sum(1 for c in checks if c['status'] == 'warn')
     passed = sum(1 for c in checks if c['status'] == 'ok')
@@ -516,6 +544,230 @@ def run_doctor(h):
     )
 
 
+# ------------------------------------------------------------------ Shader Cache Cleaner & Storage Manager
+
+def _dir_stats(path):
+    p = Path(path)
+    if not p.is_dir() or p.is_symlink() or p.is_junction():
+        return 0, 0
+    files = 0
+    total = 0
+    try:
+        for root, dirs, fnames in os.walk(p, followlinks=False):
+            # Skip symlinked subdirectories
+            dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+            for fn in fnames:
+                fp = Path(root) / fn
+                try:
+                    if not fp.is_symlink():
+                        total += fp.stat().st_size
+                        files += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return files, total
+
+
+def _clear_dir_contents(path):
+    p = Path(path)
+    if not p.is_dir() or p.is_symlink() or p.is_junction():
+        return 0, 0, 0
+    removed = 0
+    freed = 0
+    skipped_locked = 0
+    for child in list(p.iterdir()):
+        try:
+            if child.is_symlink() or child.is_junction():
+                continue
+            if child.is_file():
+                sz = child.stat().st_size
+                child.unlink()
+                removed += 1
+                freed += sz
+            elif child.is_dir():
+                c_files, c_bytes = _dir_stats(child)
+                shutil.rmtree(child)
+                removed += c_files
+                freed += c_bytes
+        except OSError:
+            skipped_locked += 1
+    return removed, freed, skipped_locked
+
+
+def scan_shader_caches(h):
+    """Scan NVIDIA, DirectX, AMD, and per-launcher shader cache directories."""
+    import launcher_updates
+    local_app = Path(os.environ.get('LOCALAPPDATA') or (Path.home() / 'AppData' / 'Local'))
+    roam_app = Path(os.environ.get('APPDATA') or (Path.home() / 'AppData' / 'Roaming'))
+
+    candidates = [
+        dict(
+            id='nvidia-dx',
+            label='NVIDIA DXCache & GLCache',
+            category='GPU Driver',
+            paths=[
+                local_app / 'NVIDIA' / 'DXCache',
+                local_app / 'NVIDIA' / 'GLCache',
+                local_app / 'NVIDIA Corporation' / 'NV_Cache',
+                roam_app / 'NVIDIA' / 'ComputeCache',
+            ],
+        ),
+        dict(
+            id='directx-d3d',
+            label='Windows DirectX Shader Cache (D3DSCache)',
+            category='Windows DirectX',
+            paths=[local_app / 'D3DSCache'],
+        ),
+        dict(
+            id='amd-cache',
+            label='AMD Shader Cache (DxCache / GLCache)',
+            category='GPU Driver',
+            paths=[local_app / 'AMD' / 'DxCache', local_app / 'AMD' / 'GLCache'],
+        ),
+    ]
+
+    for p in h.state.get('profiles', []):
+        dirs = launcher_updates.shader_cache_dirs(h, p)
+        if dirs:
+            candidates.append(dict(
+                id='launcher-' + p['id'],
+                label=f"{p['name']} Shader Cache",
+                category='Launcher',
+                paths=dirs,
+            ))
+
+    buckets = []
+    total_files = 0
+    total_bytes = 0
+    for c in candidates:
+        existing = [d for d in c['paths'] if d.is_dir() and not d.is_symlink() and not d.is_junction()]
+        files = 0
+        size = 0
+        for d in existing:
+            f, b = _dir_stats(d)
+            files += f
+            size += b
+        if c['id'] == 'amd-cache' and not existing:
+            continue
+        buckets.append(dict(
+            id=c['id'],
+            label=c['label'],
+            category=c['category'],
+            paths=[str(d) for d in existing],
+            exists=bool(existing),
+            files=files,
+            bytes=size,
+        ))
+        total_files += files
+        total_bytes += size
+
+    return dict(buckets=buckets, totalFiles=total_files, totalBytes=total_bytes)
+
+
+def clear_shader_caches(h, target_ids=None):
+    """Safely clear selected (or all) GPU and launcher shader caches."""
+    if hasattr(h, 'save_manager'):
+        rg = h.save_manager.running_game()
+        if rg.get('running'):
+            raise ValueError(f"{rg.get('process') or 'Game'} is currently running. Close the game first before clearing shader caches.")
+
+    scan = scan_shader_caches(h)
+    want = set(target_ids) if target_ids else {b['id'] for b in scan['buckets'] if b['exists']}
+    removed_files = 0
+    freed_bytes = 0
+    skipped_locked = 0
+    cleared = []
+    for b in scan['buckets']:
+        if b['id'] not in want or not b['exists']:
+            continue
+        b_rem = b_freed = b_lock = 0
+        for raw in b['paths']:
+            r, f, l = _clear_dir_contents(Path(raw))
+            b_rem += r
+            b_freed += f
+            b_lock += l
+        removed_files += b_rem
+        freed_bytes += b_freed
+        skipped_locked += b_lock
+        cleared.append(dict(id=b['id'], label=b['label'], files=b_rem, bytes=b_freed, skippedLocked=b_lock))
+
+    mb = freed_bytes / (1024 * 1024)
+    msg = (
+        f"Cleared {removed_files} shader cache file(s) ({mb:.1f} MB)"
+        + (f" ({skipped_locked} in-use OS file(s) skipped)" if skipped_locked else '')
+        if removed_files
+        else ('Shader caches are already empty.' if not skipped_locked else f'All remaining shader files ({skipped_locked}) are currently locked by Windows/GPU driver.')
+    )
+    h.event('Shader Cache Cleaner: ' + msg)
+    return dict(ok=True, removedFiles=removed_files, freedBytes=freed_bytes, skippedLocked=skipped_locked, cleared=cleared, message=msg)
+
+
+def storage_breakdown(h):
+    """Calculate disk usage across Vicehub data folders and configured recordings folder."""
+    recs_dir = None
+    try:
+        rcfg = h.DATA / 'recordings-config.json'
+        if rcfg.is_file():
+            rd = json.loads(rcfg.read_text(encoding='utf-8')).get('folder') or ''
+            if rd and Path(rd).is_dir():
+                recs_dir = Path(rd)
+    except Exception:
+        pass
+
+    specs = [
+        dict(id='backups', label='File Replacement Backups', path=h.DATA / 'backups', cleanable=True, cleanNote='Removes old overwritten mod/settings backups from data/backups.'),
+        dict(id='launcher_rollbacks', label='Launcher Update Rollbacks', path=h.DATA / 'launcher-rollbacks', cleanable=True, cleanNote='Removes saved pre-update launcher rollback snapshots.'),
+        dict(id='staging', label='Staging & Update Cache', path=h.DATA / 'staging', cleanable=True, cleanNote='Removes temporary downloads and cached update preview ZIPs.'),
+        dict(id='thumbs', label='Recording Thumbnails & Filmstrips', path=h.DATA / 'thumbs', cleanable=True, cleanNote='Safe to clear — thumbnails regenerate automatically when viewed.'),
+        dict(id='hub_backups', label='Hub Backup ZIPs', path=h.DATA / 'hub-backups', cleanable=False, cleanNote='Manage individual ZIPs in the Backup & Desktop tab.'),
+        dict(id='mods', label='Mod Library Packages', path=h.DATA / 'packages', cleanable=False, cleanNote='Managed in the Mod Library tab.'),
+        dict(id='saves', label='Save Vault & History', path=h.DATA / 'saves', cleanable=False, cleanNote='Managed in the Saves tab.'),
+    ]
+    if recs_dir:
+        specs.append(dict(id='recordings', label='OBS Recordings Folder', path=recs_dir, cleanable=False, cleanNote='Gameplay recordings (read-only breakdown).'))
+
+    buckets = []
+    total_bytes = 0
+    for s in specs:
+        files, size = _dir_stats(s['path'])
+        buckets.append(dict(
+            id=s['id'],
+            label=s['label'],
+            path=str(s['path']),
+            files=files,
+            bytes=size,
+            cleanable=s['cleanable'],
+            cleanNote=s['cleanNote'],
+        ))
+        total_bytes += size
+    return dict(totalBytes=total_bytes, buckets=buckets)
+
+
+def clean_storage(h, bucket_id):
+    """Safely clean one of Vicehub's cleanable storage buckets."""
+    allowed = {
+        'backups': ('File Replacement Backups', h.DATA / 'backups'),
+        'launcher_rollbacks': ('Launcher Update Rollbacks', h.DATA / 'launcher-rollbacks'),
+        'staging': ('Staging & Update Cache', h.DATA / 'staging'),
+        'thumbs': ('Recording Thumbnails & Filmstrips', h.DATA / 'thumbs'),
+    }
+    if bucket_id not in allowed:
+        raise ValueError('This storage bucket cannot be auto-cleaned.')
+    label, target = allowed[bucket_id]
+    if not target.is_dir():
+        return dict(ok=True, bucket=bucket_id, files=0, bytes=0, message=f'{label} is already empty.')
+    removed, freed, skipped = _clear_dir_contents(target)
+    mb = freed / (1024 * 1024)
+    msg = f'Cleaned {label}: removed {removed} file(s) ({mb:.1f} MB).'
+    h.event('Storage Manager: ' + msg)
+    return dict(ok=True, bucket=bucket_id, files=removed, bytes=freed, skipped=skipped, message=msg)
+
+
+def storage_overview(h):
+    return dict(shaderCaches=scan_shader_caches(h), storage=storage_breakdown(h))
+
+
 def action(h, name, args):
     if name == 'diag-safemode-enter':
         return enter_safe_mode(h, args['profile'])
@@ -524,4 +776,8 @@ def action(h, name, args):
     if name == 'diag-crash-dismiss':
         dismiss_crash(h)
         return {'ok': True}
+    if name == 'diag-clear-shaders':
+        return clear_shader_caches(h, args.get('targets'))
+    if name == 'diag-clean-storage':
+        return clean_storage(h, args.get('bucket', ''))
     raise ValueError('Unknown diagnostics action.')

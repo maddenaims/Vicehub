@@ -104,13 +104,16 @@ def toggle_prerelease(hub, profile_id, enabled):
 
 
 def _http_json(url, timeout=15):
-    req = urllib.request.Request(
-        url,
-        headers={
-            'User-Agent': USER_AGENT,
-            'Accept': 'application/json',
-        },
-    )
+    headers = {
+        'User-Agent': USER_AGENT,
+        'Accept': 'application/json',
+    }
+    try:
+        import mod_manager
+        headers.update(mod_manager.github_auth_headers(url))
+    except Exception:
+        pass
+    req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read(10 * 1024 * 1024)
@@ -119,7 +122,7 @@ def _http_json(url, timeout=15):
         if e.code == 404:
             raise ValueError('Repository or releases not found (404). Check the release URL.')
         if e.code in (403, 429):
-            raise ValueError('Rate limited by the release host. Try again shortly.')
+            raise ValueError('Rate limited by the release host. Add an optional GitHub token in Settings → Hub & API or try again shortly.')
         raise ValueError(f'Release host returned HTTP {e.code}.')
     except OSError as e:
         raise ValueError(f'Could not reach release host: {getattr(e, "reason", e)}')
@@ -555,6 +558,10 @@ def _download_asset_to_zip(asset, dest_zip):
                     raise ValueError(f"Downloaded archive ({part.get('name', 'part')}) failed SHA-256 verification.")
 
 
+_CONFIG_EXTS = {'.toml', '.ini', '.json', '.cfg', '.xml', '.yaml', '.yml'}
+MAX_ROLLBACKS_PER_LAUNCHER = 3
+
+
 def _should_preserve_lmb_path(rel, dest):
     """Preserve user config (lmb.toml), saves (data/), and mods (mods/) when updating LMB."""
     rel_low = rel.replace('\\', '/').lstrip('/').lower()
@@ -565,8 +572,19 @@ def _should_preserve_lmb_path(rel, dest):
     return False
 
 
-def apply_update(hub, profile_id, asset_name=''):
-    """Download the latest release ZIP (or LMB drop-in / split archive) and extract it over the launcher's folder."""
+def _rollbacks_dir(hub, profile_id=''):
+    base = hub.DATA / 'launcher-rollbacks'
+    return (base / profile_id) if profile_id else base
+
+
+def _preview_cache_path(hub, profile_id, tag, asset_name):
+    safe = re.sub(r'[^A-Za-z0-9._-]+', '_', f'{profile_id}-{tag}-{asset_name}')[:110]
+    staging = hub.DATA / 'staging'
+    staging.mkdir(parents=True, exist_ok=True)
+    return staging / f'preview-{safe}.zip'
+
+
+def _resolve_update_target(hub, profile_id, asset_name='', check_running=False):
     with hub.LOCK:
         p = next((x for x in hub.state['profiles'] if x['id'] == profile_id), None)
         if not p:
@@ -584,12 +602,13 @@ def apply_update(hub, profile_id, asset_name=''):
         raise ValueError('Refusing to extract into a drive root or Vicehub directory.')
     info = parse_release_url(url) or {}
     is_lmb = _is_lmb_profile(prof_copy, info)
-    check_exes = [exe]
-    if is_lmb:
-        check_exes.extend([target_dir / 'bin' / 'larp.exe', target_dir / 'bin' / 'larp-znver5.exe'])
-    for running_candidate in check_exes:
-        if _is_exe_running(running_candidate):
-            raise ValueError(f'{running_candidate.name} is currently running. Close the launcher/game first, then click Update.')
+    if check_running:
+        check_exes = [exe]
+        if is_lmb:
+            check_exes.extend([target_dir / 'bin' / 'larp.exe', target_dir / 'bin' / 'larp-znver5.exe'])
+        for running_candidate in check_exes:
+            if _is_exe_running(running_candidate):
+                raise ValueError(f'{running_candidate.name} is currently running. Close the launcher/game first, then click Update.')
 
     releases = fetch_releases(url, include_prerelease=bool(prof_copy.get('includePrerelease')))
     if not releases:
@@ -611,60 +630,310 @@ def apply_update(hub, profile_id, asset_name=''):
         raise ValueError(
             f"Release {latest['tag']} has no .zip asset to extract. Check the patch notes for manual update instructions."
         )
+    return prof_copy, url, exe, target_dir, is_lmb, latest, installed_ver, asset, update_mode
 
+
+def _inspect_update_zip(zf, exe, target_dir, is_lmb, update_mode, asset_name):
+    infos = zf.infolist()
+    if not infos:
+        raise ValueError('Release ZIP is empty.')
+    if zf.testzip():
+        raise ValueError('Release ZIP is corrupted.')
+    for i in infos:
+        norm = i.filename.replace('\\', '/')
+        if norm.startswith('/') or ':' in norm or '..' in norm.split('/') or ((i.external_attr >> 16) & 0o170000) == 0o120000:
+            raise ValueError('Release ZIP contains an unsafe path or symlink.')
+
+    prefix = _detect_strip_prefix(infos, exe.name)
+    exe_lower = exe.name.lower()
+    rel_names = []
+    for i in infos:
+        if i.is_dir():
+            continue
+        rel = i.filename.replace('\\', '/').lstrip('/')
+        if prefix and rel.startswith(prefix):
+            rel = rel[len(prefix):]
+        if rel:
+            rel_names.append(rel.lower())
+    has_expected = any(r == exe_lower or r.endswith('/' + exe_lower) for r in rel_names)
+    if not has_expected and is_lmb and update_mode == 'dropin':
+        lmb_dropin_markers = ('bin/larp.exe', 'bin/larp-znver5.exe', 'bin/version.json', 'larp.exe', 'larp-znver5.exe')
+        has_expected = any(r in lmb_dropin_markers or r.endswith('/larp.exe') or r.endswith('/larp-znver5.exe') for r in rel_names)
+    if not has_expected:
+        raise ValueError(
+            f"Selected ZIP ({asset_name}) does not contain {exe.name}. Open Patch notes and choose the main launcher ZIP."
+        )
+
+    overwrite, add, preserve, plan_entries = [], [], [], []
+    for i in infos:
+        if i.is_dir():
+            continue
+        rel = i.filename.replace('\\', '/').lstrip('/')
+        if prefix and rel.startswith(prefix):
+            rel = rel[len(prefix):]
+        if not rel:
+            continue
+        dest = (target_dir / rel).resolve()
+        if not dest.is_relative_to(target_dir):
+            raise ValueError('Release ZIP attempted to write outside the launcher folder.')
+        is_cfg = Path(rel).suffix.lower() in _CONFIG_EXTS
+        if is_lmb and _should_preserve_lmb_path(rel, dest):
+            preserve.append({'rel': rel, 'reason': 'Protected user config/saves/mods'})
+            continue
+        if dest.exists() and dest.is_file():
+            try:
+                old_size = dest.stat().st_size
+            except OSError:
+                old_size = 0
+            overwrite.append({'rel': rel, 'size': i.file_size, 'existingSize': old_size, 'isConfig': is_cfg})
+            plan_entries.append((i, rel, dest, True))
+        else:
+            add.append({'rel': rel, 'size': i.file_size, 'isConfig': is_cfg})
+            plan_entries.append((i, rel, dest, False))
+    return overwrite, add, preserve, plan_entries
+
+
+def preview_update(hub, profile_id, asset_name=''):
+    """Download (or reuse cached) release ZIP and return changelog + file-level diff preview."""
+    prof_copy, url, exe, target_dir, is_lmb, latest, installed_ver, asset, update_mode = _resolve_update_target(
+        hub, profile_id, asset_name=asset_name, check_running=False
+    )
+    cache_zip = _preview_cache_path(hub, profile_id, latest['tag'], asset['name'])
+    if not (cache_zip.is_file() and zipfile.is_zipfile(cache_zip)):
+        tmp = cache_zip.with_suffix('.tmp-' + uuid.uuid4().hex[:6])
+        try:
+            _download_asset_to_zip(asset, tmp)
+            tmp.replace(cache_zip)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    with zipfile.ZipFile(cache_zip, 'r') as zf:
+        overwrite, add, preserve, _ = _inspect_update_zip(zf, exe, target_dir, is_lmb, update_mode, asset['name'])
+
+    return {
+        'ok': True,
+        'profile': prof_copy['name'],
+        'installedVersion': installed_ver,
+        'tag': latest['tag'],
+        'latestName': latest['name'],
+        'publishedAt': latest['publishedAt'],
+        'htmlUrl': latest['htmlUrl'],
+        'body': latest['body'][:12000],
+        'asset': asset['name'],
+        'assetSize': asset.get('size') or 0,
+        'updateMode': update_mode,
+        'summary': {
+            'overwrite': len(overwrite),
+            'add': len(add),
+            'preserve': len(preserve),
+            'configsTouched': sum(1 for x in overwrite if x['isConfig']),
+        },
+        'files': {
+            'overwrite': overwrite[:300],
+            'add': add[:300],
+            'preserve': preserve[:200],
+        },
+        'truncated': len(overwrite) > 300 or len(add) > 300,
+    }
+
+
+def _create_rollback_snapshot(hub, prof_copy, target_dir, from_ver, to_ver, overwrite_rels, add_rels):
+    snap_id = time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
+    snap_dir = _rollbacks_dir(hub, prof_copy['id']) / snap_id
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = snap_dir / 'files.zip'
+    saved = []
+    total_bytes = 0
+    with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED, compresslevel=4) as zf:
+        for rel in overwrite_rels:
+            src = (target_dir / rel).resolve()
+            if src.is_file() and src.is_relative_to(target_dir):
+                try:
+                    total_bytes += src.stat().st_size
+                    zf.write(src, rel)
+                    saved.append(rel)
+                except OSError:
+                    pass
+    manifest = {
+        'id': snap_id,
+        'profileId': prof_copy['id'],
+        'profileName': prof_copy['name'],
+        'fromVersion': from_ver or 'previous',
+        'toVersion': to_ver,
+        'createdAt': time.strftime('%Y-%m-%d %H:%M:%S'),
+        'overwritten': saved,
+        'added': list(add_rels),
+        'totalBytes': total_bytes,
+        'zipBytes': zip_path.stat().st_size if zip_path.is_file() else 0,
+    }
+    (snap_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
+    # Prune old snapshots beyond MAX_ROLLBACKS_PER_LAUNCHER
+    parent = _rollbacks_dir(hub, prof_copy['id'])
+    snaps = sorted([d for d in parent.iterdir() if d.is_dir() and (d / 'manifest.json').is_file()], key=lambda d: d.name, reverse=True)
+    for old in snaps[MAX_ROLLBACKS_PER_LAUNCHER:]:
+        shutil.rmtree(old, ignore_errors=True)
+    return manifest
+
+
+def list_rollbacks(hub, profile_id=''):
+    base = _rollbacks_dir(hub)
+    if not base.is_dir():
+        return [] if profile_id else {}
+    def read_profile(pid):
+        pdir = base / pid
+        if not pdir.is_dir():
+            return []
+        out = []
+        for d in sorted(pdir.iterdir(), key=lambda x: x.name, reverse=True):
+            mf = d / 'manifest.json'
+            if not mf.is_file():
+                continue
+            try:
+                m = json.loads(mf.read_text(encoding='utf-8'))
+                out.append({
+                    'id': m.get('id', d.name),
+                    'profileId': pid,
+                    'profileName': m.get('profileName', ''),
+                    'fromVersion': m.get('fromVersion', 'previous'),
+                    'toVersion': m.get('toVersion', ''),
+                    'createdAt': m.get('createdAt', ''),
+                    'fileCount': len(m.get('overwritten') or []),
+                    'addedCount': len(m.get('added') or []),
+                    'zipBytes': m.get('zipBytes', 0),
+                })
+            except Exception:
+                pass
+        return out
+    if profile_id:
+        return read_profile(profile_id)
+    return {p['id']: read_profile(p['id']) for p in hub.state.get('profiles', [])}
+
+
+def rollback_update(hub, profile_id, snapshot_id=''):
+    with hub.LOCK:
+        p = next((x for x in hub.state['profiles'] if x['id'] == profile_id), None)
+        if not p:
+            raise ValueError('Launcher not found.')
+        prof_copy = dict(p)
+    exe = Path(prof_copy['exe'])
+    target_dir = exe.parent.resolve()
+    if target_dir == target_dir.parent or target_dir == hub.HOME or target_dir.is_relative_to(hub.DATA):
+        raise ValueError('Refusing to modify a drive root or Vicehub directory.')
+    check_exes = [exe]
+    if _is_lmb_profile(prof_copy):
+        check_exes.extend([target_dir / 'bin' / 'larp.exe', target_dir / 'bin' / 'larp-znver5.exe'])
+    for running_candidate in check_exes:
+        if _is_exe_running(running_candidate):
+            raise ValueError(f'{running_candidate.name} is currently running. Close the launcher/game first before rolling back.')
+
+    snaps = list_rollbacks(hub, profile_id)
+    if not snaps:
+        raise ValueError(f"No rollback snapshot available for {prof_copy['name']}.")
+    chosen = next((s for s in snaps if s['id'] == snapshot_id), None) if snapshot_id else snaps[0]
+    if not chosen:
+        raise ValueError('Rollback snapshot not found.')
+    snap_dir = _rollbacks_dir(hub, profile_id) / chosen['id']
+    manifest = json.loads((snap_dir / 'manifest.json').read_text(encoding='utf-8'))
+    zip_path = snap_dir / 'files.zip'
+    if not zip_path.is_file():
+        raise ValueError('Rollback archive is missing.')
+
+    restored = 0
+    removed = 0
+    with zipfile.ZipFile(zip_path, 'r') as zf:
+        for i in zf.infolist():
+            if i.is_dir():
+                continue
+            rel = i.filename.replace('\\', '/').lstrip('/')
+            dest = (target_dir / rel).resolve()
+            if not dest.is_relative_to(target_dir):
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            part = dest.with_name(dest.name + '.vhrb-' + uuid.uuid4().hex[:6])
+            try:
+                with zf.open(i, 'r') as src, part.open('wb') as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 256)
+                part.replace(dest)
+                restored += 1
+            finally:
+                part.unlink(missing_ok=True)
+
+    for rel in manifest.get('added') or []:
+        low = str(rel).replace('\\', '/').lstrip('/').lower()
+        if low == 'lmb.toml' or low.startswith('data/') or low.startswith('mods/'):
+            continue
+        dest = (target_dir / rel).resolve()
+        if dest.is_file() and dest.is_relative_to(target_dir):
+            try:
+                dest.unlink()
+                removed += 1
+            except OSError:
+                pass
+
+    from_ver = manifest.get('fromVersion') or ''
+    if from_ver and from_ver != 'previous':
+        meta = {
+            'tag': from_ver,
+            'rolledBackFrom': manifest.get('toVersion', ''),
+            'updatedAt': time.strftime('%Y-%m-%d %H:%M:%S'),
+        }
+        (target_dir / '.vicehub-release.json').write_text(json.dumps(meta, indent=2), encoding='utf-8')
+
+    with hub.LOCK:
+        p = next((x for x in hub.state['profiles'] if x['id'] == profile_id), None)
+        if p:
+            if from_ver and from_ver != 'previous':
+                p['installedVersion'] = from_ver
+            rs = p.get('releaseStatus')
+            if isinstance(rs, dict):
+                rs['installedVersion'] = from_ver
+                if rs.get('latestTag') and from_ver:
+                    rs['hasUpdate'] = not versions_match(from_ver, rs['latestTag'])
+            hub.event(f"{p['name']}: rolled back to {from_ver or 'previous version'} ({restored} files restored, {removed} removed)")
+            hub.persist()
+
+    return {
+        'ok': True,
+        'profile': prof_copy['name'],
+        'fromVersion': from_ver,
+        'toVersion': manifest.get('toVersion', ''),
+        'restored': restored,
+        'removed': removed,
+    }
+
+
+def apply_update(hub, profile_id, asset_name=''):
+    """Download the latest release ZIP (or LMB drop-in / split archive), snapshot overwritten files for rollback, and extract."""
+    prof_copy, url, exe, target_dir, is_lmb, latest, installed_ver, asset, update_mode = _resolve_update_target(
+        hub, profile_id, asset_name=asset_name, check_running=True
+    )
     lmb_toml_path = target_dir / 'lmb.toml'
     lmb_toml_backup = lmb_toml_path.read_bytes() if (is_lmb and lmb_toml_path.is_file()) else None
 
-    fd, tmp_path = tempfile.mkstemp(suffix='.zip', prefix='launcher-upd-', dir=hub.DATA / 'staging')
-    os.close(fd)
-    tmp = Path(tmp_path)
+    cache_zip = _preview_cache_path(hub, profile_id, latest['tag'], asset['name'])
+    used_cache = cache_zip.is_file() and zipfile.is_zipfile(cache_zip)
+    if used_cache:
+        tmp = cache_zip
+    else:
+        fd, tmp_path = tempfile.mkstemp(suffix='.zip', prefix='launcher-upd-', dir=hub.DATA / 'staging')
+        os.close(fd)
+        tmp = Path(tmp_path)
+
     extracted = 0
+    rollback_meta = None
     try:
-        _download_asset_to_zip(asset, tmp)
+        if not used_cache:
+            _download_asset_to_zip(asset, tmp)
 
         with zipfile.ZipFile(tmp, 'r') as zf:
-            infos = zf.infolist()
-            if not infos:
-                raise ValueError('Release ZIP is empty.')
-            if zf.testzip():
-                raise ValueError('Release ZIP is corrupted.')
-            for i in infos:
-                norm = i.filename.replace('\\', '/')
-                if norm.startswith('/') or ':' in norm or '..' in norm.split('/') or ((i.external_attr >> 16) & 0o170000) == 0o120000:
-                    raise ValueError('Release ZIP contains an unsafe path or symlink.')
-
-            prefix = _detect_strip_prefix(infos, exe.name)
-            exe_lower = exe.name.lower()
-            rel_names = []
-            for i in infos:
-                if i.is_dir():
-                    continue
-                rel = i.filename.replace('\\', '/').lstrip('/')
-                if prefix and rel.startswith(prefix):
-                    rel = rel[len(prefix):]
-                if rel:
-                    rel_names.append(rel.lower())
-            has_expected = any(r == exe_lower or r.endswith('/' + exe_lower) for r in rel_names)
-            if not has_expected and is_lmb and update_mode == 'dropin':
-                lmb_dropin_markers = ('bin/larp.exe', 'bin/larp-znver5.exe', 'bin/version.json', 'larp.exe', 'larp-znver5.exe')
-                has_expected = any(r in lmb_dropin_markers or r.endswith('/larp.exe') or r.endswith('/larp-znver5.exe') for r in rel_names)
-            if not has_expected:
-                raise ValueError(
-                    f"Selected ZIP ({asset['name']}) does not contain {exe.name}. Open Patch notes and choose the main launcher ZIP."
+            overwrite, add, _preserve, plan_entries = _inspect_update_zip(zf, exe, target_dir, is_lmb, update_mode, asset['name'])
+            if overwrite or add:
+                rollback_meta = _create_rollback_snapshot(
+                    hub, prof_copy, target_dir, installed_ver, latest['tag'],
+                    [x['rel'] for x in overwrite],
+                    [x['rel'] for x in add],
                 )
-            for i in infos:
-                if i.is_dir():
-                    continue
-                rel = i.filename.replace('\\', '/').lstrip('/')
-                if prefix and rel.startswith(prefix):
-                    rel = rel[len(prefix):]
-                if not rel:
-                    continue
-                dest = (target_dir / rel).resolve()
-                if not dest.is_relative_to(target_dir):
-                    raise ValueError('Release ZIP attempted to write outside the launcher folder.')
-                if is_lmb and _should_preserve_lmb_path(rel, dest):
-                    continue
+            for i, _rel, dest, _existed in plan_entries:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 part = dest.with_name(dest.name + '.vhupd-' + uuid.uuid4().hex[:6])
                 try:
@@ -708,7 +977,7 @@ def apply_update(hub, profile_id, asset_name=''):
                     'error': '',
                 }
                 mode_note = ' via drop-in' if update_mode == 'dropin' else (' via split archive' if update_mode == 'full_split' else '')
-                hub.event(f"{p['name']}: updated to {latest['tag']}{mode_note} ({extracted} files extracted)")
+                hub.event(f"{p['name']}: updated to {latest['tag']}{mode_note} ({extracted} files extracted; rollback snapshot saved)")
                 hub.persist()
 
         return {
@@ -718,6 +987,7 @@ def apply_update(hub, profile_id, asset_name=''):
             'updateMode': update_mode,
             'extracted': extracted,
             'profile': prof_copy['name'],
+            'rollbackId': rollback_meta['id'] if rollback_meta else '',
         }
     finally:
         tmp.unlink(missing_ok=True)

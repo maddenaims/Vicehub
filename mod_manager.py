@@ -20,13 +20,100 @@ KNOWN_MODS=[
 _VER_RE=re.compile(r'\bv?(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.]+)?)\b')
 _installer_sessions={}
 
-# ---------------------------------------------------------------- ViceHook / VISE compatibility
+# ---------------------------------------------------------------- Optional GitHub Token
+_GH_TOKEN_FILE=None
+_GH_TOKEN_HOSTS={'api.github.com','github.com'}
+
+def set_github_token_file(path):
+    global _GH_TOKEN_FILE
+    _GH_TOKEN_FILE=Path(path) if path else None
+
+def get_github_token():
+    env=(os.environ.get('VICEHUB_GITHUB_TOKEN') or '').strip()
+    if env:return env
+    if _GH_TOKEN_FILE and _GH_TOKEN_FILE.is_file():
+        try:
+            tok=_GH_TOKEN_FILE.read_text(encoding='utf-8').strip()
+            if tok:return tok
+        except OSError:
+            pass
+    return ''
+
+def set_github_token(token):
+    tok=str(token or '').strip()
+    if not tok:
+        clear_github_token()
+        return github_token_status()
+    if len(tok)<10 or any(c.isspace() for c in tok):
+        raise ValueError('Invalid GitHub token format. Paste a GitHub personal access token without spaces.')
+    if not _GH_TOKEN_FILE:
+        raise ValueError('Token storage path is not configured.')
+    _GH_TOKEN_FILE.parent.mkdir(parents=True,exist_ok=True)
+    tmp=_GH_TOKEN_FILE.with_suffix('.tmp')
+    tmp.write_text(tok,encoding='utf-8')
+    tmp.replace(_GH_TOKEN_FILE)
+    return github_token_status()
+
+def clear_github_token():
+    if _GH_TOKEN_FILE:
+        try:_GH_TOKEN_FILE.unlink(missing_ok=True)
+        except OSError:pass
+    return github_token_status()
+
+def github_token_status():
+    env=(os.environ.get('VICEHUB_GITHUB_TOKEN') or '').strip()
+    if env:
+        masked=(env[:4]+'...'+env[-4:]) if len(env)>=10 else '****'
+        return dict(configured=True,masked=masked,source='env')
+    if _GH_TOKEN_FILE and _GH_TOKEN_FILE.is_file():
+        try:
+            tok=_GH_TOKEN_FILE.read_text(encoding='utf-8').strip()
+            if tok:
+                masked=(tok[:4]+'...'+tok[-4:]) if len(tok)>=10 else '****'
+                return dict(configured=True,masked=masked,source='saved')
+        except OSError:
+            pass
+    return dict(configured=False,masked='',source='')
+
+def github_auth_headers(url):
+    host=(urllib.parse.urlsplit(str(url or '')).hostname or '').lower()
+    tok=get_github_token()
+    if tok and host in _GH_TOKEN_HOSTS:
+        return {'Authorization':'Bearer '+tok,'X-GitHub-Api-Version':'2022-11-28'}
+    return {}
+
+def github_rate_limit():
+    rate_url=urllib.parse.urlunparse(('https','api.github.com','/rate_limit','','',''))
+    raw=fetch(rate_url,2*1024*1024)
+    data=json.loads(raw.decode('utf-8',errors='replace'))
+    core=(data.get('resources') or {}).get('core') or data.get('rate') or {}
+    reset_ts=int(core.get('reset') or 0)
+    reset_str=time.strftime('%H:%M:%S',time.localtime(reset_ts)) if reset_ts else ''
+    return dict(
+        limit=int(core.get('limit') or 60),
+        remaining=int(core.get('remaining') or 0),
+        used=int(core.get('used') or 0),
+        reset=reset_ts,
+        resetAt=reset_str,
+        authenticated=bool(get_github_token()),
+    )
+
+# ---------------------------------------------------------------- ViceHook / VISE compatibility & Smart Dependencies
 _VICEHOOK_ONLY_EXPORTS=(b'phoneappadd',b'phoneappshown',b'vicemenu',b'vicelua')
 _VISE_ONLY_MARKERS=(b'vise_core.dll',b'scripthookvi')
 _VISE_LUAU_MARKERS=('phone_comms','social_feed','vise_core')
+_VI_RADIO_MARKERS=(b'vi_radio',b'viradio',b'viradio_register',b'vi_radio.asi',b'vi_radio.dll')
 _VICEHOOK_LOADER_FILES=('vicehook.dll','vicelua.asi','viceluau.asi','vicemenu.asi','vicejs.asi','vicemodsdk.asi')
 _VISE_LOADER_ROOT_FILES=('vise_core.dll','vise.ini','xinput1_4.dll')
 _MAX_BIN_SCAN=8*1024*1024
+
+KNOWN_DEPENDENCIES={
+    'vicehook':dict(id='vicehook',name='ViceHook',kind='framework',repo='0x000NULL/vicehook',files=('vicehook.dll',),installMode='mods',description='Core ASI & Lua/Luau script hook loader'),
+    'vise':dict(id='vise',name='VISE (VI Script Extender)',kind='framework',repo='letilav0/VISE',files=('vise_core.dll','vise.ini'),installMode='root',description='VI Script Extender with built-in ViceHook bridge'),
+    'viceluau':dict(id='viceluau',name='ViceLuau',kind='addon',repo='0x000NULL/vicehook',files=('viceluau.asi',),installMode='mods',description='Luau script runtime for ViceHook'),
+    'vicelua':dict(id='vicelua',name='ViceLua',kind='addon',repo='0x000NULL/vicehook',files=('vicelua.asi',),installMode='mods',description='Lua 5.4 script runtime for ViceHook'),
+    'vi_radio':dict(id='vi_radio',name='VI Radio (vi_radio)',kind='framework',repo='c4k3ss/vi_radio',files=('vi_radio.asi','viradio.asi','vi_radio.dll'),installMode='mods',description='Custom in-game radio station framework'),
+}
 
 def _find_file_ci(folder,filename):
     if not folder:return None
@@ -174,6 +261,172 @@ def check_compatibility(data,profile):
     req='vicehook' if 'vicehook' in compat else ('vise' if 'vise' in compat else '')
     req_label='ViceHook or VISE' if ('vicehook' in compat and 'vise' in compat) else ('ViceHook' if req=='vicehook' else 'VISE')
     return dict(compatible=True,status='needs_framework',launcherFramework=lf,launcherLabel=fw['label'],reason=f"No mod framework detected on {profile.get('name','this launcher')} yet — install {req_label} so this mod can load.",stripViceHook=False,routeMode='',requiredFramework=req)
+
+def detect_dependencies(files,content_dir=None,name='',source='',kind='',compat=None):
+    """Detect prerequisite frameworks/addons (ViceHook, VISE, ViceLuau, ViceLua, vi_radio) required by a mod."""
+    if kind=='installer':return []
+    norm=[str(f).replace('\\','/').strip('/') for f in (files or []) if f]
+    bases=[f.rsplit('/',1)[-1].lower() for f in norm]
+    base_set=set(bases)
+    name_l=(name or '').lower()
+    comp=compat or classify_package(files,content_dir,name,source,kind)
+    if comp.get('isLoader'):return []
+    deps=[]
+    c_list=list(comp.get('compat') or ['any'])
+    if 'any' not in c_list:
+        if 'vicehook' in c_list and 'vise' in c_list:
+            deps.append('vicehook_or_vise')
+        elif 'vicehook' in c_list:
+            deps.append('vicehook')
+        elif 'vise' in c_list:
+            deps.append('vise')
+    has_luau=any(b.endswith(('.luau','.vmod')) for b in bases)
+    has_lua=any(b.endswith('.lua') and not b.endswith('.luau') for b in bases)
+    if has_luau:deps.append('viceluau')
+    if has_lua:deps.append('vicelua')
+    is_viradio_pkg=bool(base_set & {'vi_radio.asi','viradio.asi','vi_radio.dll'}) or ('vi_radio' in name_l and 'apple' not in name_l)
+    needs_viradio=False
+    if not is_viradio_pkg:
+        if any(b in ('applemusicvi.asi','appleradio.dll') for b in base_set):
+            needs_viradio=True
+        cdir=Path(content_dir) if content_dir and Path(content_dir).is_dir() else None
+        if cdir and not needs_viradio:
+            for rel in norm:
+                low=rel.lower();base=low.rsplit('/',1)[-1]
+                fp=cdir/rel
+                if not fp.is_file():continue
+                if base.endswith(('.asi','.dll')) and base not in SHARED_DLLS:
+                    try:
+                        with fp.open('rb') as f:raw=f.read(_MAX_BIN_SCAN).lower()
+                        if any(m in raw for m in _VI_RADIO_MARKERS):
+                            needs_viradio=True;break
+                    except OSError:pass
+                elif base.endswith(('.ini','.json','.toml','.txt','.md')) and fp.stat().st_size<256*1024:
+                    try:
+                        txt=fp.read_text(encoding='utf-8',errors='ignore').lower()
+                        if 'vi_radio' in txt or 'viradio' in txt:
+                            needs_viradio=True;break
+                    except OSError:pass
+        if needs_viradio:
+            deps.append('vi_radio')
+    return deps
+
+def _has_launcher_file(profile,filenames):
+    exe=profile.get('exe') or ''
+    root=Path(exe).parent if exe else None
+    mods_dir=Path(profile['mods']) if profile.get('mods') else (root/'mods' if root else None)
+    search_dirs=[d for d in (mods_dir,root/'plugins' if root else None,root/'mods' if root else None,root) if d]
+    for d in search_dirs:
+        for fn in filenames:
+            if _find_file_ci(d,fn):return True
+    return False
+
+def _find_dep_in_library(h,dep_id):
+    spec=KNOWN_DEPENDENCIES.get(dep_id)
+    if not spec:return None
+    want_files=set(spec['files'])
+    want_repo=(spec.get('repo') or '').lower()
+    for item in listing(h):
+        comp=item.get('compatibility') or {}
+        if dep_id in ('vicehook','vise') and comp.get('isLoader') and comp.get('loaderFramework')==dep_id:
+            return item
+        gh_repo=((item.get('github') or {}).get('repo') or '').lower()
+        if want_repo and gh_repo==want_repo:
+            return item
+        item_bases={str(f).replace('\\','/').rsplit('/',1)[-1].lower() for f in (item.get('files') or [])}
+        if want_files & item_bases:
+            return item
+    return None
+
+def _dep_repo_url(repo):
+    return urllib.parse.urlunparse(('https','github.com','/'+repo,'','','')) if repo else ''
+
+def check_dependencies(h,data,profile):
+    """Evaluate whether all detected prerequisites for a mod are installed on the target launcher."""
+    fw=detect_framework(profile)
+    lf=fw['framework']
+    root_dir=None
+    if data.get('id'):
+        cand=library(h)/data['id']/'content'
+        if cand.is_dir():root_dir=cand
+    comp=data.get('compatibility') or classify_package(data.get('files') or [],root_dir,data.get('name',''),data.get('source',''),data.get('kind',''))
+    req_keys=detect_dependencies(data.get('files') or [],root_dir,data.get('name',''),data.get('source',''),data.get('kind',''),compat=comp)
+    missing=[];satisfied=[]
+    def add_missing(dep_id,reason):
+        spec=KNOWN_DEPENDENCIES[dep_id]
+        lib=_find_dep_in_library(h,dep_id)
+        repo=spec.get('repo','')
+        missing.append(dict(
+            id=dep_id,
+            name=spec['name'],
+            kind=spec['kind'],
+            description=spec['description'],
+            reason=reason,
+            githubRepo=repo,
+            url=_dep_repo_url(repo),
+            libraryId=lib['id'] if lib else '',
+            libraryName=lib['name'] if lib else '',
+            canOneClick=bool(lib or repo),
+        ))
+    for key in req_keys:
+        if key=='vicehook_or_vise':
+            if lf in ('vicehook','vise'):
+                satisfied.append(dict(id=lf,name='VISE' if lf=='vise' else 'ViceHook'))
+            else:
+                add_missing('vicehook','No script hook framework detected yet. Install ViceHook (or VISE) so this mod can load.')
+                add_missing('vise','Alternative script extender with built-in ViceHook bridge.')
+        elif key=='vicehook':
+            if lf=='vicehook':satisfied.append(dict(id='vicehook',name='ViceHook'))
+            elif lf=='none':add_missing('vicehook','Requires ViceHook, which is not installed on this launcher yet.')
+        elif key=='vise':
+            if lf=='vise':satisfied.append(dict(id='vise',name='VISE (VI Script Extender)'))
+            elif lf=='none':add_missing('vise','Requires VISE, which is not installed on this launcher yet.')
+        elif key=='viceluau':
+            if lf=='vise' or fw.get('hasViceLuau'):
+                satisfied.append(dict(id='viceluau',name='ViceLuau' if lf!='vise' else 'VISE Luau'))
+            elif lf=='vicehook':
+                add_missing('viceluau','This mod includes .luau/.vmod scripts, which require ViceLuau.asi on ViceHook.')
+        elif key=='vicelua':
+            if fw.get('hasViceLua'):
+                satisfied.append(dict(id='vicelua',name='ViceLua'))
+            elif lf=='vicehook':
+                add_missing('vicelua','This mod includes .lua scripts, which require ViceLua.asi on ViceHook.')
+        elif key=='vi_radio':
+            if _has_launcher_file(profile,KNOWN_DEPENDENCIES['vi_radio']['files']):
+                satisfied.append(dict(id='vi_radio',name='VI Radio (vi_radio)'))
+            else:
+                add_missing('vi_radio','Requires the vi_radio framework so custom radio stations can register in-game.')
+    return dict(ok=len(missing)==0,launcherFramework=lf,missing=missing,satisfied=satisfied)
+
+def install_dependency(h,args):
+    """One-click install a missing prerequisite from the local Mod Library or GitHub."""
+    dep_id=str(args.get('dep') or '').strip().lower()
+    profile_id=str(args.get('profile') or '').strip()
+    pkg_id=str(args.get('packageId') or '').strip()
+    if dep_id not in KNOWN_DEPENDENCIES:
+        raise ValueError('Unknown dependency: '+dep_id)
+    p=next((x for x in h.state['profiles'] if x['id']==profile_id),None)
+    if not p:raise ValueError('Launcher not found.')
+    spec=KNOWN_DEPENDENCIES[dep_id]
+    lib=None
+    if pkg_id:
+        try:_,lib=package(h,pkg_id)
+        except ValueError:lib=None
+    if not lib:
+        lib=_find_dep_in_library(h,dep_id)
+    if lib:
+        if not any(i['profile']==profile_id for i in lib.get('installations') or []):
+            install(h,{'mod':lib['id'],'profile':profile_id,'mode':spec.get('installMode','mods'),'allowOverrides':True})
+        return dict(ok=True,dep=dep_id,name=spec['name'],source='library',packageId=lib['id'],launcher=p['name'])
+    repo=spec.get('repo')
+    if not repo:
+        raise ValueError(f'{spec["name"]} is not in your library and has no automatic GitHub source.')
+    import github_mods
+    report,added=github_mods.add(h,{'url':repo,'name':spec['name']})
+    if not added:
+        raise ValueError(f'Could not download {spec["name"]} from GitHub.')
+    install(h,{'mod':added,'profile':profile_id,'mode':spec.get('installMode','mods'),'allowOverrides':True})
+    return dict(ok=True,dep=dep_id,name=spec['name'],source='github',packageId=added,launcher=p['name'])
 
 def _backup_and_remove(h,path):
     p=Path(path)
@@ -796,12 +1049,23 @@ def url_ok(url):
 
 class Redirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,req,fp,code,msg,headers,newurl):
-        url_ok(newurl);return super().redirect_request(req,fp,code,msg,headers,newurl)
+        url_ok(newurl)
+        new_req=super().redirect_request(req,fp,code,msg,headers,newurl)
+        if new_req is not None:
+            host=(urllib.parse.urlsplit(newurl).hostname or '').lower()
+            if host not in _GH_TOKEN_HOSTS:
+                for k in list(new_req.headers.keys()):
+                    if k.lower()=='authorization':del new_req.headers[k]
+                for k in list(new_req.unredirected_hdrs.keys()):
+                    if k.lower()=='authorization':del new_req.unredirected_hdrs[k]
+        return new_req
 
 def fetch(url,limit=3*1024*1024,data=None):
     url_ok(url)
     op=urllib.request.build_opener(Redirects())
-    with op.open(urllib.request.Request(url,data=data,headers={'User-Agent':'Vicehub/2.0 (local mod library)'}),timeout=20) as r:
+    hdrs={'User-Agent':'Vicehub/2.4 (local mod library)'}
+    hdrs.update(github_auth_headers(url))
+    with op.open(urllib.request.Request(url,data=data,headers=hdrs),timeout=20) as r:
         raw=r.read(limit+1)
         if len(raw)>limit:raise ValueError('Download exceeds size limit.')
         return raw
@@ -811,8 +1075,10 @@ def download(url,folder,limit=MAX_ZIP,zip_only=True,allow_exe=False):
     url_ok(url)
     op=urllib.request.build_opener(Redirects())
     fd,name=tempfile.mkstemp(suffix='.download.partial',dir=folder);path=Path(name)
+    hdrs={'User-Agent':'Vicehub/2.4 (local mod library)'}
+    hdrs.update(github_auth_headers(url))
     try:
-        with os.fdopen(fd,'wb') as out,op.open(urllib.request.Request(url,headers={'User-Agent':'Vicehub/2.0 (local mod library)'}),timeout=60) as r:
+        with os.fdopen(fd,'wb') as out,op.open(urllib.request.Request(url,headers=hdrs),timeout=60) as r:
             total=int(r.headers.get('Content-Length') or 0)
             if total>limit:raise ValueError('This download is over the 16 GB limit.')
             done=0

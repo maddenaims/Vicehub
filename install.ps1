@@ -133,7 +133,7 @@ try {
     }
 
     if ($InstallDir -ne $source) {
-        $files = 'server.py', 'app_update.py', 'VERSION', 'update.js', 'settings_manager.py', 'mod_manager.py', 'mod_profiles.py', 'diagnostics.py', 'playtime.py', 'backup_manager.py', 'github_mods.py', 'save_manager.py', 'session_sync.py', 'recordings.py', 'clips.py', 'projects.py', 'customize.py', 'site_browser.py', 'discovery.py', 'fastermp.py', 'launcher_updates.py', 'launcher_installer.py',
+        $files = 'server.py', 'app_update.py', 'VERSION', 'update.js', 'settings_manager.py', 'mod_manager.py', 'mod_profiles.py', 'diagnostics.py', 'playtime.py', 'backup_manager.py', 'image_inpaint.py', 'github_mods.py', 'save_manager.py', 'session_sync.py', 'recordings.py', 'clips.py', 'projects.py', 'customize.py', 'site_browser.py', 'discovery.py', 'fastermp.py', 'launcher_updates.py', 'launcher_installer.py',
             'index.html', 'settings.js', 'browse.js', 'github.js', 'saves.js', 'recordings.js', 'timeline.js', 'image_editor.js', 'customize.js', 'fastermp.js', 'launcher_updates.js', 'diagnostics.js', 'command_palette.js',
             'Desktop.cs', 'Vicehub.ico', 'Vicehub.exe.config', 'Build Desktop.ps1', 'Start Vicehub.cmd', 'uninstall.ps1', 'README.md', 'CHANGELOG.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md'
         if (Test-Path (Join-Path $InstallDir 'server.py')) {

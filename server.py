@@ -20,6 +20,7 @@ import session_sync
 import diagnostics
 import playtime
 import backup_manager
+import image_inpaint
 import re
 import tempfile
 from urllib.parse import urlsplit, parse_qs
@@ -38,6 +39,7 @@ def ensure_hub_folders():
         (DATA / sub).mkdir(parents=True, exist_ok=True)
 
 ensure_hub_folders()
+mod_manager.set_github_token_file(DATA / 'github-token.txt')
 if not CONFIG.exists() and (DATA/'state.json').exists():
     shutil.copy2(DATA/'state.json',CONFIG)
 
@@ -265,7 +267,7 @@ def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
     hub = sys.modules[__name__]
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),modLoadouts=mod_profiles.loadouts_listing(hub),modConflicts=mod_profiles.scan_conflicts(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),modLoadouts=mod_profiles.loadouts_listing(hub),modConflicts=mod_profiles.scan_conflicts(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -315,6 +317,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/capture-status': return self.respond(recordings.live_status(sys.modules[__name__]) or {})
             if self.path=='/api/recordings': return self.respond(recordings.listing(sys.modules[__name__],recordings.live_status(sys.modules[__name__])))
             if self.path=='/api/projects': return self.respond(projects.listing(sys.modules[__name__]))
+            if self.path=='/api/image-inpaint-status': return self.respond(image_inpaint.status())
             if self.path.startswith('/media/'): return self.stream(recordings.path_for(sys.modules[__name__],urlsplit(self.path).path.split('/')[-1]))
             if self.path.startswith('/thumb/'):
                 tp = recordings.thumbnail_for(sys.modules[__name__], urlsplit(self.path).path.split('/')[-1])
@@ -341,10 +344,23 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/preset-preview':
                 with LOCK:return self.respond(settings_manager.preview(sys.modules[__name__],query['id'][0]))
             if route.path=='/api/mod-downloads': return self.respond(mod_manager.downloads(query['url'][0]))
+            if route.path=='/api/mod-deps':
+                with LOCK:
+                    hub=sys.modules[__name__]
+                    _,data=mod_manager.package(hub,query['mod'][0])
+                    p=next((x for x in state['profiles'] if x['id']==query['profile'][0]),None)
+                    if not p: raise ValueError('Launcher not found.')
+                    return self.respond(mod_manager.check_dependencies(hub,data,p))
             if route.path=='/api/mod-plan':
                 with LOCK:
-                    _,_,_,entries,compat_info,skipped=mod_manager.plan_with_compat(sys.modules[__name__],query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0],allow_overrides=(query.get('allowOverrides',[''])[0]=='1'))
-                    return self.respond({'files':entries,'compatibility':compat_info,'skipped':skipped})
+                    hub=sys.modules[__name__]
+                    _,data,p,entries,compat_info,skipped=mod_manager.plan_with_compat(hub,query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0],allow_overrides=(query.get('allowOverrides',[''])[0]=='1'))
+                    deps=mod_manager.check_dependencies(hub,data,p)
+                    return self.respond({'files':entries,'compatibility':compat_info,'skipped':skipped,'dependencies':deps})
+            if route.path=='/api/launcher-update-preview':
+                return self.respond(launcher_updates.preview_update(sys.modules[__name__],query['id'][0],query.get('asset',[''])[0]))
+            if route.path=='/api/launcher-rollbacks':
+                with LOCK: return self.respond({'rollbacks':launcher_updates.list_rollbacks(sys.modules[__name__],query.get('id',[''])[0])})
             if route.path=='/api/mod-loadout-preview':
                 with LOCK: return self.respond(mod_profiles.preview_loadout(sys.modules[__name__],query['id'][0]))
             if route.path=='/api/mod-conflicts':
@@ -355,6 +371,12 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK: return self.respond(mod_profiles.read_mod_config(sys.modules[__name__],query['mod'][0],query['profile'][0],query['relative'][0]))
             if route.path=='/api/doctor':
                 with LOCK: return self.respond(diagnostics.run_doctor(sys.modules[__name__]))
+            if route.path=='/api/storage-overview':
+                with LOCK: return self.respond(diagnostics.storage_overview(sys.modules[__name__]))
+            if route.path=='/api/github-token':
+                return self.respond(mod_manager.github_token_status())
+            if route.path=='/api/github-rate-limit':
+                return self.respond(mod_manager.github_rate_limit())
             if route.path=='/api/crash-inspect':
                 with LOCK: return self.respond(diagnostics.inspect_crash(sys.modules[__name__],query.get('profile',[''])[0]))
             if route.path=='/api/benchmarks':
@@ -404,9 +426,13 @@ class Handler(BaseHTTPRequestHandler):
                 if length<=0 or length>64*1024*1024: raise ValueError('Choose a ZIP smaller than 64 MB.')
                 with LOCK:
                     import_zip(self.rfile.read(length)); return self.respond(view())
-            max_json=24*1024*1024 if self.path=='/api/proj-save-image' else 1024*1024
+            max_json=24*1024*1024 if self.path in ('/api/proj-save-image','/api/image-inpaint') else 1024*1024
             if length>max_json: raise ValueError('Request too large.')
             args=json.loads(self.rfile.read(length)); action=self.path.removeprefix('/api/')
+            if action=='image-inpaint':
+                return self.respond(image_inpaint.inpaint(args.get('image',''),args.get('mask',''),args.get('mode','auto'),args.get('radius',5)))
+            if action=='image-inpaint-install':
+                return self.respond(image_inpaint.start_install(args.get('engine','')))
             if action=='shutdown':
                 self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
             if action=='pick-path':
@@ -449,6 +475,24 @@ class Handler(BaseHTTPRequestHandler):
                 hub=sys.modules[__name__]
                 res=launcher_updates.apply_update(hub,args['id'],args.get('asset',''))
                 with LOCK: return self.respond(dict(view(),launcherUpdate=res))
+            if action=='launcher-rollback':
+                hub=sys.modules[__name__]
+                res=launcher_updates.rollback_update(hub,args['id'],args.get('snapshot',''))
+                with LOCK: return self.respond(dict(view(),launcherRollback=res))
+            if action=='mod-install-dep':
+                hub=sys.modules[__name__]
+                res=mod_manager.install_dependency(hub,args)
+                with LOCK: persist(); return self.respond(dict(view(),depInstall=res))
+            if action=='github-token-save':
+                st=mod_manager.set_github_token(args.get('token',''))
+                rl=None
+                if args.get('test'):
+                    try: rl=mod_manager.github_rate_limit()
+                    except Exception as ex: rl={'error':str(ex)}
+                with LOCK: event('Saved GitHub API token'); persist(); return self.respond(dict(view(),githubToken=st,rateLimit=rl))
+            if action=='github-token-clear':
+                st=mod_manager.clear_github_token()
+                with LOCK: event('Removed GitHub API token'); persist(); return self.respond(dict(view(),githubToken=st))
             if action=='launcher-mark-current':
                 hub=sys.modules[__name__]
                 launcher_updates.mark_current(hub,args['id'],args.get('tag',''))

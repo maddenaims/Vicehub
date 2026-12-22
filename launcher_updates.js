@@ -224,6 +224,10 @@
       await checkUpdates(profileId);
       return;
     }
+    if(opt === 'rollback'){
+      await runRollback(profileId);
+      return;
+    }
     if(opt === 'launch-ui'){
       try{
         if(typeof window.launchWithCheck === 'function'){
@@ -377,6 +381,42 @@
     return out.join('');
   }
 
+  function renderUpdateDiffHtml(d){
+    const sum = d.summary || {};
+    const files = d.files || {};
+    const ov = files.overwrite || [], add = files.add || [], pres = files.preserve || [];
+    return `
+      <div style="margin:10px 0;padding:12px 14px;border-radius:10px;border:1px solid var(--line);background:#10141a">
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px">
+          <strong>File-Diff Preview (${esc(d.asset || '')})</strong>
+          <span class="lu-pill" style="background:#3a2d18;color:#ffd073;border-color:#705524">${sum.overwrite || 0} overwrite</span>
+          <span class="lu-pill">${sum.add || 0} new</span>
+          ${sum.preserve ? `<span class="lu-pill" style="background:#1c2b3a;color:#8cc8ff;border-color:#35567a">${sum.preserve} protected</span>` : ''}
+          ${sum.configsTouched ? `<span class="lu-pill" style="background:#3d1f24;color:#ff9e9e;border-color:#7d3a44">⚠ ${sum.configsTouched} config(s) overwritten</span>` : ''}
+        </div>
+        <p class="small" style="margin:0 0 8px">Vicehub automatically saves a rollback snapshot of every overwritten file before applying the update.</p>
+        ${ov.length ? `<details open style="margin:6px 0"><summary class="small" style="cursor:pointer;color:#ffd073"><strong>Will overwrite (${sum.overwrite})</strong></summary><div style="max-height:140px;overflow:auto;margin-top:4px;font:12px/1.5 Consolas,monospace">${ov.map(f => `<div>${f.isConfig ? '<span style="color:#ff9e9e">[CFG]</span> ' : ''}${esc(f.rel)} <span class="small">(${(f.size/1024).toFixed(1)} KB)</span></div>`).join('')}</div></details>` : ''}
+        ${add.length ? `<details style="margin:6px 0"><summary class="small" style="cursor:pointer;color:var(--accent)"><strong>New files (${sum.add})</strong></summary><div style="max-height:140px;overflow:auto;margin-top:4px;font:12px/1.5 Consolas,monospace">${add.map(f => `<div>+ ${esc(f.rel)}</div>`).join('')}</div></details>` : ''}
+        ${pres.length ? `<details style="margin:6px 0"><summary class="small" style="cursor:pointer;color:#8cc8ff"><strong>Protected &amp; preserved (${sum.preserve})</strong></summary><div style="max-height:110px;overflow:auto;margin-top:4px;font:12px/1.5 Consolas,monospace">${pres.map(f => `<div>🛡 ${esc(f.rel)}</div>`).join('')}</div></details>` : ''}
+      </div>
+    `;
+  }
+
+  async function runRollback(profileId, snapId=''){
+    const snaps = (state?.launcherRollbacks || {})[profileId] || [];
+    const snap = snaps.find(s => s.id === snapId) || snaps[0];
+    const ver = snap?.fromVersion || 'previous version';
+    if(!confirm(`Roll back this launcher to ${ver}? Close the game/launcher first. All overwritten files from that snapshot will be restored.`)) return;
+    try{
+      const data = await luPost('launcher-rollback', {id: profileId, snapshot: snapId || snap?.id || ''});
+      const res = data.launcherRollback || {};
+      state = data;
+      const dlg = $('#luPatchModal'); if(dlg?.open) dlg.close();
+      render();
+      toast(`Rolled back ${res.profile || 'launcher'} to ${res.fromVersion || 'previous'} (${res.restored || 0} restored, ${res.removed || 0} removed).`);
+    }catch(err){ toast(err.message); }
+  }
+
   function openPatchNotes(profileId){
     const p = (state.profiles || []).find(x => x.id === profileId);
     if(!p || !p.releaseStatus) return;
@@ -388,6 +428,8 @@
     const assetPicker = modeNote + (zips.length > 1
       ? `<label style="margin:10px 0 5px">Release ZIP to extract</label><select id="luModalAsset">${zips.map(z => `<option value="${esc(z.name)}" ${z.name===defName?'selected':''}>${esc(z.name)}${z.isSplit ? ' [split archive]' : ''} (${(z.size/1024/1024).toFixed(1)} MB)</option>`).join('')}</select>`
       : (defName ? `<div class="small" style="margin-bottom:8px">ZIP asset: <code>${esc(defName)}</code>${rs.defaultZip?.isSplit ? ' [split archive]' : ''}${rs.defaultZip?.size ? ' (' + (rs.defaultZip.size/1024/1024).toFixed(1) + ' MB)' : ''}</div>` : '<div class="notice" style="margin:8px 0">This release has no .zip asset. Follow the patch notes or open the release page to update manually.</div>'));
+    const snaps = (state.launcherRollbacks || {})[p.id] || [];
+    const rbHtml = snaps.length ? `<div style="margin:10px 0;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:#12171e"><div class="small" style="margin-bottom:6px"><strong>Rollback Snapshots (${snaps.length})</strong></div>${snaps.map(s => `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0"><span class="small"><strong>${esc(s.fromVersion)}</strong> (before ${esc(s.toVersion)}) · ${esc(s.createdAt)} · ${s.fileCount} files</span><button type="button" class="lu-btn" data-lu-rollback="${esc(p.id)}" data-lu-snap="${esc(s.id)}">Rollback ↩</button></div>`).join('')}</div>` : '';
 
     const body = $('#luPatchModalBody');
     body.innerHTML = `
@@ -404,8 +446,11 @@
       </div>
       <div class="lu-notes-box">${renderMarkdown(rs.body)}</div>
       ${assetPicker}
+      <div id="luDiffBox"></div>
+      ${rbHtml}
       <div class="actions" style="align-items:center">
         ${rs.hasUpdate ? `<button type="button" data-lu-mark="${esc(p.id)}">Mark as current</button>` : ''}
+        ${defName ? `<button type="button" data-lu-preview="${esc(p.id)}">Preview file changes</button>` : ''}
         <button type="button" onclick="document.getElementById('luPatchModal').close()">Close</button>
         ${defName ? `<span class="lu-upd-wrap"><button type="button" class="primary" data-lu-modal-update="${esc(p.id)}" ${lu.updatingId===p.id?'disabled':''}>${lu.updatingId===p.id?'Updating…':'Update'}</button>${infoCircleHtml()}</span>` : ''}
       </div>
@@ -414,6 +459,8 @@
   }
 
   function buildOptionsMenu(p){
+    const snaps = (state?.launcherRollbacks || {})[p.id] || [];
+    const latestSnap = snaps[0];
     const wrap = document.createElement('span');
     wrap.className = 'lu-menu-wrap';
     wrap.innerHTML = `
@@ -427,6 +474,7 @@
         ${p.mods ? `<button type="button" role="menuitem" data-lu-opt="open-mods" data-id="${esc(p.id)}"><span>Open mods folder</span><span class="lu-k">↗</span></button>` : ''}
         ${p.saves ? `<button type="button" role="menuitem" data-lu-opt="open-saves" data-id="${esc(p.id)}"><span>Open saves folder</span><span class="lu-k">↗</span></button>` : ''}
         ${p.releaseUrl ? `<div class="lu-sep"></div><button type="button" role="menuitem" data-lu-opt="check-update" data-id="${esc(p.id)}"><span>Check for updates</span><span class="lu-k">↻</span></button>` : ''}
+        ${latestSnap ? `<button type="button" role="menuitem" class="warn" data-lu-opt="rollback" data-id="${esc(p.id)}"><span>Rollback to ${esc(latestSnap.fromVersion)}</span><span class="lu-k">↩</span></button>` : ''}
       </div>
     `;
     return wrap;
@@ -675,6 +723,28 @@
     }
     if(b.dataset.luCheck){
       await checkUpdates(b.dataset.luCheck);
+      return;
+    }
+    if(b.dataset.luPreview){
+      const pid = b.dataset.luPreview;
+      const asset = $('#luModalAsset')?.value || '';
+      const box = $('#luDiffBox');
+      b.disabled = true; b.textContent = 'Downloading & diffing…';
+      if(box) box.innerHTML = '<div class="small" style="margin:8px 0">Downloading release archive to inspect file changes (cached for one-click Update)…</div>';
+      try{
+        const r = await fetch('/api/launcher-update-preview?' + new URLSearchParams({id: pid, asset}));
+        const d = await r.json();
+        if(!r.ok) throw Error(d.error || 'Preview failed');
+        if(box) box.innerHTML = renderUpdateDiffHtml(d);
+      }catch(err){
+        if(box) box.innerHTML = `<div class="notice" style="margin:8px 0">${esc(err.message)}</div>`;
+      }finally{
+        b.disabled = false; b.textContent = 'Preview file changes';
+      }
+      return;
+    }
+    if(b.dataset.luRollback){
+      await runRollback(b.dataset.luRollback, b.dataset.luSnap || '');
       return;
     }
     if(b.dataset.luNotes){

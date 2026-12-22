@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0
+
+- **Image & Thumbnail Studio + Pixel Object Removal Suite (`image_editor.js`, `image_inpaint.py`, `recordings.js`, `server.py`)**: Upgraded the screenshot editor into a full studio with multi-aspect canvas presets (`16:9`, `9:16`, `1:1`, `21:9`), one-click thumbnail templates, reusable custom layouts, 7 color-grade presets, a 16-item Gaming & Vice Sticker/Badge Pack (vector arrows, retro sun/palm, LIVE/NEW/4K/FPS/RT/VS badges), FPS telemetry cards pulling live CapFrameX stats, 40-step Undo/Redo, layer visibility/locking/blend modes, magnetic center snapping, YouTube safe-zone overlay, and PNG/JPEG/WebP + clipboard export.
+- **Magic Remove, Clone Stamp, Pixel Eraser & Box/Lasso Select**: Brush over HUD elements, watermarks, or unwanted objects to remove and reconstruct the background using either the zero-dependency built-in Canvas Patch Fill or an optional local Python/AI backend (`image_inpaint.py` supporting one-click OpenCV C++ Telea/Navier-Stokes or LaMa Neural AI installation), plus Clone Stamp (`Alt+Click`), feathered Pixel Eraser, and Box/Lasso Select with Delete, Magic Fill, Invert, and Crop.
+- **Smart Mod Dependency Checks (`mod_manager.py`, `browse.js`, `server.py`)**: Detects required frameworks and libraries (`ViceHook`, `VISE`, `ViceLuau`, `ViceLua`, `vi_radio`) before installing mods, flags missing prerequisites in the install plan, and offers one-click installation from the local Mod Library or GitHub.
+- **Launcher Update File-Diff Preview & One-Click Rollback (`launcher_updates.py`, `launcher_updates.js`, `server.py`)**: Preview upstream release notes and exact overwritten, new, and protected files before applying a compatibility-layer update, with automatic pre-update rollback snapshots and one-click Rollback if a build breaks mods.
+- **Shader Cache Cleaner & Storage Manager in Doctor (`diagnostics.py`, `diagnostics.js`, `server.py`)**: One-click clearing of stale NVIDIA, DirectX, AMD, and per-launcher shader caches plus a disk-usage breakdown for backups, mod archives, saves, and recordings with safe cleanup.
+- **Optional GitHub Personal Access Token (`fastermp.py`, `settings.js`, `server.py`)**: Add an optional local GitHub token in **Hub settings** (stored locally in `data/github-token.txt` and excluded from Hub Backup ZIPs) to raise GitHub API rate limits from 60 to 5,000 requests/hour.
+- **Browse Mods Markdown Rendering Fix (`browse.js`)**: Cleanly renders Markdown formatting in mod descriptions and comments inside the hovering detail modal.
+
 ## 2.3.0
 
 - **Browse Mods Expanding Hovering Detail Panel & Apple-Style Radial Preloader**: Clicking a mod card on **Browse Mods** now overlays a frosted circular 12-spoke Apple-style radial spinner while mod details and the hero image preload, then smoothly expands the clicked card into a centered hovering detail panel over a blurred backdrop (close via outside click, top-right `×`, or `Esc`, with clean in-flight cancellation).

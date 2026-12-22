@@ -1,6 +1,6 @@
 // Diagnostics (Doctor, Crash Drawer, Safe Mode), Playtime & Benchmark Compare, and Hub Backup Wizard.
 (()=>{
-let diagTab='doctor',doctorData=null,crashData=null,benchRuns=null,benchSelected=new Set(),benchCompare=null,backupData=null;
+let diagTab='doctor',doctorData=null,storageData=null,crashData=null,benchRuns=null,benchSelected=new Set(),benchCompare=null,backupData=null;
 
 function fmtDuration(sec){
  sec=Math.max(0,Math.round(Number(sec)||0));
@@ -24,9 +24,10 @@ window.homeDiagBanners=function(){
 };
 
 async function fetchDoctor(){
- try{const r=await fetch('/api/doctor');const d=await r.json();if(!r.ok)throw Error(d.error);doctorData=d}catch(e){toast(e.message)}
+ try{const [r1,r2]=await Promise.all([fetch('/api/doctor'),fetch('/api/storage-overview')]);const d1=await r1.json(),d2=await r2.json();if(!r1.ok)throw Error(d1.error);doctorData=d1;if(r2.ok)storageData=d2}catch(e){toast(e.message)}
  if(page==='tools')renderTools();
 }
+function fmtMb(bytes){const mb=(Number(bytes)||0)/1048576;return mb>=1024?(mb/1024).toFixed(2)+' GB':mb.toFixed(1)+' MB'}
 async function fetchCrash(profileId=''){
  try{const r=await fetch('/api/crash-inspect?'+new URLSearchParams(profileId?{profile:profileId}:{}));const d=await r.json();if(!r.ok)throw Error(d.error);crashData=d}catch(e){toast(e.message)}
  if(page==='tools')renderTools();
@@ -46,10 +47,21 @@ async function fetchBackups(){
  if(page==='tools')renderTools();
 }
 
+function renderShaderAndStorageCards(){
+ if(!storageData)return '';
+ const sc=storageData.shaderCaches||{buckets:[],totalBytes:0,totalFiles:0};
+ const st=storageData.storage||{buckets:[],totalBytes:0};
+ const scRows=(sc.buckets||[]).map(b=>`<label class="row" style="cursor:pointer"><div style="display:flex;align-items:center;gap:10px;min-width:0"><input type="checkbox" class="shader-pick" value="${esc(b.id)}" ${b.exists&&b.files>0?'checked':''} ${!b.exists?'disabled':''} style="width:auto"><div><strong>${esc(b.label)}</strong> <span class="small">${esc(b.category)}</span><div class="small">${b.exists?`${b.files} file(s) · ${fmtMb(b.bytes)}`:'Not present on this PC'}</div></div></div><div><strong>${b.exists?fmtMb(b.bytes):'—'}</strong></div></label>`).join('');
+ const palette=['#bded94','#74b9ff','#ffbe76','#ff7675','#a29bfe','#55efc4','#fdcb6e','#81ecec'];
+ const maxB=Math.max(st.totalBytes||1,1);
+ const barSegs=(st.buckets||[]).filter(b=>b.bytes>0).map((b,i)=>`<div title="${esc(b.label)}: ${fmtMb(b.bytes)}" style="height:100%;width:${Math.max(1,(b.bytes/maxB)*100).toFixed(2)}%;background:${palette[i%palette.length]}"></div>`).join('');
+ const stRows=(st.buckets||[]).map((b,i)=>`<div class="row"><div><div style="display:flex;align-items:center;gap:8px"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${palette[i%palette.length]}"></span><strong>${esc(b.label)}</strong><span class="small">${b.files} file(s)</span></div><span class="small">${esc(b.cleanNote)}</span></div><div class="actions" style="margin:0;align-items:center"><strong>${fmtMb(b.bytes)}</strong>${b.cleanable&&b.files>0?`<button type="button" data-clean-storage="${esc(b.id)}" data-clean-label="${esc(b.label)}">Clean</button>`:''}</div></div>`).join('');
+ return `<div class="card" style="padding:18px;margin-top:20px"><div class="sectionhead" style="margin-top:0"><div><h2 style="margin:0">Shader Cache Cleaner</h2><span class="small">Total: ${fmtMb(sc.totalBytes)} across ${sc.totalFiles} file(s) · Close games before clearing</span></div><div class="actions" style="margin:0"><button type="button" id="clearSelectedShaders" class="primary">Clear selected caches</button></div></div>${scRows||'<p class="small">No shader cache directories detected.</p>'}</div><div class="card" style="padding:18px;margin-top:16px"><div class="sectionhead" style="margin-top:0"><div><h2 style="margin:0">Vicehub Storage Manager</h2><span class="small">Total tracked: ${fmtMb(st.totalBytes)} · Mods, saves &amp; recordings are never auto-deleted</span></div></div><div style="display:flex;height:10px;border-radius:6px;overflow:hidden;background:#1d242c;margin:8px 0 14px">${barSegs}</div>${stRows}</div>`;
+}
 function renderDoctorTab(){
  if(!doctorData){fetchDoctor();return '<div class="empty">Running system health checks…</div>'}
  const d=doctorData;
- return `<div class="library-summary"><div><strong style="color:var(--accent)">${d.passed}</strong><span>Passed</span></div><div><strong style="color:#ffbe76">${d.warnings}</strong><span>Warnings</span></div><div><strong style="color:#ff8a8a">${d.errors}</strong><span>Errors</span></div></div><div class="sectionhead"><span class="small">Checked ${esc(d.checkedAt)}</span><button type="button" id="rerunDoctor" class="primary">Re-run health check</button></div>${(d.checks||[]).map(c=>{const pill=c.status==='ok'?'fw-any':(c.status==='warn'?'fw-vise':'fw-conflict');const lbl=c.status==='ok'?'OK':(c.status==='warn'?'Warning':'Error');return `<div class="row"><div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="fw-pill ${pill}">${lbl}</span><strong>${esc(c.title)}</strong><span class="small">${esc(c.category)}</span></div><span class="small">${esc(c.detail)}</span></div><div class="actions">${c.fixAction?`<button type="button" class="primary" data-doctor-fix="${esc(c.fixAction)}" data-doctor-args="${esc(JSON.stringify(c.fixArgs||{}))}">${esc(c.fixLabel||'Fix')}</button>`:''}</div></div>`}).join('')}`;
+ return `<div class="library-summary"><div><strong style="color:var(--accent)">${d.passed}</strong><span>Passed</span></div><div><strong style="color:#ffbe76">${d.warnings}</strong><span>Warnings</span></div><div><strong style="color:#ff8a8a">${d.errors}</strong><span>Errors</span></div></div><div class="sectionhead"><span class="small">Checked ${esc(d.checkedAt)}</span><button type="button" id="rerunDoctor" class="primary">Re-run health check</button></div>${(d.checks||[]).map(c=>{const pill=c.status==='ok'?'fw-any':(c.status==='warn'?'fw-vise':'fw-conflict');const lbl=c.status==='ok'?'OK':(c.status==='warn'?'Warning':'Error');return `<div class="row"><div><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span class="fw-pill ${pill}">${lbl}</span><strong>${esc(c.title)}</strong><span class="small">${esc(c.category)}</span></div><span class="small">${esc(c.detail)}</span></div><div class="actions">${c.fixAction?`<button type="button" class="primary" data-doctor-fix="${esc(c.fixAction)}" data-doctor-args="${esc(JSON.stringify(c.fixArgs||{}))}">${esc(c.fixLabel||'Fix')}</button>`:''}</div></div>`}).join('')}${renderShaderAndStorageCards()}`;
 }
 
 function renderCrashTab(){
@@ -120,10 +132,26 @@ document.addEventListener('click',async e=>{
  if(b.dataset.diagRestoreAll){if(await api('diag-safemode-restore',{}))toast('Restored all Safe Mode mod files.');return}
  if(b.dataset.openCrashDrawer){window.openCrashDrawer();return}
  if(b.dataset.dismissCrash){await api('diag-crash-dismiss',{});return}
- if(b.id==='rerunDoctor'){doctorData=null;fetchDoctor();return}
+ if(b.id==='rerunDoctor'){doctorData=null;storageData=null;fetchDoctor();return}
+ if(b.id==='clearSelectedShaders'){
+  const targets=[...document.querySelectorAll('.shader-pick:checked')].map(x=>x.value);
+  if(!targets.length){toast('Select at least one shader cache to clear.');return}
+  if(confirm('Clear selected GPU/launcher shader caches? Games will rebuild shaders on next launch.')){
+   b.disabled=true;
+   try{if(await api('diag-clear-shaders',{targets})){toast(state.diagResult?.message||'Cleared shader caches.');doctorData=null;storageData=null;fetchDoctor()}}finally{b.disabled=false}
+  }
+  return;
+ }
+ if(b.dataset.cleanStorage){
+  const bucket=b.dataset.cleanStorage,lbl=b.dataset.cleanLabel||bucket;
+  if(confirm('Clean '+lbl+'? This frees disk space without touching your mods, saves, or recordings.')){
+   if(await api('diag-clean-storage',{bucket})){toast(state.diagResult?.message||'Cleaned storage.');doctorData=null;storageData=null;fetchDoctor()}
+  }
+  return;
+ }
  if(b.dataset.doctorFix){
   const act=b.dataset.doctorFix,args=JSON.parse(b.dataset.doctorArgs||'{}');
-  if(await api(act,args)){toast('Applied fix.');doctorData=null;fetchDoctor()}
+  if(await api(act,args)){toast('Applied fix.');doctorData=null;storageData=null;fetchDoctor()}
   return;
  }
  if(b.id==='runCrashInspect'){fetchCrash($('#crashProfilePick')?.value||'');return}

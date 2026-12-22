@@ -152,11 +152,106 @@ async function openModPage(url,originTile=null){
  modCommentsData=null;
  openModDetailModal(originTile);
 }
+// Render Markdown syntax embedded inside gta6-mods.fr HTML tabs (headings, lists, bold/italic, code, links).
+function formatModInlineMd(htmlStr){
+ let s=String(htmlStr||'');
+ const hSlots=[],tSlots=[],cSlots=[],lSlots=[];
+ s=s.replace(/<(a|code|pre)\b[^>]*>[\s\S]*?<\/\1>/gi,m=>{const i=hSlots.length;hSlots.push(m);return `\x00H${i}\x00`});
+ s=s.replace(/<[^>]+>/g,m=>{const i=tSlots.length;tSlots.push(m);return `\x00T${i}\x00`});
+ s=s.replace(/`([^`\n]+)`/g,(_,code)=>{const i=cSlots.length;cSlots.push('<code>'+code+'</code>');return `\x00C${i}\x00`});
+ s=s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,(_,label,url)=>{const i=lSlots.length;lSlots.push(`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`);return `\x00L${i}\x00`});
+ s=s.replace(/\*\*\*([^*\n]+?)\*\*\*/g,'<strong><em>$1</em></strong>');
+ s=s.replace(/\*\*([^*\n]+?)\*\*/g,'<strong>$1</strong>');
+ s=s.replace(/~~([^~\n]+?)~~/g,'<del>$1</del>');
+ s=s.replace(/(^|[\s(>\[—–-])\*([^*\s\n](?:[^*\n]*?[^*\s\n])?)\*(?=$|[\s.,;:!?)\]<—–-])/g,'$1<em>$2</em>');
+ s=s.replace(/(https?:\/\/[^\s<>"')\]]+)/g,m=>{const clean=m.replace(/[.,;:!?]+$/,'');const trail=m.slice(clean.length);const i=lSlots.length;lSlots.push(`<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>`);return `\x00L${i}\x00${trail}`});
+ s=s.replace(/\x00L(\d+)\x00/g,(_,i)=>lSlots[Number(i)]);
+ s=s.replace(/\x00C(\d+)\x00/g,(_,i)=>cSlots[Number(i)]);
+ s=s.replace(/\x00T(\d+)\x00/g,(_,i)=>tSlots[Number(i)]);
+ s=s.replace(/\x00H(\d+)\x00/g,(_,i)=>hSlots[Number(i)]);
+ return s;
+}
+function formatModMdBlockHtml(innerHtml){
+ const rawLines=String(innerHtml||'').split(/<br\s*\/?>|\r?\n/i);
+ const out=[];
+ let i=0;
+ const isUl=l=>{const t=l.trim();if(/^[-*+•]\s+/.test(t))return true;if(/^\u2013\s+/.test(t)&&!/\s\u2013$/.test(t))return true;return false};
+ const stripUl=l=>l.trim().replace(/^(?:[-*+•]|\u2013)\s+/,'');
+ const isOl=l=>/^\d+\.\s+/.test(l.trim());
+ const isHeading=l=>/^(#{1,4})\s+(.+)$/.test(l.trim());
+ const isHr=l=>/^(-{3,}|\*{3,}|_{3,})$/.test(l.trim());
+ const isQuote=l=>/^(&gt;|>)\s?/.test(l.trim());
+ while(i<rawLines.length){
+  const line=rawLines[i],trimmed=line.trim();
+  if(!trimmed||trimmed==='&nbsp;'||trimmed==='\u00a0'){i++;continue}
+  if(/^```/.test(trimmed)){
+   i++;const code=[];
+   while(i<rawLines.length&&!/^```/.test(rawLines[i].trim())){code.push(rawLines[i]);i++}
+   if(i<rawLines.length)i++;
+   out.push('<pre><code>'+code.join('\n')+'</code></pre>');
+   continue;
+  }
+  if(isHr(trimmed)){out.push('<hr>');i++;continue}
+  const hm=trimmed.match(/^(#{1,4})\s+(.+)$/);
+  if(hm){const lvl=Math.min(4,Math.max(2,hm[1].length));out.push(`<h${lvl}>${formatModInlineMd(hm[2].replace(/\s+#+$/,''))}</h${lvl}>`);i++;continue}
+  if(isQuote(trimmed)){
+   const q=[];
+   while(i<rawLines.length&&isQuote(rawLines[i])){q.push(formatModInlineMd(rawLines[i].trim().replace(/^(&gt;|>)\s?/,'')));i++}
+   out.push('<blockquote>'+q.join('<br>')+'</blockquote>');
+   continue;
+  }
+  if(isUl(trimmed)){
+   const items=[];
+   while(i<rawLines.length&&isUl(rawLines[i])){items.push('<li>'+formatModInlineMd(stripUl(rawLines[i]))+'</li>');i++}
+   out.push('<ul>'+items.join('')+'</ul>');
+   continue;
+  }
+  if(isOl(trimmed)){
+   const items=[];
+   while(i<rawLines.length&&isOl(rawLines[i])){items.push('<li>'+formatModInlineMd(rawLines[i].trim().replace(/^\d+\.\s+/,''))+'</li>');i++}
+   out.push('<ol>'+items.join('')+'</ol>');
+   continue;
+  }
+  const para=[];
+  while(i<rawLines.length){
+   const cur=rawLines[i].trim();
+   if(!cur||cur==='&nbsp;'||cur==='\u00a0'||/^```/.test(cur)||isHr(cur)||isHeading(cur)||isQuote(cur)||isUl(cur)||isOl(cur))break;
+   para.push(formatModInlineMd(cur));
+   i++;
+  }
+  if(para.length)out.push('<p>'+para.join('<br>')+'</p>');
+ }
+ return out.join('');
+}
+function formatModArticleHtml(rawHtml){
+ if(!rawHtml)return '';
+ const root=document.createElement('div');
+ root.innerHTML=rawHtml;
+ const blockSel='p,div,ul,ol,h1,h2,h3,h4,h5,h6,table,blockquote,pre,hr';
+ const walk=el=>{
+  for(const child of [...el.children]){
+   const tag=child.tagName.toLowerCase();
+   if(tag==='pre'||tag==='code')continue;
+   if(tag==='p'||(tag==='div'&&!child.querySelector(blockSel))){
+    const converted=formatModMdBlockHtml(child.innerHTML);
+    const frag=document.createRange().createContextualFragment(converted);
+    child.replaceWith(frag);
+   }else if(tag==='li'||tag==='td'||tag==='th'||tag==='blockquote'){
+    if(!child.querySelector(blockSel))child.innerHTML=formatModInlineMd(child.innerHTML);
+    else walk(child);
+   }else{
+    walk(child);
+   }
+  }
+ };
+ walk(root);
+ return root.innerHTML;
+}
 function renderModPage(){
  const d=detailPage;if(!d)return;
  const tab=(d.tabs||[]).find(t=>t.name===detailTab),ghPrimary=(d.github||[])[0],ghExisting=ghPrimary?(state.packages||[]).find(p=>p.github?.repo?.toLowerCase()===ghPrimary.repo.toLowerCase()):null;
  const ghBox=ghPrimary?`<div class="download-option"><strong>GitHub · <a href="${esc(ghPrimary.url)}" target="_blank" rel="noopener noreferrer">${esc(ghPrimary.repo)} ↗</a></strong>${ghExisting?`<p class="small">Already in your library (${esc(ghExisting.github.tag)})${ghExisting.latest?.available?' · Update '+esc(ghExisting.latest.tag)+' available':' · Tracking updates'}.</p><div class="actions" style="margin-top:4px"><button data-openlib="${ghExisting.id}">Manage in library →</button>${ghExisting.latest?.available?`<button class="primary" data-modupdate="${ghExisting.id}">Update</button>`:''}</div>`:`<p class="small">1-click install from GitHub. Adds the latest release to your library and tracks future updates.</p><button class="primary" data-ghquick="${esc(ghPrimary.link||ghPrimary.url)}">Install from GitHub</button><button data-ghbrowse="${esc(ghPrimary.url)}">Choose version</button>`}</div>`:'';
- modModalBody.innerHTML=`<div class="mod-detail-heading"><div><h1 id="modModalTitle">${esc(d.name)}</h1><p>${esc(d.author?'By '+d.author:'')}${d.published?' · Published '+esc(d.published):''}</p></div><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Original website ↗</a></div>${d.message?`<div class="notice">${esc(d.message)}</div>`:''}<div class="mod-detail-layout"><div>${(d.images||[]).length?`<img class="mod-hero" id="modHero" src="${esc(d.images[0])}" alt="${esc(d.name)}" referrerpolicy="no-referrer"><div class="mod-thumbs">${d.images.length>1?d.images.map(src=>`<button data-modimage="${esc(src)}"><img src="${esc(src)}" alt="View screenshot" loading="lazy"></button>`).join(''):''}</div>`:''}<div class="mod-tabs">${(d.tabs||[]).map(t=>`<button class="${t.name===detailTab?'primary':''}" data-detailtab="${esc(t.name)}">${esc(t.name)}</button>`).join('')}</div><article class="mod-article">${tab?.available?tab.html:'<p>This section is loaded dynamically by the website. Use Original website to read it there.</p>'}</article><section class="mod-comments" id="modComments"></section></div><aside class="mod-download-panel"><h2>Get this mod</h2><p class="small">Read Installation before choosing a download. Some mods have different packages for different launchers.</p>${ghBox}${(d.downloads||[]).map((f,i)=>`<div class="download-option"><strong>${esc(f.name.replace(/\s+\d[\d,.]* downloads.*$/i,''))}</strong>${(f.external||f.page)?`<p class="small">${f.external?"The website sends this download to the author's release page.":"Continue through the website's download page, then import the downloaded ZIP or EXE."}</p><a class="button-link" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${f.external?'Open author downloads ↗':'Open download page ↗'}</a>`:`<button data-detaildownload="${i}" class="primary">Download ${f.exe?'EXE':'ZIP'} to hub</button><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">Open download ↗</a>`}</div>`).join('')||'<p class="small">Open the original page for download options.</p>'}<button id="importDetailZIP" style="width:100%;margin-top:18px">Import downloaded ZIP / EXE</button><p class="small">ZIPs and EXE installers are retained in your library. Installing into a launcher is a separate step.</p><button data-page="mods" style="width:100%">Go to my library →</button></aside></div>`;
+ modModalBody.innerHTML=`<div class="mod-detail-heading"><div><h1 id="modModalTitle">${esc(d.name)}</h1><p>${esc(d.author?'By '+d.author:'')}${d.published?' · Published '+esc(d.published):''}</p></div><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Original website ↗</a></div>${d.message?`<div class="notice">${esc(d.message)}</div>`:''}<div class="mod-detail-layout"><div>${(d.images||[]).length?`<img class="mod-hero" id="modHero" src="${esc(d.images[0])}" alt="${esc(d.name)}" referrerpolicy="no-referrer"><div class="mod-thumbs">${d.images.length>1?d.images.map(src=>`<button data-modimage="${esc(src)}"><img src="${esc(src)}" alt="View screenshot" loading="lazy"></button>`).join(''):''}</div>`:''}<div class="mod-tabs">${(d.tabs||[]).map(t=>`<button class="${t.name===detailTab?'primary':''}" data-detailtab="${esc(t.name)}">${esc(t.name)}</button>`).join('')}</div><article class="mod-article">${tab?.available?formatModArticleHtml(tab.html):'<p>This section is loaded dynamically by the website. Use Original website to read it there.</p>'}</article><section class="mod-comments" id="modComments"></section></div><aside class="mod-download-panel"><h2>Get this mod</h2><p class="small">Read Installation before choosing a download. Some mods have different packages for different launchers.</p>${ghBox}${(d.downloads||[]).map((f,i)=>`<div class="download-option"><strong>${esc(f.name.replace(/\s+\d[\d,.]* downloads.*$/i,''))}</strong>${(f.external||f.page)?`<p class="small">${f.external?"The website sends this download to the author's release page.":"Continue through the website's download page, then import the downloaded ZIP or EXE."}</p><a class="button-link" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${f.external?'Open author downloads ↗':'Open download page ↗'}</a>`:`<button data-detaildownload="${i}" class="primary">Download ${f.exe?'EXE':'ZIP'} to hub</button><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">Open download ↗</a>`}</div>`).join('')||'<p class="small">Open the original page for download options.</p>'}<button id="importDetailZIP" style="width:100%;margin-top:18px">Import downloaded ZIP / EXE</button><p class="small">ZIPs and EXE installers are retained in your library. Installing into a launcher is a separate step.</p><button data-page="mods" style="width:100%">Go to my library →</button></aside></div>`;
  loadModComments();
 }
 function modCompatInfo(m){return m?.compatibility||{compat:['any'],isLoader:false,loaderFramework:'',bundlesViceHook:false,reason:'Universal',manualOverride:false}}
@@ -313,12 +408,32 @@ function renderLibraryDetail(m){
  else loadModConfigs(m.id);
 }
 
-const modDialog=document.createElement('dialog');modDialog.id='modInstaller';modDialog.style.width='800px';modDialog.innerHTML=`<h2 id="installTitle">Install mod</h2><p>Close the game and launcher first. Match the ZIP layout to the mod author's instructions.</p><label>Launcher</label><select id="installProfile"></select><div id="installCompatNote" style="margin-top:10px"></div><label>Destination</label><select id="installMode"><option value="mods">Configured mod folder · bare ASI/DLL files and mod folders</option><option value="root">Launcher installation folder · ZIP already contains mods/ or bin/</option></select><label>ZIP subfolder to install · optional</label><input id="installPrefix" placeholder="e.g. Kerosene-larp, or mods"><label style="display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer"><input type="checkbox" id="installAllowOverrides" style="width:auto"><span>Allow overwriting files owned by other hub mods (manage winner in Conflict Inspector)</span></label><p id="archiveHint" class="small"></p><div class="actions"><button id="previewInstall">Preview files</button><button id="confirmInstall" class="primary" disabled>Install these files</button><button id="cancelInstall">Cancel</button></div><div id="installPreview" style="max-height:38vh;overflow:auto;margin-top:18px"></div>`;document.body.append(modDialog);
-let installMod='',planned=false;
+const modDialog=document.createElement('dialog');modDialog.id='modInstaller';modDialog.style.width='800px';modDialog.innerHTML=`<h2 id="installTitle">Install mod</h2><p>Close the game and launcher first. Match the ZIP layout to the mod author's instructions.</p><label>Launcher</label><select id="installProfile"></select><div id="installCompatNote" style="margin-top:10px"></div><div id="installDepsBox" style="margin-top:8px"></div><label>Destination</label><select id="installMode"><option value="mods">Configured mod folder · bare ASI/DLL files and mod folders</option><option value="root">Launcher installation folder · ZIP already contains mods/ or bin/</option></select><label>ZIP subfolder to install · optional</label><input id="installPrefix" placeholder="e.g. Kerosene-larp, or mods"><label style="display:flex;align-items:center;gap:8px;margin-top:10px;cursor:pointer"><input type="checkbox" id="installAllowOverrides" style="width:auto"><span>Allow overwriting files owned by other hub mods (manage winner in Conflict Inspector)</span></label><p id="archiveHint" class="small"></p><div class="actions"><button id="previewInstall">Preview files</button><button id="confirmInstall" class="primary" disabled>Install these files</button><button id="cancelInstall">Cancel</button></div><div id="installPreview" style="max-height:38vh;overflow:auto;margin-top:18px"></div>`;document.body.append(modDialog);
+let installMod='',planned=false,depsReqSeq=0;
 function installArgs(){return {mod:installMod,profile:$('#installProfile').value,mode:$('#installMode').value,prefix:$('#installPrefix').value.trim(),allowOverrides:$('#installAllowOverrides')?.checked?1:0}}
+function renderInstallDeps(d){
+ const box=$('#installDepsBox');if(!box)return;
+ if(!d||(!d.missing?.length&&!d.satisfied?.length)){box.innerHTML='';return}
+ if(!d.missing?.length){
+  box.innerHTML=`<div class="small" style="color:var(--accent)">✓ Prerequisites satisfied: ${d.satisfied.map(s=>esc(s.name)).join(', ')}</div>`;
+  return;
+ }
+ box.innerHTML=`<div class="fw-conflict-banner" style="margin:0;flex-direction:column;align-items:stretch;gap:8px;background:rgba(255,190,118,.1);border-color:rgba(255,190,118,.45)"><strong style="color:#ffbe76">⚠ Missing prerequisites detected</strong>${d.missing.map(dep=>`<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-top:1px solid rgba(255,255,255,.08)"><div><strong>${esc(dep.name)}</strong><div class="small">${esc(dep.reason)}</div></div><div class="actions" style="margin:0">${dep.libraryId?`<button type="button" class="primary" data-install-dep="${esc(dep.id)}" data-dep-pkg="${esc(dep.libraryId)}">Install from Library</button>`:(dep.githubRepo?`<button type="button" class="primary" data-install-dep="${esc(dep.id)}">Install from GitHub</button>`:'')}${dep.url?`<a href="${esc(dep.url)}" target="_blank" rel="noopener"><button type="button">GitHub ↗</button></a>`:''}</div></div>`).join('')}</div>`;
+}
+async function refreshInstallDeps(){
+ const pid=$('#installProfile')?.value,box=$('#installDepsBox');
+ if(!installMod||!pid||!box){if(box)box.innerHTML='';return}
+ const seq=++depsReqSeq;
+ try{
+  const r=await fetch('/api/mod-deps?'+new URLSearchParams({mod:installMod,profile:pid}));
+  const d=await r.json();
+  if(seq!==depsReqSeq)return;
+  if(r.ok)renderInstallDeps(d); else box.innerHTML='';
+ }catch{if(seq===depsReqSeq)box.innerHTML=''}
+}
 function updateInstallCompatBanner(){
  const m=(state.packages||[]).find(x=>x.id===installMod),pid=$('#installProfile').value,box=$('#installCompatNote'),prevBtn=$('#previewInstall');
- if(!m||!pid||!box){if(box)box.innerHTML='';return}
+ if(!m||!pid||!box){if(box)box.innerHTML='';if($('#installDepsBox'))$('#installDepsBox').innerHTML='';return}
  const chk=evalModCompat(m,pid);
  if(!chk.compatible){
   prevBtn.disabled=true;
@@ -333,11 +448,12 @@ function updateInstallCompatBanner(){
   prevBtn.disabled=false;
   box.innerHTML=chk.reason?`<p class="small" style="margin:0;color:var(--accent)">${esc(chk.reason)}</p>`:'';
  }
+ refreshInstallDeps();
 }
 function invalidatePlan(){planned=false;$('#confirmInstall').disabled=true;updateInstallCompatBanner();$('#installPreview').textContent=$('#previewInstall').disabled?'Resolve the framework compatibility issue above to install.':'Preview the files before installing.'}
 for(const id of ['installProfile','installMode','installPrefix','installAllowOverrides'])$('#'+id).oninput=invalidatePlan;
 $('#installAllowOverrides').onchange=invalidatePlan;
-$('#previewInstall').onclick=async()=>{invalidatePlan();if($('#previewInstall').disabled)return;try{const r=await fetch('/api/mod-plan?'+new URLSearchParams(installArgs()));const d=await r.json();if(!r.ok)throw Error(d.error);const skipHtml=(d.skipped&&d.skipped.length)?`<div class="notice" style="margin:8px 0;padding:10px 12px">${d.skipped.map(s=>`Skipped ${esc(s.relative)} (${esc(s.reason)})`).join('<br>')}</div>`:'';$('#installPreview').innerHTML=`<p>${d.files.length} files · ${d.files.filter(f=>f.exists).length} replacements (backed up)</p>${skipHtml}`+d.files.map(f=>`<div class="small" style="padding:5px;overflow-wrap:anywhere">${f.exists?'Replace':'Add'}${f.conflictOwner?` · <span style="color:#ffbe76">Overrides ${esc(f.conflictOwner.name)}</span>`:''}${f.routed==='plugins'||f.routed==='scripts'?` · <span style="color:var(--accent)">→ ${esc(f.routed)}\\</span>`:''} · ${esc(f.target)}</div>`).join('');planned=true;$('#confirmInstall').disabled=false}catch(e){$('#installPreview').textContent=e.message}};
+$('#previewInstall').onclick=async()=>{invalidatePlan();if($('#previewInstall').disabled)return;try{const r=await fetch('/api/mod-plan?'+new URLSearchParams(installArgs()));const d=await r.json();if(!r.ok)throw Error(d.error);if(d.dependencies)renderInstallDeps(d.dependencies);const skipHtml=(d.skipped&&d.skipped.length)?`<div class="notice" style="margin:8px 0;padding:10px 12px">${d.skipped.map(s=>`Skipped ${esc(s.relative)} (${esc(s.reason)})`).join('<br>')}</div>`:'';$('#installPreview').innerHTML=`<p>${d.files.length} files · ${d.files.filter(f=>f.exists).length} replacements (backed up)</p>${skipHtml}`+d.files.map(f=>`<div class="small" style="padding:5px;overflow-wrap:anywhere">${f.exists?'Replace':'Add'}${f.conflictOwner?` · <span style="color:#ffbe76">Overrides ${esc(f.conflictOwner.name)}</span>`:''}${f.routed==='plugins'||f.routed==='scripts'?` · <span style="color:var(--accent)">→ ${esc(f.routed)}\\</span>`:''} · ${esc(f.target)}</div>`).join('');planned=true;$('#confirmInstall').disabled=false}catch(e){$('#installPreview').textContent=e.message}};
 $('#confirmInstall').onclick=async()=>{if(planned&&await api('mod-install',{...installArgs(),allowOverrides:Boolean($('#installAllowOverrides')?.checked)}))modDialog.close()};$('#cancelInstall').onclick=()=>modDialog.close();
 
 const exeDialog=document.createElement('dialog');exeDialog.id='exeInstaller';exeDialog.style.width='680px';exeDialog.innerHTML=`<h2 id="exeTitle">Run mod installer</h2><p>Close the game and launcher first. Executables run directly on your PC — only run installers from authors you trust.</p><label for="exeProfile">Track changes in launcher</label><select id="exeProfile"></select><div id="exeModsPathRow" style="display:flex;gap:8px;align-items:center;margin-top:8px"><span id="exeModsPath" class="small" style="flex:1;overflow-wrap:anywhere"></span><button type="button" id="exeCopyPath" style="white-space:nowrap">Copy mods path</button></div><details style="margin-top:14px"><summary class="small" style="cursor:pointer">Advanced: command-line arguments (optional)</summary><input id="exeArgs" placeholder='Leave blank for normal window, e.g. --install --mods "{mods}"' style="margin-top:8px"><p class="small">Optional placeholders: <code>{mods}</code> (launcher mods folder) and <code>{launcher}</code> (launcher folder).</p></details><div class="actions"><button type="button" id="exeCancel">Cancel</button><button type="button" id="exeLaunch" class="primary">Run installer</button></div>`;document.body.append(exeDialog);
@@ -349,6 +465,19 @@ $('#exeCancel').onclick=()=>exeDialog.close();
 $('#exeLaunch').onclick=async()=>{if(!exeModId)return;const ok=await api('mod-run-installer',{mod:exeModId,profile:$('#exeProfile').value,args:$('#exeArgs').value.trim()});if(ok){exeDialog.close();page='mods';librarySelected=exeModId;render();toast('Installer launched. Finish in the installer window, then click Scan & save changes.')}};
 
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.installDep){
+  const dep=b.dataset.installDep,pkg=b.dataset.depPkg||'',pid=$('#installProfile')?.value||'';
+  if(!pid)return;
+  const orig=b.textContent;b.disabled=true;b.textContent='Installing…';
+  try{
+   if(await api('mod-install-dep',{dep,profile:pid,packageId:pkg})){
+    const res=state.depInstall||{};
+    toast(`Installed ${res.name||dep} into ${res.launcher||'launcher'} (${res.source||'hub'}).`);
+    invalidatePlan();
+   }
+  }finally{b.disabled=false;b.textContent=orig}
+  return;
+ }
  if(b.id==='saveCurrentLoadout'||b.id==='saveCleanLoadout'){
   const pid=$('#loadoutCaptureProfile')?.value||libraryLauncher||state.profiles[0]?.id;if(!pid)return;
   const isClean=b.id==='saveCleanLoadout';
@@ -423,7 +552,7 @@ document.addEventListener('keydown',e=>{
  if(detailLoading){e.preventDefault();cancelModDetailLoad();return}
  if(detailPage&&!modDetailOverlay.hidden){e.preventDefault();closeModDetail()}
 });
-const modStyle=document.createElement('style');modStyle.textContent=`.catalogue-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:25px 0}.catalogue-toolbar input{flex:1;min-width:180px}.catalogue-toolbar select{width:auto;max-width:240px}.mod-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:18px}.mod-tile{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);transition:transform .2s ease}.mod-tile.is-loading .mod-cover img{filter:brightness(.68);transform:scale(1.02)}.mod-cover{display:block;width:100%;padding:0;border:0;border-radius:0;aspect-ratio:16/9;background:#26312f;overflow:hidden}.mod-cover img{width:100%;height:100%;object-fit:cover;transition:transform .2s,filter .2s}.mod-cover:hover img{transform:scale(1.04)}.mod-cover span{font-size:52px;color:var(--accent)}.title-button{font-size:18px;font-weight:650;background:none;border:0;padding:0;text-align:left;line-height:1.4}.title-button:hover{color:var(--accent)}.pagination{display:flex;gap:8px;justify-content:center;margin:25px}.mod-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:22px;margin:0 0 22px;padding-right:46px}.mod-detail-heading h1{margin:0 0 4px}.mod-detail-heading p{margin:0;color:var(--muted)}.mod-detail-layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:28px}.mod-hero{display:block;width:100%;max-height:480px;object-fit:contain;background:#090c10;border-radius:12px}.mod-thumbs{display:flex;overflow:auto;gap:8px;margin:12px 0}.mod-thumbs button{padding:0;width:95px;flex-shrink:0}.mod-thumbs img{width:100%;display:block}.mod-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 0;padding-bottom:14px;border-bottom:1px solid var(--line)}.mod-article{font-size:15px;line-height:1.8;overflow-wrap:anywhere;padding:15px 0}.mod-article p,.mod-article li{color:#c0cbcd}.mod-article pre{white-space:pre-wrap;background:var(--panel);padding:18px;border-radius:8px}.mod-article h2,.mod-article h3{margin:25px 0 12px}.mod-download-panel{position:static;inset:auto;width:auto;padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--panel);align-self:start}.download-option{padding:15px 0;border-bottom:1px solid var(--line);display:grid;gap:12px}.button-link{display:block;text-align:center;background:var(--accent);color:#172412;padding:11px;border-radius:8px;text-decoration:none;font-weight:600}.library-summary{display:flex;gap:36px;padding:22px 0}.library-summary strong{font-size:28px;display:block}.library-summary span{font-size:12px;color:var(--muted)}.package-badge{color:var(--accent);font-size:11px;text-transform:uppercase;letter-spacing:1px;margin-bottom:15px}.file-list{font:12px Consolas,monospace;line-height:2;max-height:350px;overflow:auto;margin-top:15px;overflow-wrap:anywhere}body.mod-modal-open{overflow:hidden}.mod-modal-backdrop{position:fixed;inset:0;z-index:900;display:flex;align-items:center;justify-content:center;padding:28px;background:rgba(7,10,14,.56);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);opacity:0;transition:opacity .26s cubic-bezier(.22,1,.36,1)}.mod-modal-backdrop.open{opacity:1}.mod-modal-backdrop[hidden]{display:none!important}.mod-modal-panel{position:relative;width:min(1140px,calc(100vw - 56px));max-height:calc(100vh - 56px);display:flex;flex-direction:column;background:var(--bg,#0e1318);border:1px solid rgba(255,255,255,.12);border-radius:18px;box-shadow:0 28px 80px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.04) inset;overflow:hidden;transform-origin:center center;will-change:transform,opacity}.mod-modal-close{position:absolute;top:14px;right:14px;z-index:5;width:36px;height:36px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:22px;line-height:1;background:rgba(16,20,24,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.15);color:var(--text,#f1f5f6);cursor:pointer;transition:background .15s ease,transform .15s ease}.mod-modal-close:hover{background:rgba(255,255,255,.16);transform:scale(1.06)}.mod-modal-scroll{overflow:auto;padding:26px 28px 30px;flex:1;min-height:0}.mod-card-loader{position:absolute;inset:0;z-index:4;display:grid;place-items:center;pointer-events:none;animation:applePillIn .16s ease}.mod-screen-loader{position:fixed;inset:0;z-index:910;display:grid;place-items:center;pointer-events:none;animation:applePillIn .16s ease}.apple-spinner-pill{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:rgba(16,20,24,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.15);box-shadow:0 10px 28px rgba(0,0,0,.45)}.apple-spinner{position:relative;display:block;width:26px;height:26px}.apple-spinner i{position:absolute;left:50%;top:50%;width:2.4px;height:6.8px;margin-left:-1.2px;margin-top:-13px;border-radius:2px;background:#fff;transform-origin:1.2px 13px;transform:rotate(calc(var(--i) * 30deg));opacity:.18;animation:appleSpokeFade .96s linear infinite;animation-delay:calc((var(--i) - 12) * 0.08s)}@keyframes appleSpokeFade{0%{opacity:.95}100%{opacity:.14}}@keyframes applePillIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}@media(max-width:1000px){.mod-detail-layout{grid-template-columns:minmax(0,1fr)}.mod-detail-layout>div,.mod-download-panel{min-width:0}.mod-download-panel{order:-1}.catalogue-toolbar select{max-width:100%}.mod-modal-backdrop{padding:12px}.mod-modal-panel{width:calc(100vw - 24px);max-height:calc(100vh - 24px);border-radius:14px}.mod-modal-scroll{padding:18px 16px 22px}}`;document.head.append(modStyle);
+const modStyle=document.createElement('style');modStyle.textContent=`.catalogue-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:25px 0}.catalogue-toolbar input{flex:1;min-width:180px}.catalogue-toolbar select{width:auto;max-width:240px}.mod-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:18px}.mod-tile{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--panel);transition:transform .2s ease}.mod-tile.is-loading .mod-cover img{filter:brightness(.68);transform:scale(1.02)}.mod-cover{display:block;width:100%;padding:0;border:0;border-radius:0;aspect-ratio:16/9;background:#26312f;overflow:hidden}.mod-cover img{width:100%;height:100%;object-fit:cover;transition:transform .2s,filter .2s}.mod-cover:hover img{transform:scale(1.04)}.mod-cover span{font-size:52px;color:var(--accent)}.title-button{font-size:18px;font-weight:650;background:none;border:0;padding:0;text-align:left;line-height:1.4}.title-button:hover{color:var(--accent)}.pagination{display:flex;gap:8px;justify-content:center;margin:25px}.mod-detail-heading{display:flex;align-items:center;justify-content:space-between;gap:22px;margin:0 0 22px;padding-right:46px}.mod-detail-heading h1{margin:0 0 4px}.mod-detail-heading p{margin:0;color:var(--muted)}.mod-detail-layout{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:28px}.mod-hero{display:block;width:100%;max-height:480px;object-fit:contain;background:#090c10;border-radius:12px}.mod-thumbs{display:flex;overflow:auto;gap:8px;margin:12px 0}.mod-thumbs button{padding:0;width:95px;flex-shrink:0}.mod-thumbs img{width:100%;display:block}.mod-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 0;padding-bottom:14px;border-bottom:1px solid var(--line)}.mod-article{font-size:15px;line-height:1.8;overflow-wrap:anywhere;padding:15px 0}.mod-article p,.mod-article li{color:#c0cbcd}.mod-article strong{color:var(--text,#f1f5f6);font-weight:650}.mod-article ul,.mod-article ol{margin:8px 0 14px;padding-left:22px}.mod-article li{margin:4px 0}.mod-article code{font:13px/1.4 Consolas,monospace;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.08);padding:1px 6px;border-radius:5px;color:#e4eef0}.mod-article pre{white-space:pre-wrap;background:var(--panel);padding:16px;border-radius:8px;border:1px solid var(--line);overflow:auto}.mod-article pre code{background:none;border:0;padding:0;font-size:13px}.mod-article blockquote{margin:12px 0;padding:8px 14px;border-left:3px solid var(--accent);background:rgba(255,255,255,.04);border-radius:0 8px 8px 0}.mod-article hr{border:0;border-top:1px solid var(--line);margin:18px 0}.mod-article h2,.mod-article h3,.mod-article h4{margin:22px 0 10px;color:var(--text,#f1f5f6)}.mod-article h2{font-size:19px}.mod-article h3{font-size:16.5px}.mod-article h4{font-size:15px}.mod-article a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}.mod-download-panel{position:static;inset:auto;width:auto;padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--panel);align-self:start}.download-option{padding:15px 0;border-bottom:1px solid var(--line);display:grid;gap:12px}.button-link{display:block;text-align:center;background:var(--accent);color:#172412;padding:11px;border-radius:8px;text-decoration:none;font-weight:600}.library-summary{display:flex;gap:36px;padding:22px 0}.library-summary strong{font-size:28px;display:block}.library-summary span{font-size:12px;color:var(--muted)}.package-badge{color:var(--accent);font-size:11px;text-transform:uppercase;letter-spacing:1px;margin-bottom:15px}.file-list{font:12px Consolas,monospace;line-height:2;max-height:350px;overflow:auto;margin-top:15px;overflow-wrap:anywhere}body.mod-modal-open{overflow:hidden}.mod-modal-backdrop{position:fixed;inset:0;z-index:900;display:flex;align-items:center;justify-content:center;padding:28px;background:rgba(7,10,14,.56);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);opacity:0;transition:opacity .26s cubic-bezier(.22,1,.36,1)}.mod-modal-backdrop.open{opacity:1}.mod-modal-backdrop[hidden]{display:none!important}.mod-modal-panel{position:relative;width:min(1140px,calc(100vw - 56px));max-height:calc(100vh - 56px);display:flex;flex-direction:column;background:var(--bg,#0e1318);border:1px solid rgba(255,255,255,.12);border-radius:18px;box-shadow:0 28px 80px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.04) inset;overflow:hidden;transform-origin:center center;will-change:transform,opacity}.mod-modal-close{position:absolute;top:14px;right:14px;z-index:5;width:36px;height:36px;padding:0;border-radius:50%;display:grid;place-items:center;font-size:22px;line-height:1;background:rgba(16,20,24,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border:1px solid rgba(255,255,255,.15);color:var(--text,#f1f5f6);cursor:pointer;transition:background .15s ease,transform .15s ease}.mod-modal-close:hover{background:rgba(255,255,255,.16);transform:scale(1.06)}.mod-modal-scroll{overflow:auto;padding:26px 28px 30px;flex:1;min-height:0}.mod-card-loader{position:absolute;inset:0;z-index:4;display:grid;place-items:center;pointer-events:none;animation:applePillIn .16s ease}.mod-screen-loader{position:fixed;inset:0;z-index:910;display:grid;place-items:center;pointer-events:none;animation:applePillIn .16s ease}.apple-spinner-pill{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;background:rgba(16,20,24,.72);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.15);box-shadow:0 10px 28px rgba(0,0,0,.45)}.apple-spinner{position:relative;display:block;width:26px;height:26px}.apple-spinner i{position:absolute;left:50%;top:50%;width:2.4px;height:6.8px;margin-left:-1.2px;margin-top:-13px;border-radius:2px;background:#fff;transform-origin:1.2px 13px;transform:rotate(calc(var(--i) * 30deg));opacity:.18;animation:appleSpokeFade .96s linear infinite;animation-delay:calc((var(--i) - 12) * 0.08s)}@keyframes appleSpokeFade{0%{opacity:.95}100%{opacity:.14}}@keyframes applePillIn{from{opacity:0;transform:scale(.88)}to{opacity:1;transform:scale(1)}}@media(max-width:1000px){.mod-detail-layout{grid-template-columns:minmax(0,1fr)}.mod-detail-layout>div,.mod-download-panel{min-width:0}.mod-download-panel{order:-1}.catalogue-toolbar select{max-width:100%}.mod-modal-backdrop{padding:12px}.mod-modal-panel{width:calc(100vw - 24px);max-height:calc(100vh - 24px);border-radius:14px}.mod-modal-scroll{padding:18px 16px 22px}}`;document.head.append(modStyle);
 
 // Browse Mods: use the whole window and fit every mod on the page without scrolling.
 const modFitStyle=document.createElement('style');modFitStyle.textContent=`main:has(.mod-grid){max-width:none}.mod-grid ~ .small{margin:8px 0 0}main:has(.mod-grid) .catalogue-toolbar{margin:14px 0}main:has(.mod-grid) .sectionhead{margin:10px 0}main:has(.mod-grid) .pagination{margin:8px 0 12px;flex-wrap:wrap}.mod-grid{gap:12px}.mod-grid .mod-tile .body{padding:8px 11px}.mod-grid .mod-tile .body>button:last-child{display:none}.mod-grid .title-button{display:block;max-width:100%;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mod-grid .mod-tile .small{margin:2px 0 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}`;document.head.append(modFitStyle);

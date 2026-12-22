@@ -80,13 +80,16 @@ def _read_json(path, default):
 
 
 def _http_json(url, timeout=12):
-    req = urllib.request.Request(
-        url,
-        headers={
-            'User-Agent': USER_AGENT,
-            'Accept': 'application/json',
-        },
-    )
+    headers = {
+        'User-Agent': USER_AGENT,
+        'Accept': 'application/json',
+    }
+    try:
+        import mod_manager
+        headers.update(mod_manager.github_auth_headers(url))
+    except Exception:
+        pass
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read(8 * 1024 * 1024)
     return json.loads(raw.decode('utf-8', errors='replace'))
