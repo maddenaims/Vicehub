@@ -154,6 +154,40 @@ class ModCompatTests(unittest.TestCase):
         self.assertEqual(comp2['compat'], ['any'])
         self.assertFalse(comp2['manualOverride'])
 
+    def test_vise_bundle_wrapper_folder_stripped(self):
+        p_none, pdir, _ = self._make_profile('CleanLMB', 'none')
+        bin_dir = pdir / 'bin'
+        bin_dir.mkdir(exist_ok=True)
+        (bin_dir / 'larp.exe').write_bytes(b'MZ')
+        vise_pkg = mod_manager.import_zip(server, make_zip({
+            'VISE-Runner-Bundle-0.9.7-windows-x64/xinput1_4.dll': b'MZ',
+            'VISE-Runner-Bundle-0.9.7-windows-x64/vise_core.dll': b'MZ',
+            'VISE-Runner-Bundle-0.9.7-windows-x64/ViceHook.dll': b'MZ',
+            'VISE-Runner-Bundle-0.9.7-windows-x64/vise.ini': '[vise]\ntick_hz=60\n',
+            'VISE-Runner-Bundle-0.9.7-windows-x64/plugins/vise-menu.asi': b'MZ',
+        }), 'VISE')
+        _, _, _, entries, _, _ = mod_manager.plan_with_compat(server, vise_pkg['id'], p_none['id'], mode='root')
+        targets = {e['relative']: Path(e['target']) for e in entries}
+        self.assertEqual(targets['vise_core.dll'], bin_dir / 'vise_core.dll')
+        self.assertEqual(targets['xinput1_4.dll'], bin_dir / 'xinput1_4.dll')
+        self.assertEqual(targets['ViceHook.dll'], bin_dir / 'ViceHook.dll')
+        self.assertEqual(targets['plugins/vise-menu.asi'], bin_dir / 'plugins' / 'vise-menu.asi')
+
+        # After installing VISE into bin/, a dual mod with README.md + .asi + scripts/ must route cleanly
+        mod_manager.install(server, {'mod': vise_pkg['id'], 'profile': p_none['id'], 'mode': 'root'})
+        apple = mod_manager.import_zip(server, make_zip({
+            'README.md': '# AppleMusicVI',
+            'AppleMusicVI.asi': b'MZ...ViceHook.dll...',
+            'AppleMusicVI/AppleRadio.dll': b'MZ',
+            'scripts/spotify_phone/icon.png': b'PNG',
+        }), 'AppleMusicVI')
+        _, _, _, a_entries, _, _ = mod_manager.plan_with_compat(server, apple['id'], p_none['id'], mode='mods')
+        a_targets = {e['relative']: Path(e['target']) for e in a_entries}
+        self.assertEqual(a_targets['AppleMusicVI.asi'], bin_dir / 'plugins' / 'AppleMusicVI.asi')
+        self.assertEqual(a_targets['AppleMusicVI/AppleRadio.dll'], bin_dir / 'plugins' / 'AppleMusicVI' / 'AppleRadio.dll')
+        self.assertEqual(a_targets['scripts/spotify_phone/icon.png'], bin_dir / 'scripts' / 'spotify_phone' / 'icon.png')
+        self.assertEqual(a_targets['README.md'], (pdir / 'mods') / 'README.md')
+
 
 if __name__ == '__main__':
     unittest.main()

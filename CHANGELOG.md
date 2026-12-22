@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.6.2
+
+- **VISE Bundle Wrapper Folder Auto-Stripping (`mod_manager.py`)**: Automatically strips single top-level wrapper directories (such as `VISE-Runner-Bundle-0.9.7-windows-x64/`) when installing VISE packages so `xinput1_4.dll`, `vise_core.dll`, `ViceHook.dll`, `vise.ini`, `profiles\`, and `plugins\` deploy directly into the runner's `bin\` directory alongside `larp.exe`.
+- **VISE Routing Fix for Loose Files on `bin\` Runners (`mod_manager.py`)**: Fixed `plan_with_compat()` validating non-plugin loose files (such as `README.md` and `licenses\`) against `bin\` instead of `mods\`, which previously caused `Linked destination paths are unsupported.` when installing VISE-routed mods like Apple Music VI on LarpMoreBetter.
+
 ## 2.6.1
 
 - **GTAHub (`lucia.st`) Download Redirect Support & Clearer Host Errors (`mod_manager.py`)**: Allowlisted **`lucia.st`** so GTAHub release asset downloads follow redirects cleanly without failing, and updated `url_ok()` to include the rejected `scheme://host[:port]` in error messages when a host isn't supported.

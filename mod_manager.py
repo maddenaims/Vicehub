@@ -946,6 +946,15 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
     prefix=prefix.replace('\\','/').strip('/')
     if prefix:safe_name(prefix)
     raw_files=list(data['files'] if files is None else files)
+    # Strip a single top-level wrapper folder (e.g. VISE-Runner-Bundle-0.9.7-windows-x64/) for VISE bundles
+    if is_vise_loader and not prefix:
+        for rel in raw_files:
+            parts=rel.split('/')
+            if len(parts)>1 and parts[-1].lower() in ('vise_core.dll','vise.ini','install-vise.cmd'):
+                cand='/'.join(parts[:-1])
+                if all(r.startswith(cand+'/') for r in raw_files):
+                    prefix=cand
+                    break
     # Pre-scan mapped paths so VISE companion folders next to .asi plugins route together
     mapped_pairs=[]
     skipped=[]
@@ -981,7 +990,7 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
                 dest_base=launcher_bin/'scripts';dest_rel='/'.join(mapped.split('/')[1:]);routed='scripts'
         path=dest_base/dest_rel
         resolved=path.resolve()
-        allowed_root=launcher_bin if vise_route else target
+        allowed_root=launcher_bin if routed in ('plugins','scripts') else target
         if not resolved.is_relative_to(allowed_root) or any(x.is_symlink() or x.is_junction() for x in [path,*path.parents]):raise ValueError('Linked destination paths are unsupported.')
         key=str(resolved).casefold()
         if key in seen:raise ValueError('Duplicate destination path.')
