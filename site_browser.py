@@ -91,7 +91,7 @@ def clean(node,base):
 
 GH_HOST='github.com'
 GH_ORIGIN='https://'+GH_HOST+'/'
-GH_URL_RE=re.compile(r'https?://(?:www\.)?'+re.escape(GH_HOST)+r'/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})((?:/[^\s<>"\'\)\]]*)?)',re.I)
+GH_URL_RE=re.compile(r'https?://(?:www\.)?(?:github\.com|(?:git\.)?gtahub\.st)/([A-Za-z0-9][A-Za-z0-9-]{0,38})/([A-Za-z0-9._-]{1,100})((?:/[^\s<>"\'\)\]]*)?)',re.I)
 GH_SKIP_OWNERS={'topics','orgs','sponsors','features','marketplace','explore','settings','about','pricing','security','login','join','search','issues','pulls','notifications','new','apps','collections','events','enterprise','team','customer-stories','readme'}
 GH_DEP_REPOS={'vicehook','vise'}
 
@@ -101,18 +101,19 @@ def _words(s):return {w for w in re.findall(r'[a-z0-9]+',str(s or '').lower()) i
 def github_links(tabs,title='',author='',downloads=None):
     """Extract and rank GitHub repository links mentioned in mod tabs/downloads."""
     found={}
-    def add_match(owner,repo,tail,tab_name):
+    def add_match(match,owner,repo,tail,tab_name):
         if owner.lower() in GH_SKIP_OWNERS:return
         repo=repo.rstrip('.,;:!?')
         if repo.lower().endswith('.git'):repo=repo[:-4]
         if not repo or repo in ('.','..'):return
         tail=(tail or '').rstrip('.,;:!?')
-        key=(owner+'/'+repo).lower()
+        origin=GH_ORIGIN if urlsplit(match.group()).hostname in ('github.com','www.github.com') else 'https://git.gtahub.st/'
+        key=origin+(owner+'/'+repo).lower()
         canonical=owner+'/'+repo
-        full=GH_ORIGIN+canonical+tail
+        full=origin+canonical+tail
         rec=found.get(key)
         if not rec:
-            rec=dict(repo=canonical,url=GH_ORIGIN+canonical,link=full,mentions=0,in_desc=False,in_inst=False,has_release=False)
+            rec=dict(repo=canonical,url=origin+canonical,link=full,mentions=0,in_desc=False,in_inst=False,has_release=False)
             found[key]=rec
         rec['mentions']+=1
         tlow=(tab_name or '').lower()
@@ -126,10 +127,10 @@ def github_links(tabs,title='',author='',downloads=None):
         raw_html=tab.get('html') or ''
         tname=tab.get('name') or ''
         for m in GH_URL_RE.finditer(raw_html):
-            add_match(m.group(1),m.group(2),m.group(3),tname)
+            add_match(m,m.group(1),m.group(2),m.group(3),tname)
     for dl in (downloads or []):
         for m in GH_URL_RE.finditer(dl.get('url') or ''):
-            add_match(m.group(1),m.group(2),m.group(3),'download')
+            add_match(m,m.group(1),m.group(2),m.group(3),'download')
     title_norm=_norm(title);author_norm=_norm(author);title_words=_words(title)
     scored=[]
     for rec in found.values():
@@ -192,8 +193,8 @@ def cached_key(url):
 def remember(url,data):
     CACHE.mkdir(parents=True,exist_ok=True);cached_key(url).write_text(json.dumps(dict(saved=time.time(),data=data)),encoding='utf-8')
 def _ensure_detail_fields(data):
-    if 'github' not in data:
-        data=dict(data,github=github_links(data.get('tabs',[]),data.get('name',''),data.get('author',''),data.get('downloads',[])))
+    links=github_links(data.get('tabs',[]),data.get('name',''),data.get('author',''),data.get('downloads',[]))
+    data=dict(data,github=links or data.get('github',[]))
     if 'version' not in data:
         data=dict(data,version='')
     if 'frameworks' not in data:

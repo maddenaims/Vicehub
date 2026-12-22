@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.7.3
+
+- Removing a downloaded mod from the Master Mod List now deletes its archive and extracted files from the ViceHub library after confirmation. Mods in saved loadouts or installed on launchers stay protected.
+- Browse Mods recognizes GitHub and GTAHub repositories and selects matching release ZIPs. For GTA6-Mods downloads, complete any verification inside ViceHub. The app imports the ZIP when the site delivers it.
+- Vodka installs and updates use git.gtahub.st/skuza/vodka and select vodka-win64.zip.
+
 ## 2.7.2
 
 - Apply a loadout to install missing ViceHook, ViceLua, ViceLuau, VISE and VI Radio dependencies from their official GitHub releases. ViceHub selects the Windows runtime and verifies required files.

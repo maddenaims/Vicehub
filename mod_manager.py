@@ -1437,9 +1437,49 @@ def fetch(url,limit=3*1024*1024,data=None):
         if len(raw)>limit:raise ValueError('Download exceeds size limit.')
         return raw
 
+def take_site_zip(data,stage,folder):
+    if not isinstance(stage,str) or not re.fullmatch('[0-9a-f]{32}',stage):
+        raise ValueError('Invalid download identifier.')
+    root=data/'staging'/('site-'+stage)
+    archive=root/'package.zip'
+    if root.resolve()!=root.absolute() or archive.is_symlink():
+        raise ValueError('Invalid staging location.')
+    try:
+        if archive.stat().st_size>MAX_ZIP or not zipfile.is_zipfile(archive):
+            raise ValueError('The site did not return a supported ZIP.')
+        dest=folder/(uuid.uuid4().hex+'.download.partial')
+        archive.rename(dest)
+        return dest
+    finally:
+        archive.unlink(missing_ok=True)
+        try:root.rmdir()
+        except OSError:pass
+
+def site_download(url,folder,limit):
+    """Let GTA6-Mods prepare its download in an isolated WebView2 session."""
+    helper=Path(__file__).resolve().with_name('SiteDownload.exe')
+    if not helper.is_file():
+        raise ValueError('Rebuild ViceHub Desktop to enable GTA6-Mods downloads.')
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        stage=Path(tmp).resolve()
+        result=subprocess.run([str(helper),url,str(stage),str(limit)])
+        if result.returncode:
+            raise ValueError({1:'Download cancelled.',2:'GTA6-Mods did not start the download in time.',
+                3:'Unsupported download host or size.',4:'Download interrupted.',5:'WebView2 could not start.'
+                }.get(result.returncode,'GTA6-Mods download failed.'))
+        archive=stage/'package.zip'
+        if archive.stat().st_size>limit or not zipfile.is_zipfile(archive):
+            raise ValueError('GTA6-Mods did not return a supported ZIP archive.')
+        dest=stage.parent/(uuid.uuid4().hex+'.download.partial')
+        archive.rename(dest)
+        return dest
+
 def download(url,folder,limit=MAX_ZIP,zip_only=True,allow_exe=False):
-    """Stream a download to a temporary file in folder (no size held in memory). Caller deletes it."""
+    """Stream a download to a temporary file in folder. Caller deletes it."""
     url_ok(url)
+    parts=urllib.parse.urlsplit(url)
+    if parts.hostname=='gta6-mods.fr' and re.search(r'/(?:telechargement|download)/[0-9]+/?$',parts.path):
+        return site_download(url,folder,limit)
     op=urllib.request.build_opener(Redirects())
     fd,name=tempfile.mkstemp(suffix='.download.partial',dir=folder);path=Path(name)
     hdrs={'User-Agent':'Vicehub/2.4 (local mod library)'}

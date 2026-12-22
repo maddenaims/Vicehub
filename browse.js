@@ -5,6 +5,34 @@ let discoveredMods=null,discoveringMods=false;
 async function refreshDiscoveredMods(){discoveringMods=true;try{const r=await fetch("/api/mod-discover");const d=await r.json();if(!r.ok)throw Error(d.error);discoveredMods=d.mods}catch(e){discoveredMods=[];toast(e.message)}finally{discoveringMods=false;if(page==='mods')renderLibrary()}}
 const zipPicker=document.createElement('input');zipPicker.type='file';zipPicker.accept='.zip,.exe';zipPicker.hidden=true;document.body.append(zipPicker);
 zipPicker.onchange=async()=>{const f=zipPicker.files[0];if(!f)return;if(f.size>16*1024**3){toast('Mod file limit is 16 GB.');return}const isExe=/\.exe$/i.test(f.name);const name=prompt('Mod name:',detailPage?.name||f.name.replace(/\.(zip|exe)$/i,''));if(!name)return;try{const r=await fetch('/api/mod-upload?'+new URLSearchParams({name,filename:f.name,source:packageSource}),{method:'POST',headers:{'X-Hub-Token':state.token},body:f});const d=await r.json();if(!r.ok)throw Error(d.error);state=d;if(zipAdded&&!isExe){await zipAdded(d.added);return}closeModDetail(true);page='mods';librarySelected=d.added||null;render();toast(isExe?'Added EXE installer to your mod library. Click Run installer when ready.':'Added to your mod library. Review it and choose a launcher to install.')}catch(e){toast(e.message)}finally{zipPicker.value=''}};
+async function removeMasterDownload(args){
+ const pkg=state.packages.find(p=>p.id===args.mod);
+ if(pkg?.installations?.length){toast('Remove this mod from its launchers before deleting the download.');return false}
+ if(pkg&&!confirm('Remove '+pkg.name+' from the Master Mod List and delete its downloaded files from ViceHub?'))return false;
+ return api('mod-master-remove',args);
+}
+async function downloadBrowseZip(primary,name,source){
+ const url=primary.url, bridge=window.chrome?.webview;
+ const args={url,name,source,browseZip:true};
+ if(bridge&&/^https:\/\/gta6-mods\.fr\/.*\/(download|telechargement)\/\d+\/?$/i.test(url)){
+  const id=crypto.randomUUID();
+  const result=await new Promise(resolve=>{
+   const receive=e=>{
+    if(e.data?.type!=='hub-site-result'||e.data.request!==id)return;
+    bridge.removeEventListener('message',receive);
+    clearTimeout(timeout);
+    resolve(e.data);
+   };
+   const timeout=setTimeout(()=>{bridge.removeEventListener('message',receive);resolve({code:2})},3600000);
+   bridge.addEventListener('message',receive);
+   bridge.postMessage({type:'hub-site-download',id,url});
+  });
+  if(result.code)throw Error(({1:'Download cancelled.',2:'GTA6-Mods verification timed out.',3:'Unsupported download host or file size.',4:'Download interrupted.'})[result.code]||'Could not open the download window.');
+  args.stage=result.stage;
+  toast('Importing '+name+'…');
+ }
+ return api('mod-download',args);
+}
 let zipAdded=null;
 function pickZIP(source='',onAdded=null){packageSource=source;zipAdded=onAdded;zipPicker.value='';zipPicker.click()}
 
@@ -370,7 +398,7 @@ function renderMasterModListPanel(){
  const all=state.masterModList||[];
  const q=masterListSearch.trim().toLowerCase();
  const list=q?all.filter(x=>(x.name+' '+(x.author||'')+' '+(x.url||'')).toLowerCase().includes(q)):all;
- return `<div class="lib-toolbar"><input id="masterListSearch" placeholder="Filter master mod list…" value="${esc(masterListSearch)}"><button type="button" id="masterBrowseBtn" class="primary">Browse mods to add ↗</button><button type="button" id="masterNewLoadoutBtn">+ Build loadout</button></div>${list.length?`<div class="lib-list">${list.map(x=>{const compat=x.compatibility?modCompatPill(x):'';const badge=x.loadoutCount?`<span class="fw-pill fw-any" title="${esc(x.loadouts.map(l=>l.name).join(', '))}">In ${x.loadoutCount} loadout${x.loadoutCount===1?'':'s'}</span>`:`<span class="fw-pill fw-vise">Queued</span>`;const dlPill=!x.downloaded&&!x.missing?'<span class="fw-pill fw-any">Not downloaded</span>':x.missing?'<span class="fw-pill fw-conflict">Missing</span>':'';return `<article class="lib-tile"><div class="lib-tile-main"><div class="lib-tile-top"><strong>${esc(x.name)}</strong>${compat}${badge}${dlPill}</div>${x.author?`<div class="lib-tile-meta"><span>by ${esc(x.author)}</span></div>`:''}</div><div class="lib-tile-actions">${x.mod?`<button type="button" data-librarymod="${esc(x.mod)}">Manage</button>`:x.url?`<button type="button" data-detail="${esc(x.url)}">View / DL</button>`:''}${x.staged&&!x.loadoutCount?`<button type="button" data-master-remove-id="${esc(x.stagedId||'')}" data-master-remove-mod="${esc(x.mod||'')}" data-master-remove-url="${esc(x.url||'')}" title="Remove from Master Mod List">×</button>`:''}</div></article>`}).join('')}</div>`:`<div class="empty">${all.length?'No mods match your filter.':'Your Master Mod List is empty. Mods added to any loadout appear here automatically, or click <strong>Browse mods to add</strong>.'}</div>`}`;
+ return `<div class="lib-toolbar"><input id="masterListSearch" placeholder="Filter master mod list…" value="${esc(masterListSearch)}"><button type="button" id="masterBrowseBtn" class="primary">Browse mods to add ↗</button><button type="button" id="masterNewLoadoutBtn">+ Build loadout</button></div>${list.length?`<div class="lib-list">${list.map(x=>{const compat=x.compatibility?modCompatPill(x):'';const badge=x.loadoutCount?`<span class="fw-pill fw-any" title="${esc(x.loadouts.map(l=>l.name).join(', '))}">In ${x.loadoutCount} loadout${x.loadoutCount===1?'':'s'}</span>`:`<span class="fw-pill fw-vise">Queued</span>`;const dlPill=!x.downloaded&&!x.missing?'<span class="fw-pill fw-any">Not downloaded</span>':x.missing?'<span class="fw-pill fw-conflict">Missing</span>':'';return `<article class="lib-tile"><div class="lib-tile-main"><div class="lib-tile-top"><strong>${esc(x.name)}</strong>${compat}${badge}${dlPill}</div>${x.author?`<div class="lib-tile-meta"><span>by ${esc(x.author)}</span></div>`:''}</div><div class="lib-tile-actions">${x.mod?`<button type="button" data-librarymod="${esc(x.mod)}">Manage</button>`:x.url?`<button type="button" data-detail="${esc(x.url)}">View / DL</button>`:''}${x.staged&&!x.loadoutCount?`<button type="button" data-master-remove-id="${esc(x.stagedId||'')}" data-master-remove-mod="${esc(x.mod||'')}" data-master-remove-url="${esc(x.url||'')}" title="Remove from Master Mod List and delete the ViceHub download">×</button>`:''}</div></article>`}).join('')}</div>`:`<div class="empty">${all.length?'No mods match your filter.':'Your Master Mod List is empty. Mods added to any loadout appear here automatically, or click <strong>Browse mods to add</strong>.'}</div>`}`;
 }
 
 // ------------------------------------------------------------------ Loadout Builder / Editor (Drag & Drop Master Mod List)
@@ -460,7 +488,7 @@ function renderLoadoutBuilder(){
    const compat=pkg?modCompatPill(pkg):'';
    const loBadge=x.loadoutCount?`<span class="fw-pill fw-any">In ${x.loadoutCount}</span>`:(lbState.tab==='master'?'<span class="fw-pill fw-vise">Queued</span>':'');
    const dlBadge=!x.downloaded&&lbState.tab==='master'?'<span class="fw-pill fw-any">Not downloaded</span>':'';
-   return `<div class="lb-src-item${added?' is-added':''}" draggable="${added?'false':'true'}" data-lb-srcidx="${idx}"><span class="lb-grip" title="Drag into loadout">⋮⋮</span><div class="lb-item-main"><strong>${esc(x.name)}</strong><div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:2px">${loBadge}${compat}${dlBadge}</div></div><div class="lb-item-acts">${added?'<span class="small" style="color:var(--accent);font-weight:600">Added</span>':`<button type="button" class="primary" data-lb-addidx="${idx}" title="Add to loadout" style="padding:4px 9px;font-size:12px">+</button>`}${lbState.tab==='master'&&x.staged&&!x.loadoutCount?`<button type="button" data-master-remove-id="${esc(x.stagedId||'')}" data-master-remove-mod="${esc(x.mod||'')}" data-master-remove-url="${esc(x.url||'')}" title="Remove from Master Mod List" style="padding:4px 8px;font-size:12px">×</button>`:''}</div></div>`;
+   return `<div class="lb-src-item${added?' is-added':''}" draggable="${added?'false':'true'}" data-lb-srcidx="${idx}"><span class="lb-grip" title="Drag into loadout">⋮⋮</span><div class="lb-item-main"><strong>${esc(x.name)}</strong><div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:2px">${loBadge}${compat}${dlBadge}</div></div><div class="lb-item-acts">${added?'<span class="small" style="color:var(--accent);font-weight:600">Added</span>':`<button type="button" class="primary" data-lb-addidx="${idx}" title="Add to loadout" style="padding:4px 9px;font-size:12px">+</button>`}${lbState.tab==='master'&&x.staged&&!x.loadoutCount?`<button type="button" data-master-remove-id="${esc(x.stagedId||'')}" data-master-remove-mod="${esc(x.mod||'')}" data-master-remove-url="${esc(x.url||'')}" title="Remove from Master Mod List and delete the ViceHub download" style="padding:4px 8px;font-size:12px">×</button>`:''}</div></div>`;
   }).join('');
   srcBox.querySelectorAll('.lb-src-item').forEach(el=>{
    const item=pool[Number(el.dataset.lbSrcidx)];
@@ -719,7 +747,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   const refreshBrowseUi=()=>{if(page==='browse'&&!modDetailOverlay.hidden&&detailPage)renderModPage();if(page==='browse')modFill();if(lbDialog.open)renderLoadoutBuilder();};
   const addPkgToLo=(lo,pkg)=>api('mod-loadout-member',{loadout:lo.id,mod:pkg.id,author,image});
   const finishImport=browseImportTarget();
-  const promptSource=(gitPreset='')=>{
+  const promptSource=(downloadUrl='')=>{
    let dlg=document.getElementById('browseSourceDialog');
    if(!dlg){
     dlg=document.createElement('dialog');dlg.id='browseSourceDialog';dlg.style.width='520px';
@@ -727,12 +755,21 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
     document.body.append(dlg);
    }
    dlg.querySelector('#bsTitle').textContent=`Add "${name}"`;
-   dlg.querySelector('#bsMsg').textContent=`This mod can't be downloaded directly from Browse Mods. Link its Git repository (recommended so ViceHub can check for updates) or import its ZIP file. ViceHub keeps one shared copy in your library that your loadouts pull from.`;
+   const msg=dlg.querySelector('#bsMsg');
+   msg.textContent='No supported download was found. Import a ZIP or link a repository.';
+   if(downloadUrl){
+    msg.textContent='ViceHub could not retrieve the ZIP. Download it in your browser, then choose Import ZIP. ';
+    const link=document.createElement('a');
+    link.href=downloadUrl;link.target='_blank';link.rel='noopener noreferrer';
+    link.textContent='Open GTA6-Mods download';
+    msg.append(link);
+   }
+   dlg.querySelector('#bsGit').hidden=!!downloadUrl;
    dlg.querySelector('#bsCancel').onclick=()=>dlg.close();
    dlg.querySelector('#bsZip').onclick=()=>{dlg.close();pickZIP(url,finishImport);};
    dlg.querySelector('#bsGit').onclick=()=>{
     dlg.close();
-    ghOpen(null,gitPreset,name,url,finishImport);
+    ghOpen(null,'',name,url,finishImport);
    };
    dlg.showModal();
   };
@@ -751,8 +788,8 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
    }
    const existing=masterEntryForUrl(url);
    if(existing){
-    if(existing.loadoutCount&&!existing.staged){toast('This mod is in '+existing.loadoutCount+' loadout(s). Remove it from those loadouts to remove it from the Master Mod List.');return}
-    if(existing.staged&&await api('mod-master-remove',{id:existing.stagedId||'',mod:existing.mod||'',url})){toast('Removed "'+name+'" from Master Mod List.');refreshBrowseUi();}
+    if(existing.loadoutCount){toast('This mod is in '+existing.loadoutCount+' loadout(s). Remove it from those loadouts to remove it from the Master Mod List.');return}
+    if(existing.staged&&await removeMasterDownload({id:existing.stagedId||'',mod:existing.mod||'',url})){toast('Removed "'+name+'" from Master Mod List.');refreshBrowseUi();}
    }else if(await api('mod-master-add',{mod:existingPkg.id,url,name:existingPkg.name||name,author,version,image})){
     toast('Added "'+name+'" to Master Mod List.');refreshBrowseUi();
    }
@@ -760,39 +797,52 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
   }
   const existing=masterEntryForUrl(url);
   if(!tgtLo&&existing&&existing.staged){
-   if(await api('mod-master-remove',{id:existing.stagedId||'',mod:existing.mod||'',url})){toast('Removed "'+name+'" from Master Mod List.');refreshBrowseUi();}
+   if(await removeMasterDownload({id:existing.stagedId||'',mod:existing.mod||'',url})){toast('Removed "'+name+'" from Master Mod List.');refreshBrowseUi();}
    return;
   }
-  // Not in hub library yet: check if Browse Mods has a direct downloadable ZIP; otherwise prompt for Git link or ZIP.
   b.disabled=true;
   let gitPreset='';
   try{
-   let d=(detailPage&&normModUrl(detailPage.url)===nu)?detailPage:null;
-   if(!d){
-    toast(`Checking download for "${name}"…`);
-    const r=await fetch('/api/mod-detail?'+new URLSearchParams({url}));
-    if(r.ok)d=await r.json();
+   toast(`Checking download for "${name}"…`);
+   const response=await fetch('/api/mod-detail?'+new URLSearchParams({url}));
+   const d=response.ok?await response.json():(normModUrl(detailPage?.url||'')===nu?detailPage:null);
+   const repo=d?.github?.[0];
+   gitPreset=repo?.link||repo?.url||(typeof repo==='string'?repo:'');
+   const primary=d?.downloads?.[0];
+   const site=primary&&!primary.exe&&new URL(primary.url).hostname==='gta6-mods.fr';
+   const direct=primary&&!primary.exe&&!primary.page&&!primary.external;
+   let added=false;
+   if(gitPreset){
+    try{
+     const r=await fetch('/api/mod-github?'+new URLSearchParams({url:gitPreset}));
+     if(r.ok){
+      const info=await r.json(), selected=info.choices.find(c=>c.id===info.selected);
+      const files=info.choices.filter(c=>c.tag===selected?.tag&&c.kind==='release'&&/\.zip$/i.test(c.file)&&!/(?:^|[-_. ])(?:source|src|symbols|debug|linux|macos|sdk)(?:[-_. ]|$)/i.test(c.file));
+      const exact=files.find(c=>c.url===gitPreset);
+      const normalize=x=>x.toLowerCase().replace(/[^a-z0-9]/g,'');
+      const matches=normalize(name).includes(normalize(info.name))||normalize(info.name).includes(normalize(name));
+      const pick=exact||(files.length===1&&matches?files[0]:null);
+      if(pick)added=await ghPost('mod-github-add',{url:gitPreset,choice:pick.id,name,source:url},'Downloading '+name+'…');
+     }
+    }catch(error){console.warn('Repository download failed',error)}
    }
-   gitPreset=(d?.github&&d.github[0])||'';
-   const directDl=(d?.downloads||[]).find(x=>x.url&&!x.external&&!x.page&&!x.exe);
-   if(directDl){
-    toast(`Downloading "${name}"…`);
-    if(await api('mod-download',{url:directDl.url,name,source:url})){
-     const pkg=(state.added&&(state.packages||[]).find(m=>m.id===state.added))||findLibPkg();
-     if(tgtLo&&pkg){if(pkg.kind==='installer'){toast('Run the installer manually in Mod Library.');return}if(await addPkgToLo(tgtLo,pkg))toast(`Downloaded "${name}" & added to "${tgtLo.name}".`);}
-     else{toast(`Downloaded "${name}" into your library.`);}
-     refreshBrowseUi();
-     return;
-    }
+   if(!added&&(site||direct)){
+    toast('Downloading '+name+'…');
+    added=await downloadBrowseZip(primary,name,url);
    }
-  }catch(_){}
-  finally{b.disabled=false;}
-  promptSource(gitPreset);
+   if(added){
+    if(finishImport)await finishImport(state.added);
+    else toast('Added '+name+' to your library.');
+    refreshBrowseUi();
+   }else if(gitPreset)ghOpen(null,gitPreset,name,url,finishImport);
+   else promptSource(site?primary.url:'');
+  }catch(error){toast(error.message)}
+  finally{b.disabled=false}
   return;
  }
  if('masterRemoveId' in b.dataset||'masterRemoveUrl' in b.dataset||'masterRemoveMod' in b.dataset){
   if(b.dataset.masterRemoveId||b.dataset.masterRemoveUrl||b.dataset.masterRemoveMod){
-   if(await api('mod-master-remove',{id:b.dataset.masterRemoveId||'',mod:b.dataset.masterRemoveMod||'',url:b.dataset.masterRemoveUrl||''})){
+   if(await removeMasterDownload({id:b.dataset.masterRemoveId||'',mod:b.dataset.masterRemoveMod||'',url:b.dataset.masterRemoveUrl||''})){
     toast('Removed from Master Mod List.');
     if(lbDialog.open)renderLoadoutBuilder();
    }

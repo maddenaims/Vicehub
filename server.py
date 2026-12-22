@@ -544,7 +544,11 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK: return self.respond(dict(view(),report=report,added=added))
             if action=='mod-download':
                 # Download outside LOCK so the rest of the hub keeps working during a big download.
-                hub=sys.modules[__name__];tmp=mod_manager.download(args['url'],mod_manager.library(hub),allow_exe=True)
+                hub=sys.modules[__name__]
+                if args.get('stage'):
+                    tmp=mod_manager.take_site_zip(DATA,args['stage'],mod_manager.library(hub))
+                else:
+                    tmp=mod_manager.download(args['url'],mod_manager.library(hub),allow_exe=not args.get('browseZip'))
                 try:
                     fname=Path(urlsplit(args['url']).path).name
                     with LOCK:

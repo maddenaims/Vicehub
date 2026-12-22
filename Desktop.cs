@@ -126,6 +126,26 @@ internal class HubWindow:Form {
             Dictionary<string,object> m=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(args.WebMessageAsJson);
             object type;if(m==null||!m.TryGetValue("type",out type))return;
             string kind=type as string;
+            if(kind=="hub-site-download"){
+                string request=m["id"] as string, page=m["url"] as string;
+                BeginInvoke(new Action(delegate{
+                    string id=Guid.NewGuid().ToString("N");
+                    string folder=Path.Combine(home,"data","staging","site-"+id);
+                    int code=5;
+                    try{
+                        Directory.CreateDirectory(folder);
+                        using(var dialog=new SiteDownload(page,folder,16L*1024*1024*1024)){
+                            dialog.StartPosition=FormStartPosition.CenterParent;
+                            dialog.ShowDialog(this);
+                            code=dialog.Result;
+                        }
+                    }catch{}
+                    if(code!=0)try{Directory.Delete(folder,true);}catch{}
+                    if(!IsDisposed)view.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(
+                        new {type="hub-site-result",request=request,code=code,stage=id}));
+                }));
+                return;
+            }
             if(kind=="hub-close"){BeginInvoke(new Action(Close));return;}  // an update is waiting for the app to close
             if(kind=="hub-minimize-tray"){BeginInvoke(new Action(MinimizeToTray));return;}
             if(kind=="hub-restore-tray"){BeginInvoke(new Action(RestoreFromTray));return;}

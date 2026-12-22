@@ -131,6 +131,10 @@ def complete(profile, create_missing=True):
     for key in ('saves', 'mods'):
         if not profile.get(key): profile[key] = found[key]
     profile['settingsFiles'] = list(dict.fromkeys([*(profile.get('settingsFiles') or []), *found['settingsFiles']]))
+    if (Path(profile['exe']).name.lower() in ('vodka.exe','vodka-launcher.exe')
+            and 'github.com/skuza-oss/vodka' in str(profile.get('releaseUrl','')).lower()):
+        profile['releaseUrl'] = KNOWN_RELEASES['vodka.exe']
+        profile.pop('releaseStatus', None)
     if not profile.get('releaseUrl') and not profile.get('releaseUrlCleared'):
         rel = known_release_url(profile['exe'])
         if rel:

@@ -49,6 +49,33 @@ class ModProfilesTests(unittest.TestCase):
         server.state['profiles'].append(prof)
         return prof, pdir, mods
 
+    def test_master_delete_download_and_merged_link(self):
+        url = 'https://gta6-mods.fr/en/demo/'
+        mod_profiles.master_list_add(server, dict(url=url, name='Demo'))
+        pkg = mod_manager.import_zip(server, make_zip({'Demo.asi': b'MZ'}), 'Demo', url)
+        mid = pkg['id']
+        mod_profiles.master_list_add(server, dict(mod=mid))
+        root = mod_manager.library(server)/mid
+        self.assertTrue((root/'archive.zip').exists())
+        self.assertFalse(mod_profiles.master_list_remove(server, dict(id='stale', url=url))['removed'])
+        self.assertTrue(mod_profiles.master_list_remove(server, dict(mod=mid))['deleted'])
+        self.assertFalse(root.exists())
+        self.assertEqual(mod_profiles.master_list_view(server), [])
+
+    def test_master_protect_installed_and_loadout(self):
+        prof, _, mods = self._make_profile()
+        pkg = mod_manager.import_zip(server, make_zip({'Demo.asi': b'MZ...ViceHook.dll...'}), 'Demo')
+        args = dict(mod=pkg['id'])
+        mod_profiles.master_list_add(server, args)
+        mod_manager.install(server, dict(args, profile=prof['id']))
+        with self.assertRaisesRegex(ValueError, 'launchers'):
+            mod_profiles.master_list_remove(server, args)
+        mod_profiles.capture_loadout(server, dict(profile=prof['id'], name='Saved'))
+        with self.assertRaisesRegex(ValueError, 'loadouts'):
+            mod_profiles.master_list_remove(server, args)
+        self.assertTrue((mods/'Demo.asi').exists())
+        self.assertTrue(mod_profiles.master_list_view(server)[0]['staged'])
+
     def test_loadout_capture_switch_and_config_preservation(self):
         prof, _, mods = self._make_profile('LMB')
         m1 = mod_manager.import_zip(server, make_zip({

@@ -327,6 +327,9 @@ def fetch_releases(raw_url, include_prerelease=False):
                 'isZip': aname.lower().endswith('.zip'),
             })
         zip_assets = [a for a in assets if a['isZip']]
+        if info['host'] == 'git.gtahub.st' and (owner.lower(),repo.lower()) == ('skuza','vodka'):
+            # Virage and its source archive are separate tools in this release.
+            zip_assets = [a for a in zip_assets if a['name'].lower() == 'vodka-win64.zip']
         existing_names = {a['name'].lower() for a in zip_assets}
         for sp in _group_split_zips(assets):
             if sp['name'].lower() not in existing_names:

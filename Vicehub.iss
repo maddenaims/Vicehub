@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "2.7.2"
+  #define MyAppVersion "2.7.3"
 #endif
 #ifndef StageDir
   #define StageDir "dist\Vicehub-Standalone-" + MyAppVersion

@@ -164,7 +164,7 @@ def _resolve_loadout_entry(entry, pkgs, by_src):
     )
 
 
-def master_list_view(h):
+def master_list_view(h, *, include_ids=False):
     """Unified master mod list: every mod in at least one loadout + explicitly staged/browsed mods."""
     pkgs = {m['id']: m for m in mod_manager.listing(h) if m.get('kind') != 'installer'}
     by_src = _pkg_by_source(pkgs)
@@ -206,6 +206,8 @@ def master_list_view(h):
                 cur['type'] = 'package'
                 cur['mod'] = base.get('mod', cur['mod'])
                 cur['missing'] = False
+        if include_ids and base.get('stagedId'):
+            items_map[key].setdefault('stagedIds', []).append(base['stagedId'])
         return items_map[key]
 
     # 1. Include every mod currently in at least one saved loadout.
@@ -342,19 +344,32 @@ def master_list_remove(h, args):
     sid = str(args.get('id') or '').strip()
     mid = str(args.get('mod') or '').strip()
     url = _norm_url(args.get('url') or '')
+    # Resolve the displayed entry before touching disk. A stale ID must never
+    # fall back to a different download with the same source URL.
+    def matches(row):
+        if sid:
+            return row['stagedId'] == sid
+        if mid:
+            return row['mod'] == mid
+        return bool(url) and _norm_url(row['url']) == url
+
+    rows = [x for x in master_list_view(h, include_ids=True) if x['staged'] and matches(x)]
+    if not rows:
+        return dict(removed=False, name='')
+    if len(rows) != 1:
+        raise ValueError('Multiple downloads match this source. Select the specific mod in the Master Mod List.')
+    row = rows[0]
+    if mid and mid != row['mod']:
+        raise ValueError('This download changed. Refresh the Master Mod List and try again.')
+    if row['loadoutCount']:
+        raise ValueError('Remove this mod from its saved loadouts before deleting the download.')
     items = _read_master_list(h)
-    kept = []
-    removed_name = ''
-    for x in items:
-        match = (sid and x.get('id') == sid) or (mid and x.get('mod') == mid) or (url and _norm_url(x.get('url', '')) == url)
-        if match and not removed_name:
-            removed_name = x.get('name', 'Mod')
-            continue
-        kept.append(x)
-    if len(kept) != len(items):
-        _write_master_list(h, kept)
-        h.event(f"Removed '{removed_name}' from Master Mod List")
-    return dict(removed=bool(removed_name), name=removed_name)
+    kept = [x for x in items if x.get('id') not in row['stagedIds']]
+    if row['mod']:
+        mod_manager.delete(h, row['mod'])
+    _write_master_list(h, kept)
+    h.event(f"Removed '{row['name']}' from Master Mod List")
+    return dict(removed=True, name=row['name'], deleted=bool(row['mod']))
 
 
 # ------------------------------------------------------------------ Mod Loadouts (Profiles)
