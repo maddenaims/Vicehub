@@ -20,6 +20,243 @@ KNOWN_MODS=[
 _VER_RE=re.compile(r'\bv?(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9.]+)?)\b')
 _installer_sessions={}
 
+# ---------------------------------------------------------------- ViceHook / VISE compatibility
+_VICEHOOK_ONLY_EXPORTS=(b'phoneappadd',b'phoneappshown',b'vicemenu',b'vicelua')
+_VISE_ONLY_MARKERS=(b'vise_core.dll',b'scripthookvi')
+_VISE_LUAU_MARKERS=('phone_comms','social_feed','vise_core')
+_VICEHOOK_LOADER_FILES=('vicehook.dll','vicelua.asi','viceluau.asi','vicemenu.asi','vicejs.asi','vicemodsdk.asi')
+_VISE_LOADER_ROOT_FILES=('vise_core.dll','vise.ini','xinput1_4.dll')
+_MAX_BIN_SCAN=8*1024*1024
+
+def _find_file_ci(folder,filename):
+    if not folder:return None
+    d=Path(folder)
+    if not d.is_dir() or d.is_symlink() or d.is_junction():return None
+    direct=d/filename
+    if direct.is_file() and not direct.is_symlink():return direct
+    want=filename.lower()
+    try:
+        for item in d.iterdir():
+            if item.name.lower()==want and item.is_file() and not item.is_symlink():
+                return item
+    except OSError:
+        return None
+    return None
+
+def detect_framework(profile):
+    """Detect whether a launcher uses ViceHook, VISE, both (conflict), or neither."""
+    exe=profile.get('exe') or ''
+    root=Path(exe).parent if exe else None
+    mods_dir=Path(profile['mods']) if profile.get('mods') else (root/'mods' if root else None)
+    vise_core=_find_file_ci(root,'vise_core.dll') or _find_file_ci(mods_dir,'vise_core.dll')
+    vise_ini=_find_file_ci(root,'vise.ini')
+    vise_menu=_find_file_ci(root/'plugins','vise-menu.asi') if root else None
+    has_vise=bool(vise_core or vise_ini or vise_menu)
+    vh_dll=_find_file_ci(mods_dir,'ViceHook.dll')
+    if not vh_dll and root and (not mods_dir or (root/'mods').resolve()!=mods_dir.resolve()):
+        vh_dll=_find_file_ci(root/'mods','ViceHook.dll')
+    has_vicehook=bool(vh_dll)
+    has_luau=bool(_find_file_ci(mods_dir,'ViceLuau.asi'))
+    has_lua=bool(_find_file_ci(mods_dir,'ViceLua.asi'))
+    if has_vise and has_vicehook:
+        return dict(framework='conflict',label='Conflict',hasViceHook=True,hasVise=True,hasViceLuau=has_luau,hasViceLua=has_lua,conflictFile=str(vh_dll),detail='Both VISE and ViceHook.dll are present — remove duplicate ViceHook.dll from mods\\ to avoid startup crashes.')
+    if has_vise:
+        return dict(framework='vise',label='VISE',hasViceHook=False,hasVise=True,hasViceLuau=False,hasViceLua=False,conflictFile='',detail='VISE detected (includes built-in ViceHook compatibility bridge).')
+    if has_vicehook:
+        return dict(framework='vicehook',label='ViceHook',hasViceHook=True,hasVise=False,hasViceLuau=has_luau,hasViceLua=has_lua,conflictFile='',detail='ViceHook detected in mods\\.')
+    return dict(framework='none',label='No framework',hasViceHook=False,hasVise=False,hasViceLuau=False,hasViceLua=False,conflictFile='',detail='Neither ViceHook nor VISE detected yet.')
+
+def frameworks_view(h):
+    return {p['id']:detect_framework(p) for p in h.state.get('profiles',[])}
+
+def _scan_binary_markers(path):
+    try:
+        with Path(path).open('rb') as f:
+            raw=f.read(_MAX_BIN_SCAN).lower()
+    except OSError:
+        return False,False,False
+    is_vise=any(m in raw for m in _VISE_ONLY_MARKERS)
+    is_vh_only=any(m in raw for m in _VICEHOOK_ONLY_EXPORTS)
+    uses_vh=b'vicehook.dll' in raw
+    return is_vise,is_vh_only,uses_vh
+
+def classify_package(files,content_dir=None,name='',source='',kind=''):
+    """Classify a mod package for ViceHook / VISE compatibility."""
+    norm=[str(f).replace('\\','/').strip('/') for f in (files or []) if f]
+    bases=[f.rsplit('/',1)[-1].lower() for f in norm]
+    base_set=set(bases)
+    name_l=(name or '').lower()
+    if kind=='installer':
+        return dict(compat=['any'],isLoader=False,loaderFramework='',bundlesViceHook=False,reason='Standalone EXE installer (universal)',manualOverride=False)
+    # 1. Detect framework loader packages
+    if 'vise_core.dll' in base_set or 'install-vise.cmd' in base_set or ('vise.ini' in base_set and 'xinput1_4.dll' in base_set):
+        return dict(compat=['vise'],isLoader=True,loaderFramework='vise',bundlesViceHook=False,reason='VISE script extender loader',manualOverride=False)
+    vh_companion_hits=sum(1 for b in ('vicemenu.asi','vicelua.asi','viceluau.asi','vicejs.asi','vicemodsdk.asi') if b in base_set)
+    non_loader_bins=[b for b in bases if b.endswith(('.asi','.dll')) and b not in _VICEHOOK_LOADER_FILES]
+    if 'vicehook.dll' in base_set and ('vicehook' in name_l or vh_companion_hits>0 or not non_loader_bins):
+        return dict(compat=['vicehook'],isLoader=True,loaderFramework='vicehook',bundlesViceHook=False,reason='ViceHook mod loader',manualOverride=False)
+    bundles_vh='vicehook.dll' in base_set
+    vise_only=False;vh_only=False;uses_vh=False
+    has_asi=any(b.endswith('.asi') for b in bases)
+    has_luau=any(b.endswith(('.luau','.vmod')) for b in bases)
+    has_lua=any(b.endswith('.lua') and not b.endswith('.luau') for b in bases)
+    if has_lua:
+        vh_only=True
+    cdir=Path(content_dir) if content_dir and Path(content_dir).is_dir() else None
+    if cdir:
+        for rel in norm:
+            low=rel.lower()
+            base=low.rsplit('/',1)[-1]
+            fp=cdir/rel
+            if not fp.is_file():continue
+            if base.endswith(('.asi','.dll')) and base not in SHARED_DLLS:
+                b_vise,b_vh_only,b_uses_vh=_scan_binary_markers(fp)
+                if b_vise:vise_only=True
+                if b_vh_only:vh_only=True
+                if b_uses_vh:uses_vh=True
+            elif base.endswith('.luau'):
+                try:
+                    txt=fp.read_text(encoding='utf-8',errors='ignore').lower()
+                    if any(tok in txt for tok in _VISE_LUAU_MARKERS):vise_only=True
+                except OSError:pass
+    if vise_only and not vh_only:
+        compat=['vise'];reason='Requires VISE (uses VISE-specific APIs or ScriptHook-VI)'
+    elif vh_only and not vise_only:
+        compat=['vicehook'];reason='Requires ViceHook (Lua 5.4 script or ViceHook-specific exports)'
+    elif uses_vh or has_asi or has_luau:
+        compat=['vicehook','vise']
+        reason='Works on ViceHook and VISE (via built-in bridge)' if has_asi else 'Luau/.vmod script compatible with VISE and ViceHook (with ViceLuau)'
+    else:
+        compat=['any'];reason='Universal (loose files, configs, or framework-agnostic mod)'
+    if bundles_vh:
+        reason+=' · Bundles ViceHook.dll (auto-skipped when protected)'
+    return dict(compat=compat,isLoader=False,loaderFramework='',bundlesViceHook=bundles_vh,reason=reason,manualOverride=False)
+
+def ensure_package_compatibility(root,data):
+    if isinstance(data.get('compatibility'),dict) and data['compatibility'].get('compat'):
+        return data['compatibility']
+    cdir=(root/'content') if root else None
+    comp=classify_package(data.get('files') or [],cdir,data.get('name',''),data.get('source',''),data.get('kind',''))
+    data['compatibility']=comp
+    if root and (root/'package.json').is_file():
+        try:save(root,data)
+        except OSError:pass
+    return comp
+
+def check_compatibility(data,profile):
+    """Evaluate whether a mod package can be installed into a launcher profile."""
+    fw=detect_framework(profile)
+    comp=data.get('compatibility') or classify_package(data.get('files') or [],None,data.get('name',''),data.get('source',''),data.get('kind',''))
+    compat=list(comp.get('compat') or ['any'])
+    is_loader=bool(comp.get('isLoader'))
+    loader_fw=comp.get('loaderFramework') or ''
+    bundles_vh=bool(comp.get('bundlesViceHook'))
+    lf=fw['framework']
+    if lf=='conflict':
+        return dict(compatible=False,status='blocked',launcherFramework=lf,launcherLabel=fw['label'],reason=f"{profile.get('name','This launcher')} has both ViceHook and VISE installed (conflict). Fix the conflict first.",stripViceHook=False,routeMode='',requiredFramework='')
+    if is_loader:
+        if loader_fw=='vicehook' and lf=='vise':
+            return dict(compatible=False,status='switch_required',launcherFramework=lf,launcherLabel=fw['label'],reason=f"Incompatible: this is the ViceHook loader, but {profile.get('name','this launcher')} uses VISE. Switch framework first.",stripViceHook=False,routeMode='',requiredFramework='vicehook')
+        if loader_fw=='vise' and lf=='vicehook':
+            return dict(compatible=False,status='switch_required',launcherFramework=lf,launcherLabel=fw['label'],reason=f"Incompatible: this is the VISE loader, but {profile.get('name','this launcher')} uses ViceHook. Switch framework first.",stripViceHook=False,routeMode='',requiredFramework='vise')
+        return dict(compatible=True,status='ok',launcherFramework=lf,launcherLabel=fw['label'],reason=f"Installs {loader_fw.upper() if loader_fw=='vise' else 'ViceHook'} loader into {profile.get('name','this launcher')}.",stripViceHook=False,routeMode='',requiredFramework=loader_fw)
+    if 'any' in compat:
+        return dict(compatible=True,status='ok',launcherFramework=lf,launcherLabel=fw['label'],reason='Universal mod — compatible with any launcher setup.',stripViceHook=bool(bundles_vh and lf in ('vise','vicehook')),routeMode='',requiredFramework='')
+    if lf=='vicehook':
+        if 'vicehook' in compat:
+            return dict(compatible=True,status='ok',launcherFramework=lf,launcherLabel=fw['label'],reason='Compatible with ViceHook.'+(' Bundled ViceHook.dll will be skipped to protect your existing loader.' if bundles_vh else ''),stripViceHook=bundles_vh,routeMode='',requiredFramework='')
+        return dict(compatible=False,status='blocked',launcherFramework=lf,launcherLabel=fw['label'],reason=f"Incompatible: requires VISE, but {profile.get('name','this launcher')} uses ViceHook.",stripViceHook=False,routeMode='',requiredFramework='vise')
+    if lf=='vise':
+        if 'vise' in compat:
+            return dict(compatible=True,status='ok',launcherFramework=lf,launcherLabel=fw['label'],reason='Compatible with VISE (files auto-routed to plugins\\ / scripts\\).'+(' Bundled ViceHook.dll will be skipped.' if bundles_vh else ''),stripViceHook=bundles_vh,routeMode='vise',requiredFramework='')
+        return dict(compatible=False,status='blocked',launcherFramework=lf,launcherLabel=fw['label'],reason=f"Incompatible: requires ViceHook, but {profile.get('name','this launcher')} uses VISE.",stripViceHook=False,routeMode='',requiredFramework='vicehook')
+    # lf == 'none'
+    req='vicehook' if 'vicehook' in compat else ('vise' if 'vise' in compat else '')
+    req_label='ViceHook or VISE' if ('vicehook' in compat and 'vise' in compat) else ('ViceHook' if req=='vicehook' else 'VISE')
+    return dict(compatible=True,status='needs_framework',launcherFramework=lf,launcherLabel=fw['label'],reason=f"No mod framework detected on {profile.get('name','this launcher')} yet — install {req_label} so this mod can load.",stripViceHook=False,routeMode='',requiredFramework=req)
+
+def _backup_and_remove(h,path):
+    p=Path(path)
+    if not p.is_file() or p.is_symlink():return False
+    dest=h.DATA/'backups'/uuid.uuid4().hex/p.name
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    shutil.copy2(p,dest)
+    (dest.parent/'origin.txt').write_text(str(p),encoding='utf-8')
+    p.unlink()
+    return True
+
+def fix_framework_conflict(h,profile_id):
+    p=next((x for x in h.state['profiles'] if x['id']==profile_id),None)
+    if not p:raise ValueError('Launcher not found.')
+    fw=detect_framework(p)
+    if fw['framework']!='conflict' or not fw.get('conflictFile'):
+        raise ValueError('No ViceHook/VISE conflict found on '+p['name']+'.')
+    _backup_and_remove(h,fw['conflictFile'])
+    h.event('Resolved ViceHook/VISE conflict in '+p['name']+' (backed up & removed duplicate ViceHook.dll)')
+    return detect_framework(p)
+
+def switch_framework(h,profile_id,target):
+    p=next((x for x in h.state['profiles'] if x['id']==profile_id),None)
+    if not p:raise ValueError('Launcher not found.')
+    target=(target or '').strip().lower()
+    if target not in ('vicehook','vise'):raise ValueError('Choose ViceHook or VISE.')
+    root=Path(p['exe']).parent if p.get('exe') else None
+    mods_dir=Path(p['mods']) if p.get('mods') else (root/'mods' if root else None)
+    removed=[]
+    if target=='vicehook':
+        # Remove VISE files from launcher root
+        if root:
+            has_vise_core=_find_file_ci(root,'vise_core.dll')
+            for fn in ('vise_core.dll','vise.ini'):
+                fp=_find_file_ci(root,fn)
+                if fp and _backup_and_remove(h,fp):removed.append(fp.name)
+            if has_vise_core:
+                xin=_find_file_ci(root,'xinput1_4.dll')
+                if xin and _backup_and_remove(h,xin):removed.append(xin.name)
+            vm=_find_file_ci(root/'plugins','vise-menu.asi')
+            if vm and _backup_and_remove(h,vm):removed.append('plugins/'+vm.name)
+        if mods_dir:
+            vc=_find_file_ci(mods_dir,'vise_core.dll')
+            if vc and _backup_and_remove(h,vc):removed.append('mods/'+vc.name)
+    else:
+        # Remove ViceHook files from mods folder
+        for d in filter(None,[mods_dir,(root/'mods' if root else None)]):
+            for fn in _VICEHOOK_LOADER_FILES:
+                fp=_find_file_ci(d,fn)
+                if fp and _backup_and_remove(h,fp):removed.append(fp.name)
+    # Detach hub-tracked loader installations for the old framework on this profile
+    old_fw='vise' if target=='vicehook' else 'vicehook'
+    for f in library(h).glob('*/package.json'):
+        try:data=json.loads(f.read_text(encoding='utf-8'))
+        except Exception:continue
+        comp=ensure_package_compatibility(f.parent,data)
+        if comp.get('isLoader') and comp.get('loaderFramework')==old_fw:
+            before=len(data.get('installations') or [])
+            data['installations']=[i for i in (data.get('installations') or []) if i.get('profile')!=p['id']]
+            if len(data['installations'])!=before:save(f.parent,data)
+    label='ViceHook' if target=='vicehook' else 'VISE'
+    h.event(f"Prepared {p['name']} to switch to {label} (backed up & removed {len(removed)} old loader file{'s' if len(removed)!=1 else ''})")
+    return dict(removed=removed,framework=detect_framework(p))
+
+def set_compatibility(h,args):
+    root,data=package(h,args['mod'])
+    mode=(args.get('compat') or 'auto').strip().lower()
+    if mode=='auto':
+        data['compatibility']=classify_package(data.get('files') or [],root/'content',data.get('name',''),data.get('source',''),data.get('kind',''))
+        save(root,data)
+        h.event('Reset compatibility detection for '+data['name'])
+        return data['compatibility']
+    mapping={'vicehook':['vicehook'],'vise':['vise'],'both':['vicehook','vise'],'any':['any']}
+    if mode not in mapping:raise ValueError('Invalid compatibility setting.')
+    comp=dict(ensure_package_compatibility(root,data))
+    comp['compat']=mapping[mode]
+    comp['manualOverride']=True
+    comp['reason']='Manually set to '+({'vicehook':'ViceHook only','vise':'VISE only','both':'ViceHook + VISE','any':'Universal'}[mode])
+    data['compatibility']=comp
+    save(root,data)
+    h.event('Updated compatibility for '+data['name']+' to '+mode)
+    return comp
+
 def identify_mod(filename='',mod_folder=None,extra_names=()):
     """Match a mod filename/stem/folder against KNOWN_MODS. Returns dict or None."""
     tokens=set()
@@ -106,7 +343,12 @@ def package(h,pid):
     return root,json.loads((root/'package.json').read_text(encoding='utf-8'))
 
 def listing(h):
-    return [json.loads(f.read_text(encoding='utf-8')) for f in library(h).glob('*/package.json')]
+    items=[]
+    for f in library(h).glob('*/package.json'):
+        data=json.loads(f.read_text(encoding='utf-8'))
+        ensure_package_compatibility(f.parent,data)
+        items.append(data)
+    return items
 
 def _is_discoverable_mod(entry,root):
     if entry.is_symlink() or not entry.is_file():return False
@@ -231,7 +473,10 @@ def unpack(raw,root):
 def import_zip(h,raw,name,source=''):
     pid=uuid.uuid4().hex;root=library(h)/pid;root.mkdir()
     try:
-        data=dict(id=pid,name=(name.strip() or 'Imported mod')[:150],source=source,created=h.time.strftime('%Y-%m-%d %H:%M:%S'),**unpack(raw,root),installations=[])
+        unpacked=unpack(raw,root)
+        display=(name.strip() or 'Imported mod')[:150]
+        comp=classify_package(unpacked['files'],root/'content',display,source,'zip')
+        data=dict(id=pid,name=display,source=source,created=h.time.strftime('%Y-%m-%d %H:%M:%S'),**unpacked,compatibility=comp,installations=[])
         save(root,data);h.event('Added mod to hub: '+data['name']);return data
     except Exception:shutil.rmtree(root);raise
 
@@ -247,9 +492,11 @@ def import_exe(h,raw,name,filename='installer.exe',source=''):
         dest=inst_dir/exe_name
         if isinstance(raw,(bytes,bytearray)):dest.write_bytes(raw)
         else:shutil.copyfile(raw,dest)
-        data=dict(id=pid,kind='installer',installer=exe_name,name=(name.strip() or Path(exe_name).stem or 'Installer mod')[:150],
+        display=(name.strip() or Path(exe_name).stem or 'Installer mod')[:150]
+        comp=classify_package([exe_name],None,display,source,'installer')
+        data=dict(id=pid,kind='installer',installer=exe_name,name=display,
                   source=source,created=h.time.strftime('%Y-%m-%d %H:%M:%S'),files=[exe_name],bytes=size,
-                  sha256=_sha256_of(dest),installations=[],pendingRun=False)
+                  sha256=_sha256_of(dest),compatibility=comp,installations=[],pendingRun=False)
         save(root,data);h.event('Added installer mod to hub: '+data['name']);return data
     except Exception:shutil.rmtree(root);raise
 
@@ -273,23 +520,52 @@ def exclude_managed(h,profile,entries):
     if 'conflicts' in h.state:
         h.state['conflicts']=[c for c in h.state['conflicts'] if not(c['profile']==profile['id'] and c['file'] in excluded)]
 
-def plan(h,pid,profile,mode='mods',prefix='',files=None,replacing=None):
-    """files and replacing are for updates: the new version's file list and the installation it takes over."""
+def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=None):
+    """Plan installation with ViceHook/VISE compatibility checks, bundled ViceHook.dll stripping, and VISE routing."""
     root,data=package(h,pid)
     if data.get('kind')=='installer':raise ValueError('This mod is an EXE installer. Use Run installer instead.')
+    ensure_package_compatibility(root,data)
     p=next(p for p in h.state['profiles'] if p['id']==profile)
     if mode not in ('mods','root'):raise ValueError('Choose a destination.')
-    target=h.directory(p['mods']) if mode=='mods' else h.directory(str(Path(p['exe']).parent))
+    compat_info=check_compatibility(data,p)
+    if not compat_info['compatible']:
+        raise ValueError(compat_info['reason'])
+    launcher_root=h.directory(str(Path(p['exe']).parent)) if p.get('exe') else None
+    target=h.directory(p['mods']) if mode=='mods' else launcher_root
+    if target is None:raise ValueError('Choose a destination.')
     prefix=prefix.replace('\\','/').strip('/')
     if prefix:safe_name(prefix)
-    result=[];seen=set()
-    owned={str(Path(f['target']).resolve()).casefold() for item in listing(h) for ins in item['installations'] if ins['id']!=replacing for f in ins['files']}
-    for rel in data['files'] if files is None else files:
+    raw_files=list(data['files'] if files is None else files)
+    # Pre-scan mapped paths so VISE companion folders next to .asi plugins route together
+    mapped_pairs=[]
+    skipped=[]
+    for rel in raw_files:
         if prefix and not rel.startswith(prefix+'/'):continue
         mapped=rel[len(prefix)+1:] if prefix else rel
-        path=target/mapped
+        base=mapped.rsplit('/',1)[-1].lower()
+        if compat_info.get('stripViceHook') and base=='vicehook.dll':
+            skipped.append(dict(source=rel,relative=mapped,reason='Bundled ViceHook.dll skipped to protect launcher framework'))
+            continue
+        mapped_pairs.append((rel,mapped))
+    vise_route=bool(mode=='mods' and compat_info.get('routeMode')=='vise' and launcher_root)
+    asi_stems={Path(m.rsplit('/',1)[-1]).stem.lower() for _,m in mapped_pairs if m.lower().endswith('.asi')}
+    result=[];seen=set()
+    owned={str(Path(f['target']).resolve()).casefold() for item in listing(h) for ins in item['installations'] if ins['id']!=replacing for f in ins['files']}
+    for rel,mapped in mapped_pairs:
+        dest_base=target;dest_rel=mapped;routed='mods' if mode=='mods' else 'root'
+        if vise_route:
+            low=mapped.lower();parts=low.split('/')
+            if low.endswith('.asi') or (len(parts)>1 and parts[0] in asi_stems):
+                dest_base=launcher_root/'plugins';routed='plugins'
+            elif low.endswith(('.luau','.vmod')):
+                dest_base=launcher_root/'scripts';routed='scripts'
+                if parts[0]=='scripts' and len(parts)>1:dest_rel='/'.join(mapped.split('/')[1:])
+            elif parts[0]=='scripts' and len(parts)>1:
+                dest_base=launcher_root/'scripts';dest_rel='/'.join(mapped.split('/')[1:]);routed='scripts'
+        path=dest_base/dest_rel
         resolved=path.resolve()
-        if not resolved.is_relative_to(target) or any(x.is_symlink() or x.is_junction() for x in [path,*path.parents]):raise ValueError('Linked destination paths are unsupported.')
+        allowed_root=launcher_root if vise_route else target
+        if not resolved.is_relative_to(allowed_root) or any(x.is_symlink() or x.is_junction() for x in [path,*path.parents]):raise ValueError('Linked destination paths are unsupported.')
         key=str(resolved).casefold()
         if key in seen:raise ValueError('Duplicate destination path.')
         seen.add(key)
@@ -297,8 +573,13 @@ def plan(h,pid,profile,mode='mods',prefix='',files=None,replacing=None):
         if path.exists() and not path.is_file():raise ValueError('A directory occupies '+mapped)
         # Block replacing the launcher's executable or the hub itself.
         if resolved==Path(p['exe']).resolve() or resolved.is_relative_to(h.HOME):raise ValueError('A package cannot replace a launcher or hub file.')
-        result.append(dict(source=rel,target=str(path),exists=path.exists(),relative=mapped))
-    if not result:raise ValueError('No files match this ZIP subfolder.')
+        result.append(dict(source=rel,target=str(path),exists=path.exists(),relative=mapped,routed=routed))
+    if not result:raise ValueError('No files match this ZIP subfolder.' if not skipped else 'Only bundled ViceHook.dll was in this package and it was skipped to protect the launcher.')
+    return root,data,p,result,compat_info,skipped
+
+def plan(h,pid,profile,mode='mods',prefix='',files=None,replacing=None):
+    """files and replacing are for updates: the new version's file list and the installation it takes over."""
+    root,data,p,result,_,_=plan_with_compat(h,pid,profile,mode,prefix,files,replacing)
     return root,data,p,result
 
 def install(h,args):
@@ -559,6 +840,9 @@ def action(h,name,args):
     elif name=='mod-install':install(h,args)
     elif name=='mod-remove':remove(h,args)
     elif name=='mod-delete':delete(h,args['mod'])
+    elif name=='mod-set-compat':set_compatibility(h,args)
+    elif name=='mod-fix-conflict':fix_framework_conflict(h,args['profile'])
+    elif name=='mod-switch-framework':switch_framework(h,args['profile'],args['target'])
     elif name=='mod-download':
         url=args['url'];path=download(url,library(h),allow_exe=True)
         try:import_package(h,path,args.get('name','Downloaded mod'),Path(urllib.parse.urlsplit(url).path).name,args.get('source',url))

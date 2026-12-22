@@ -230,7 +230,7 @@ def restore(p, sid):
 def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:s['id'],reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]),launcherCatalog=launcher_installer.catalog_view(sys.modules[__name__]),gameDir=launcher_installer.get_game_dir(sys.modules[__name__]))
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:s['id'],reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(sys.modules[__name__]),presets=settings_manager.presets(sys.modules[__name__]),packages=mod_manager.listing(sys.modules[__name__]),frameworks=mod_manager.frameworks_view(sys.modules[__name__]),installerSessions=mod_manager.installer_status(sys.modules[__name__]),gameSaves=save_manager.listing(sys.modules[__name__]),launcherCatalog=launcher_installer.catalog_view(sys.modules[__name__]),gameDir=launcher_installer.get_game_dir(sys.modules[__name__]))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -306,8 +306,8 @@ class Handler(BaseHTTPRequestHandler):
             if route.path=='/api/mod-downloads': return self.respond(mod_manager.downloads(query['url'][0]))
             if route.path=='/api/mod-plan':
                 with LOCK:
-                    _,_,_,entries=mod_manager.plan(sys.modules[__name__],query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0])
-                    return self.respond({'files':entries})
+                    _,_,_,entries,compat_info,skipped=mod_manager.plan_with_compat(sys.modules[__name__],query['mod'][0],query['profile'][0],query.get('mode',['mods'])[0],query.get('prefix',[''])[0])
+                    return self.respond({'files':entries,'compatibility':compat_info,'skipped':skipped})
             if self.path=='/api/game-status':
                 return self.respond(save_manager.running_game())
             if self.path=='/api/state':
