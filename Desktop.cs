@@ -170,10 +170,39 @@ internal class HubWindow:Form {
         launchSplash.FormClosed+=delegate{ if(launchSplash!=null&&launchSplash.IsDisposed)launchSplash=null; };
         launchSplash.Show();
     }
+    string lastScreenDevice="";
+    const int PreferredOuterW=1760;
+    const int PreferredOuterH=1082;
+    void UpdateMinimumSizeForScreen(Screen scr,bool fitInitial){
+        if(scr==null)return;
+        Rectangle work=scr.WorkingArea;
+        int minW=Math.Min(PreferredOuterW,Math.Max(640,(int)(work.Width*0.95)));
+        int minH=Math.Min(PreferredOuterH,Math.Max(480,(int)(work.Height*0.95)));
+        MinimumSize=new Size(minW,minH);
+        lastScreenDevice=scr.DeviceName;
+        if(fitInitial){
+            int w=Math.Min(PreferredOuterW,work.Width);
+            int h=Math.Min(PreferredOuterH,work.Height);
+            Size=new Size(Math.Max(w,minW),Math.Max(h,minH));
+        }else if(WindowState==FormWindowState.Normal){
+            int w=Math.Min(Math.Max(Width,minW),work.Width);
+            int h=Math.Min(Math.Max(Height,minH),work.Height);
+            if(w!=Width||h!=Height)Size=new Size(w,h);
+        }
+    }
+    void OnDisplayChanged(object sender,EventArgs e){
+        try{if(!IsDisposed)BeginInvoke(new Action(delegate{UpdateMinimumSizeForScreen(Screen.FromControl(this)??Screen.PrimaryScreen,false);}));}catch{}
+    }
     protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);ApplyFrame();}
     public HubWindow() {
         Text="Vicehub";BackColor=Color.FromArgb(16,19,24);StartPosition=FormStartPosition.CenterScreen;
-        ClientSize=new Size(1440,900);MinimumSize=new Size(880,640);
+        UpdateMinimumSizeForScreen(Screen.PrimaryScreen??Screen.FromControl(this),true);
+        LocationChanged+=delegate{
+            if(WindowState!=FormWindowState.Normal)return;
+            Screen cur=Screen.FromControl(this);
+            if(cur!=null&&cur.DeviceName!=lastScreenDevice)UpdateMinimumSizeForScreen(cur,false);
+        };
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged+=OnDisplayChanged;
         if(File.Exists(Path.Combine(home,"Vicehub.ico")))Icon=new Icon(Path.Combine(home,"Vicehub.ico"));
         InitTray();
         loading.Text="Starting Vicehub…";loading.ForeColor=Color.FromArgb(189,237,148);loading.Font=new Font("Segoe UI",18,FontStyle.Bold);loading.TextAlign=ContentAlignment.MiddleCenter;loading.Dock=DockStyle.Fill;
@@ -181,7 +210,7 @@ internal class HubWindow:Form {
         view.CreationProperties=new CoreWebView2CreationProperties { UserDataFolder=Path.Combine(home,"data","desktop-webview") };
         Controls.Add(view);Controls.Add(loading);
         Shown+=async delegate { await InitializeHub(); };
-        FormClosed+=delegate { if(tray!=null){try{tray.Visible=false;tray.Dispose();}catch{} tray=null;} if(launchSplash!=null)try{launchSplash.Close();}catch{} if(overlay!=null)overlay.Stop(); StopWorker(); };
+        FormClosed+=delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged-=OnDisplayChanged; if(tray!=null){try{tray.Visible=false;tray.Dispose();}catch{} tray=null;} if(launchSplash!=null)try{launchSplash.Close();}catch{} if(overlay!=null)overlay.Stop(); StopWorker(); };
         LoadFrame();view.DefaultBackgroundColor=BackColor;
     }
     async Task InitializeHub() {

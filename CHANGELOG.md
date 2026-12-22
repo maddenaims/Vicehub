@@ -8,6 +8,7 @@
 - **Browse Mods Global Sorting & Full Tile Metrics (`browse.js`)**: Added a **Sort by** dropdown (**Latest updates**, **Best rated**, **Most liked**, **Downloads**) that sorts across loaded catalogue pages (up to 20 pages) and updated each mod tile with a version pill plus right-aligned rating, likes, and downloads icons.
 - **Mod Update Patch Notes Popup (`github_mods.py`, `github.js`, `server.py`)**: Captures release notes (`body`) and publish dates during update checks (with live fallback via `GET /api/mod-patchnotes?mod=<id>` and Browse Mods changelog tab) and adds a **Patch notes** / **Notes** button that opens a compact Markdown popup window with an external release link and **Update now** button.
 - **Homepage Launcher Card Loadout Dropdown (`index.html`, `mod_profiles.py`)**: Added a **Loadout** dropdown directly on each Home launcher card to switch between saved loadouts, **Vanilla (no mods)** (safely removes tracked hub mods while stashing edited configs), or jump to loadout management.
+- **Responsive Default & Minimum Window Size (`Desktop.cs`, `Vicehub.exe`)**: Targets a `1760×1082` outer window size (`1744×1043` client) as both the default and minimum size on 1440p, ultrawide, and 4K displays, while automatically clamping to the active monitor's `WorkingArea` (and updating on monitor moves or `DisplaySettingsChanged`) so smaller laptops, 1080p taskbars, and high-DPI setups never clip off-screen.
 
 ## 2.4.0
 
