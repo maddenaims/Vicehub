@@ -1,20 +1,39 @@
 """Optional local Python & AI object-removal (inpainting) backend for Image Studio.
 
-Zero required dependencies at import time:
-- If `simple_lama_inpainting` (LaMa neural AI) is installed -> photorealistic AI object removal.
-- Else if `cv2` + `numpy` (OpenCV) is installed -> fast C++ Telea / Navier-Stokes inpainting.
-- Else -> frontend automatically uses its built-in multi-scale Canvas patch-fill engine.
+Zero required dependencies at import time and 100% prebuilt binary wheels
+(never compiles Pillow from source on Python 3.13/3.14):
+- LaMa Neural AI: `onnxruntime` + `opencv-python-headless` + `numpy` + `lama_fp32.onnx` (208 MB).
+- OpenCV C++: `opencv-python-headless` + `numpy` (Telea / Navier-Stokes).
+- Built-in Canvas: zero-dependency JS multi-scale patch fill in the browser.
+
+Optional packages install locally into `data/inpaint-deps` and models into `data/models`.
 """
 import base64
 import importlib
-import io
+import importlib.util
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = Path(__file__).resolve().parent
+DEPS_DIR = HOME / 'data' / 'inpaint-deps'
+MODELS_DIR = HOME / 'data' / 'models'
+LAMA_MODEL_PATH = MODELS_DIR / 'lama_fp32.onnx'
+LAMA_MODEL_URL = urllib.parse.urlunparse((
+    'https',
+    'huggingface.co',
+    '/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx',
+    '',
+    '',
+    '',
+))
 
 _LOCK = threading.RLock()
-_LAMA_MODEL = None
+_LAMA_SESSION = None
 _INSTALL_JOB = {
     'running': False,
     'engine': '',
@@ -25,12 +44,22 @@ _INSTALL_JOB = {
 }
 
 _ENGINE_PACKAGES = {
-    'opencv': ['opencv-python-headless', 'numpy', 'pillow'],
-    'lama': ['simple-lama-inpainting', 'pillow', 'numpy'],
+    'opencv': ['opencv-python-headless', 'numpy'],
+    'lama': ['onnxruntime', 'opencv-python-headless', 'numpy'],
 }
 
 
+def _ensure_deps_path():
+    p = str(DEPS_DIR)
+    if DEPS_DIR.is_dir() and p not in sys.path:
+        sys.path.insert(0, p)
+
+
+_ensure_deps_path()
+
+
 def _has_mod(name: str) -> bool:
+    _ensure_deps_path()
     try:
         importlib.invalidate_caches()
         return importlib.util.find_spec(name) is not None
@@ -39,8 +68,8 @@ def _has_mod(name: str) -> bool:
 
 
 def status() -> dict:
-    has_lama = _has_mod('simple_lama_inpainting') and _has_mod('PIL')
     has_cv2 = _has_mod('cv2') and _has_mod('numpy')
+    has_lama = has_cv2 and _has_mod('onnxruntime') and LAMA_MODEL_PATH.is_file() and LAMA_MODEL_PATH.stat().st_size > 10_000_000
     active = 'lama' if has_lama else ('opencv' if has_cv2 else 'canvas')
     with _LOCK:
         job = dict(_INSTALL_JOB)
@@ -49,16 +78,16 @@ def status() -> dict:
         'engines': [
             {
                 'id': 'lama',
-                'label': 'LaMa Neural AI',
+                'label': 'LaMa Neural AI (ONNX)',
                 'available': has_lama,
-                'sizeHint': '~200 MB + PyTorch',
-                'description': 'Photorealistic deep-learning object removal (best for HUDs, props, people, and complex game textures).',
+                'sizeHint': '~250 MB (no PyTorch)',
+                'description': 'Photorealistic deep-learning object removal via ONNX Runtime (fast CPU inference, no Pillow/PyTorch build).',
             },
             {
                 'id': 'opencv',
                 'label': 'OpenCV (Telea / NS)',
                 'available': has_cv2,
-                'sizeHint': '~35 MB',
+                'sizeHint': '~55 MB',
                 'description': 'Fast local C++ inpainting for quick HUD icons, watermarks, and clean surfaces.',
             },
             {
@@ -81,16 +110,84 @@ def _strip_data_url(b64_str: str) -> bytes:
     return base64.b64decode(b64_str)
 
 
-def _get_lama():
-    global _LAMA_MODEL
+def _get_lama_session():
+    global _LAMA_SESSION
+    _ensure_deps_path()
     with _LOCK:
-        if _LAMA_MODEL is None:
-            from simple_lama_inpainting import SimpleLama
-            _LAMA_MODEL = SimpleLama()
-        return _LAMA_MODEL
+        if _LAMA_SESSION is None:
+            import onnxruntime as ort
+            sess_opts = ort.SessionOptions()
+            sess_opts.intra_op_num_threads = 0
+            _LAMA_SESSION = ort.InferenceSession(
+                str(LAMA_MODEL_PATH),
+                sess_options=sess_opts,
+                providers=['CPUExecutionProvider'],
+            )
+        return _LAMA_SESSION
+
+
+def _run_lama_onnx(bgr, mask_bin):
+    import cv2
+    import numpy as np
+
+    h, w = bgr.shape[:2]
+    ys, xs = np.where(mask_bin > 0)
+    if ys.size == 0:
+        return bgr
+
+    # Crop a generous padded square ROI around the masked area so unmasked pixels stay razor-sharp
+    min_x, max_x = int(xs.min()), int(xs.max())
+    min_y, max_y = int(ys.min()), int(ys.max())
+    bw = max_x - min_x + 1
+    bh = max_y - min_y + 1
+    pad = max(96, int(max(bw, bh) * 0.75))
+    side = max(512, max(bw, bh) + pad * 2)
+    cx = (min_x + max_x) // 2
+    cy = (min_y + max_y) // 2
+    x0 = max(0, min(w - 1, cx - side // 2))
+    y0 = max(0, min(h - 1, cy - side // 2))
+    x1 = min(w, x0 + side)
+    y1 = min(h, y0 + side)
+    if x1 - x0 < side:
+        x0 = max(0, x1 - side)
+    if y1 - y0 < side:
+        y0 = max(0, y1 - side)
+
+    roi_bgr = bgr[y0:y1, x0:x1]
+    roi_mask = mask_bin[y0:y1, x0:x1]
+    rh, rw = roi_bgr.shape[:2]
+
+    sess = _get_lama_session()
+    inputs = sess.get_inputs()
+    in_h = inputs[0].shape[2] if isinstance(inputs[0].shape[2], int) else 512
+    in_w = inputs[0].shape[3] if isinstance(inputs[0].shape[3], int) else 512
+
+    rgb_512 = cv2.resize(cv2.cvtColor(roi_bgr, cv2.COLOR_BGR2RGB), (in_w, in_h), interpolation=cv2.INTER_AREA)
+    msk_512 = cv2.resize(roi_mask, (in_w, in_h), interpolation=cv2.INTER_NEAREST)
+    msk_512 = (msk_512 > 16).astype(np.float32)
+
+    img_tensor = np.transpose(rgb_512.astype(np.float32) / 255.0, (2, 0, 1))[None, ...]
+    msk_tensor = msk_512[None, None, ...]
+
+    feed = {inputs[0].name: img_tensor, inputs[1].name: msk_tensor}
+    out = sess.run(None, feed)[0][0]  # (3, H, W)
+    out = np.transpose(out, (1, 2, 0))
+    if float(out.max()) <= 1.5:
+        out = out * 255.0
+    out_rgb = np.clip(out, 0, 255).astype(np.uint8)
+    out_bgr_roi = cv2.resize(cv2.cvtColor(out_rgb, cv2.COLOR_RGB2BGR), (rw, rh), interpolation=cv2.INTER_CUBIC)
+
+    # Feather-blend only the masked pixels back into the full-res image
+    feather = cv2.GaussianBlur((roi_mask > 16).astype(np.float32), (9, 9), 0)[..., None]
+    feather = np.clip(feather * 1.15, 0.0, 1.0)
+    blended_roi = (out_bgr_roi.astype(np.float32) * feather + roi_bgr.astype(np.float32) * (1.0 - feather)).astype(np.uint8)
+    res = bgr.copy()
+    res[y0:y1, x0:x1] = blended_roi
+    return res
 
 
 def inpaint(image_b64: str, mask_b64: str, mode: str = 'auto', radius: int = 5) -> dict:
+    _ensure_deps_path()
     t0 = time.perf_counter()
     img_bytes = _strip_data_url(image_b64)
     mask_bytes = _strip_data_url(mask_b64)
@@ -106,60 +203,73 @@ def inpaint(image_b64: str, mask_b64: str, mode: str = 'auto', radius: int = 5) 
         else:
             return {'ok': False, 'fallback': 'canvas', 'error': 'No local Python inpaint engine installed.'}
 
+    if not avail.get('opencv'):
+        return {'ok': False, 'fallback': 'canvas', 'error': 'OpenCV engine is not installed.'}
+
+    import cv2
+    import numpy as np
+
+    arr = np.frombuffer(img_bytes, dtype=np.uint8)
+    m_arr = np.frombuffer(mask_bytes, dtype=np.uint8)
+    bgra = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
+    mask_raw = cv2.imdecode(m_arr, cv2.IMREAD_GRAYSCALE)
+    if bgra is None or mask_raw is None:
+        raise ValueError('Could not decode image or mask PNG.')
+    has_alpha = bgra.ndim == 3 and bgra.shape[2] == 4
+    bgr = bgra[:, :, :3] if has_alpha else (cv2.cvtColor(bgra, cv2.COLOR_GRAY2BGR) if bgra.ndim == 2 else bgra)
+    alpha = bgra[:, :, 3] if has_alpha else None
+    if mask_raw.shape[:2] != bgr.shape[:2]:
+        mask_raw = cv2.resize(mask_raw, (bgr.shape[1], bgr.shape[0]), interpolation=cv2.INTER_NEAREST)
+    _, mask_bin = cv2.threshold(mask_raw, 16, 255, cv2.THRESH_BINARY)
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    mask_bin = cv2.dilate(mask_bin, kernel, iterations=1)
+
     if chosen == 'lama':
         if not avail.get('lama'):
             return {'ok': False, 'fallback': 'canvas', 'error': 'LaMa Neural AI engine is not installed.'}
-        from PIL import Image
-        im = Image.open(io.BytesIO(img_bytes)).convert('RGB')
-        mk = Image.open(io.BytesIO(mask_bytes)).convert('L')
-        if mk.size != im.size:
-            mk = mk.resize(im.size, Image.NEAREST)
-        lama = _get_lama()
-        out = lama(im, mk)
-        if out.size != im.size:
-            out = out.resize(im.size, Image.LANCZOS)
-        # Preserve original alpha channel if source PNG had transparency
-        orig_rgba = Image.open(io.BytesIO(img_bytes)).convert('RGBA')
-        out_rgba = out.convert('RGBA')
-        out_rgba.putalpha(orig_rgba.split()[3])
-        buf = io.BytesIO()
-        out_rgba.save(buf, format='PNG')
-        b64 = 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')
-        return {'ok': True, 'image': b64, 'engine': 'lama', 'ms': int((time.perf_counter() - t0) * 1000)}
-
-    if chosen in ('opencv', 'opencv_ns'):
-        if not avail.get('opencv'):
-            return {'ok': False, 'fallback': 'canvas', 'error': 'OpenCV engine is not installed.'}
-        import cv2
-        import numpy as np
-        arr = np.frombuffer(img_bytes, dtype=np.uint8)
-        m_arr = np.frombuffer(mask_bytes, dtype=np.uint8)
-        bgra = cv2.imdecode(arr, cv2.IMREAD_UNCHANGED)
-        mask_raw = cv2.imdecode(m_arr, cv2.IMREAD_GRAYSCALE)
-        if bgra is None or mask_raw is None:
-            raise ValueError('Could not decode image or mask PNG.')
-        has_alpha = bgra.ndim == 3 and bgra.shape[2] == 4
-        bgr = bgra[:, :, :3] if has_alpha else (cv2.cvtColor(bgra, cv2.COLOR_GRAY2BGR) if bgra.ndim == 2 else bgra)
-        alpha = bgra[:, :, 3] if has_alpha else None
-        if mask_raw.shape[:2] != bgr.shape[:2]:
-            mask_raw = cv2.resize(mask_raw, (bgr.shape[1], bgr.shape[0]), interpolation=cv2.INTER_NEAREST)
-        _, mask_bin = cv2.threshold(mask_raw, 16, 255, cv2.THRESH_BINARY)
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
-        mask_bin = cv2.dilate(mask_bin, kernel, iterations=1)
+        res_bgr = _run_lama_onnx(bgr, mask_bin)
+    elif chosen in ('opencv', 'opencv_ns'):
         rad = max(2, min(25, int(radius or 5)))
         algo = cv2.INPAINT_NS if chosen == 'opencv_ns' else cv2.INPAINT_TELEA
         res_bgr = cv2.inpaint(bgr, mask_bin, rad, algo)
-        if has_alpha and alpha is not None:
-            res = cv2.merge([res_bgr[:, :, 0], res_bgr[:, :, 1], res_bgr[:, :, 2], alpha])
-        else:
-            res = res_bgr
-        ok, enc = cv2.imencode('.png', res)
-        if not ok:
-            raise RuntimeError('Failed to encode result PNG.')
-        b64 = 'data:image/png;base64,' + base64.b64encode(enc.tobytes()).decode('ascii')
-        return {'ok': True, 'image': b64, 'engine': chosen, 'ms': int((time.perf_counter() - t0) * 1000)}
+    else:
+        return {'ok': False, 'fallback': 'canvas', 'error': f'Unknown engine: {chosen}'}
 
-    return {'ok': False, 'fallback': 'canvas', 'error': f'Unknown engine: {chosen}'}
+    if has_alpha and alpha is not None:
+        res = cv2.merge([res_bgr[:, :, 0], res_bgr[:, :, 1], res_bgr[:, :, 2], alpha])
+    else:
+        res = res_bgr
+    ok, enc = cv2.imencode('.png', res)
+    if not ok:
+        raise RuntimeError('Failed to encode result PNG.')
+    b64 = 'data:image/png;base64,' + base64.b64encode(enc.tobytes()).decode('ascii')
+    return {'ok': True, 'image': b64, 'engine': chosen, 'ms': int((time.perf_counter() - t0) * 1000)}
+
+
+def _download_lama_model():
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    if LAMA_MODEL_PATH.is_file() and LAMA_MODEL_PATH.stat().st_size > 10_000_000:
+        return
+    tmp = LAMA_MODEL_PATH.with_suffix('.onnx.part')
+    req = urllib.request.Request(LAMA_MODEL_URL, headers={'User-Agent': 'Vicehub/2.4'})
+    with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, 'wb') as out:
+        total = int(resp.headers.get('Content-Length') or 0)
+        got = 0
+        while True:
+            chunk = resp.read(256 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+            got += len(chunk)
+            mb = got / (1024 * 1024)
+            if total > 0:
+                pct = int(got * 100 / total)
+                msg = f'Downloading LaMa AI model ({mb:.1f} / {total / (1024 * 1024):.0f} MB · {pct}%)…'
+            else:
+                msg = f'Downloading LaMa AI model ({mb:.1f} MB)…'
+            with _LOCK:
+                _INSTALL_JOB['message'] = msg
+    tmp.replace(LAMA_MODEL_PATH)
 
 
 def start_install(engine: str) -> dict:
@@ -172,7 +282,7 @@ def start_install(engine: str) -> dict:
         _INSTALL_JOB.update({
             'running': True,
             'engine': engine,
-            'message': f'Installing {engine} engine via pip…',
+            'message': f'Installing {engine.upper()} prebuilt wheels…',
             'done': False,
             'ok': False,
             'error': '',
@@ -182,7 +292,13 @@ def start_install(engine: str) -> dict:
 
     def _worker():
         try:
-            cmd = [sys.executable, '-m', 'pip', 'install', '--upgrade', *pkgs]
+            DEPS_DIR.mkdir(parents=True, exist_ok=True)
+            cmd = [
+                sys.executable, '-m', 'pip', 'install',
+                '--upgrade', '--only-binary=:all:',
+                '--target', str(DEPS_DIR),
+                *pkgs,
+            ]
             flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
             proc = subprocess.Popen(
                 cmd,
@@ -201,17 +317,19 @@ def start_install(engine: str) -> dict:
                     with _LOCK:
                         _INSTALL_JOB['message'] = last_line
             rc = proc.wait()
+            if rc != 0:
+                raise RuntimeError(last_line or f'pip exited with code {rc}')
+
+            if engine == 'lama':
+                _download_lama_model()
+
+            _ensure_deps_path()
             importlib.invalidate_caches()
             with _LOCK:
                 _INSTALL_JOB['running'] = False
                 _INSTALL_JOB['done'] = True
-                if rc == 0:
-                    _INSTALL_JOB['ok'] = True
-                    _INSTALL_JOB['message'] = f'{engine.upper()} engine installed and ready!'
-                else:
-                    _INSTALL_JOB['ok'] = False
-                    _INSTALL_JOB['error'] = last_line or f'pip exited with code {rc}'
-                    _INSTALL_JOB['message'] = _INSTALL_JOB['error']
+                _INSTALL_JOB['ok'] = True
+                _INSTALL_JOB['message'] = f'{engine.upper()} engine installed and ready!'
         except Exception as exc:
             with _LOCK:
                 _INSTALL_JOB['running'] = False
