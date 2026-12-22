@@ -40,6 +40,16 @@ def image(n):
     if not n:return ''
     return https(n.attrs.get('data-src') or n.attrs.get('data-lazy-src') or n.attrs.get('src',''))
 
+def detect_frameworks(raw_text):
+    """Detect whether text mentions requiring ViceHook and/or VISE."""
+    s = re.sub(r'<[^>]+>', ' ', str(raw_text or ''))
+    found = []
+    if re.search(r'\bvice[\s_-]*hook\b', s, re.I):
+        found.append('vicehook')
+    if re.search(r'\bVISE\b', s) or re.search(r'\bvise\s+(?:loader|framework|mod|script|sdk|plugin)\b', s, re.I):
+        found.append('vise')
+    return found
+
 def catalogue(raw,url=BASE+'mods/'):
     root=Tree(raw).root;items=[];seen=set()
     for node in root.nodes():
@@ -52,7 +62,8 @@ def catalogue(raw,url=BASE+'mods/'):
         seen.add(href)
         author=first(node,lambda n:n.tag=='a' and '/profile/' in n.attrs.get('href',''))
         stats={n.attrs['data-gta6-stat']:n.text() for n in node.nodes() if n.attrs.get('data-gta6-stat')}
-        items.append(dict(name=title,url=href,image=image(first(node,lambda n:n.tag=='img')),version=text(first(node,lambda n:n.has('mod-version'))),author=text(author),stats=stats))
+        fws=detect_frameworks(title+' '+node.text())
+        items.append(dict(name=title,url=href,image=image(first(node,lambda n:n.tag=='img')),version=text(first(node,lambda n:n.has('mod-version'))),author=text(author),stats=stats,frameworks=fws))
     categories=[];pages=[];seen=set()
     for n in root.nodes():
         if n.tag!='a' or not n.attrs.get('href'):continue
@@ -171,7 +182,8 @@ def detail(raw,url):
     stats={n.attrs['data-gta6-stat']:n.text() for n in nodes if n.attrs.get('data-gta6-stat') and n.text()}
     author_text=text(author)
     gh=github_links(tabs,title=title,author=author_text,downloads=links)
-    return dict(name=title,url=url,author=author_text,published=date.attrs.get('datetime','') if date else '',version=version,images=images[:24],tabs=tabs,downloads=links,stats=stats,github=gh)
+    fws=detect_frameworks(title+' '+' '.join((t.get('name','')+' '+t.get('html','')) for t in tabs))
+    return dict(name=title,url=url,author=author_text,published=date.attrs.get('datetime','') if date else '',version=version,images=images[:24],tabs=tabs,downloads=links,stats=stats,github=gh,frameworks=fws)
 
 CACHE=Path(__file__).resolve().parent/'data/site-cache'
 def cached_key(url):
@@ -184,6 +196,9 @@ def _ensure_detail_fields(data):
         data=dict(data,github=github_links(data.get('tabs',[]),data.get('name',''),data.get('author',''),data.get('downloads',[])))
     if 'version' not in data:
         data=dict(data,version='')
+    if 'frameworks' not in data:
+        fws=detect_frameworks((data.get('name','')+' '+' '.join((t.get('name','')+' '+t.get('html','')) for t in (data.get('tabs') or []))))
+        data=dict(data,frameworks=fws)
     return data
 def load_page(fetch,url,kind,force=False):
     url=site_url(url);file=cached_key(url)

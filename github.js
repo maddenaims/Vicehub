@@ -49,24 +49,25 @@ function ghLibraryBar(){
  const ready=allModUpdates(),trackable=checkableMods();
  const last=all.map(m=>m.latest?.checked||'').sort().at(-1);
  if(ready.length){
-  return `<div class="row"><div><strong>${ready.length} mod update${ready.length===1?'':'s'} available</strong><span class="small">${ready.map(m=>esc(m.name)+(ghCurrentRelease(m)?' ('+esc(ghCurrentRelease(m))+' → '+esc(m.latest.tag||'latest')+')':m.latest.tag?' ('+esc(m.latest.tag)+')':'')).join(' · ')}</span><span class="small" style="display:block;margin-top:4px">Or update individual mods using the Update button on any mod below.</span></div><div class="actions"><button data-modcheck>Check for updates</button><button class="primary" data-modupdateall>Update all</button></div></div>`;
+  return `<div class="row" style="align-items:flex-start"><div><strong>${ready.length} mod update${ready.length===1?'':'s'} available</strong><div class="small" style="display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:4px">${ready.map(m=>`<span style="display:inline-flex;align-items:center;gap:5px">${esc(m.name)}${ghCurrentRelease(m)?' ('+esc(ghCurrentRelease(m))+' → '+esc(m.latest.tag||'latest')+')':m.latest.tag?' ('+esc(m.latest.tag)+')':''}<button type="button" data-patchnotes="${m.id}" style="padding:2px 8px;font-size:11px;border-radius:6px">Patch notes</button></span>`).join('')}</div><span class="small" style="display:block;margin-top:5px">Or update individual mods using the Update button on any mod below.</span></div><div class="actions"><button data-modcheck>Check for updates</button><button class="primary" data-modupdateall>Update all</button></div></div>`;
  }
  return `<div class="row"><div><strong>Mod updates</strong><span class="small">${last?'Last checked '+esc(new Date(last).toLocaleString([], {dateStyle:'medium',timeStyle:'short'})):trackable.length?'Identify installed mods and check GitHub / Browse Mods for newer releases.':'Connect a mod to GitHub or Browse Mods to check for updates.'}</span></div><div class="actions"><button data-modcheck>Check for updates</button></div></div>`;
 }
 function ghBadge(m){return m.latest?.available?` · <span style="color:var(--text)">Update ${esc(m.latest.tag||'available')}</span>`:''}
-function ghCardUpdateBtn(m){return m.latest?.available?`<button class="primary" data-modupdate="${m.id}">Update</button>`:''}
+function ghCardUpdateBtn(m){return m.latest?.available?`<button type="button" data-patchnotes="${m.id}">Notes</button><button class="primary" data-modupdate="${m.id}">Update</button>`:''}
 function ghDetail(m){
  const g=m.github,l=m.latest,repo=g?.repo||m.detectedRepo||l?.repo||'',hasSite=(m.source||'').includes('gta6-mods.fr/'),isExe=m.kind==='installer';
  const cur=ghCurrentRelease(m),lat=ghLatestRelease(m);
  const relHeading=(cur||lat)?`Current release: ${esc(cur||'Unknown')}${lat?' — Latest release: '+esc(lat):''}`:(l?.available?'Update available':'Mod updates');
+ const notesBtn=l?.available?`<button type="button" data-patchnotes="${m.id}">Patch notes</button>`:'';
  if(g||repo){
   const repoLink=`<a href="${GH_ORIGIN+esc(repo)}" target="_blank" rel="noopener noreferrer">${esc(repo)} ↗</a>`;
   const sub=`${repoLink}${g?.file?' · '+esc(g.file):l?.via==='github-detected'?' · Auto-identified':l?.via==='site-github'?' · Linked on Browse Mods':''}${l?'<br>'+(l.note?esc(l.note):l.available?(isExe?'Downloads the new EXE without running it automatically.':'Settings files you edited are kept.'):'Up to date'):''}`;
-  return `<div class="row"><div><strong>${relHeading}</strong><span class="small">${sub}</span></div><div class="actions"><button data-ghchoose="${m.id}">Choose version</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">${isExe?'Download update':'Update'+(m.installations.length?' everywhere':'')}</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
+  return `<div class="row"><div><strong>${relHeading}</strong><span class="small">${sub}</span></div><div class="actions">${notesBtn}<button data-ghchoose="${m.id}">Choose version</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">${isExe?'Download update':'Update'+(m.installations.length?' everywhere':'')}</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
  }
  if(hasSite){
   const sub=l?.checked?(l.note?esc(l.note):l.available?'A newer release is available on Browse Mods.':'Up to date · Last checked '+esc(new Date(l.checked).toLocaleString([], {dateStyle:'medium',timeStyle:'short'}))):'Checks the Browse Mods page and any GitHub link in its description.';
-  return `<div class="row"><div><strong>${relHeading}</strong><span class="small">${sub}</span></div><div class="actions"><button data-ghconnect="${m.id}" data-ghurl="${esc(l?.url||'')}">Connect to GitHub</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">Update</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
+  return `<div class="row"><div><strong>${relHeading}</strong><span class="small">${sub}</span></div><div class="actions">${notesBtn}<button data-ghconnect="${m.id}" data-ghurl="${esc(l?.url||'')}">Connect to GitHub</button>${l?.available?`<button class="primary" data-modupdate="${m.id}">Update</button>`:`<button data-modcheck="${m.id}">Check for updates</button>`}</div></div>`;
  }
  return `<div class="row"><div><strong>${cur?'Current release: '+esc(cur):'Mod updates'}</strong><span class="small">Check for updates to auto-identify known mods, or connect this mod to its GitHub repository.</span></div><div class="actions"><button data-modcheck="${m.id}">Identify & check</button><button data-ghchoose="${m.id}">Connect to GitHub</button></div></div>`;
 }
@@ -108,4 +109,46 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  }
  if('ghcheck' in b.dataset)await ghPost('mod-check',{},'Checking for updates…');
  if((b.dataset.ghupdate||'ghupdateall' in b.dataset)&&confirm('Close the game and launcher first. Update '+(b.dataset.ghupdate?'this mod':'these mods')+' in every launcher where '+(b.dataset.ghupdate?'it is':'they are')+' installed?'))await ghPost('mod-update',b.dataset.ghupdate?{mod:b.dataset.ghupdate}:{},'Downloading and updating…');
+ if(b.dataset.patchnotes)openPatchNotes(b.dataset.patchnotes);
 });
+
+// Small Markdown popup window for mod update patch notes.
+const patchNotesDialog=document.createElement('dialog');
+patchNotesDialog.id='patchNotesDialog';
+patchNotesDialog.style.cssText='width:min(640px,94vw);max-height:82vh;padding:22px 24px';
+patchNotesDialog.innerHTML=`<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:8px"><div style="min-width:0"><h2 id="pnTitle" style="margin:0;font-size:19px">Patch notes</h2><p id="pnMeta" class="small" style="margin:4px 0 0"></p></div><button type="button" id="pnClose" aria-label="Close patch notes" style="padding:5px 11px;font-size:16px;line-height:1">×</button></div><div id="pnBody" class="mod-article" style="max-height:54vh;overflow:auto;padding:12px 14px;margin:10px 0 14px;border:1px solid var(--line);border-radius:10px;background:#0d1216;font-size:13.5px;line-height:1.65"></div><div class="actions" style="margin-top:0;justify-content:flex-end;flex-wrap:wrap"><a id="pnExtLink" href="#" target="_blank" rel="noopener noreferrer" style="margin-right:auto;align-self:center;font-size:12.5px;display:none">View on website ↗</a><button type="button" id="pnUpdateBtn" class="primary" style="display:none">Update now</button><button type="button" id="pnDone">Close</button></div>`;
+document.body.append(patchNotesDialog);
+let pnModId='';
+$('#pnClose').onclick=()=>patchNotesDialog.close();
+$('#pnDone').onclick=()=>patchNotesDialog.close();
+$('#pnUpdateBtn').onclick=()=>{const id=pnModId;patchNotesDialog.close();if(id){const btn=document.createElement('button');btn.dataset.modupdate=id;document.body.append(btn);btn.click();btn.remove()}};
+function renderPatchNotesMd(raw,isHtml){
+ if(!raw)return '<p class="small">No patch notes were published for this release.</p>';
+ if(isHtml)return typeof formatModArticleHtml==='function'?formatModArticleHtml(raw):raw;
+ const escaped=esc(raw);
+ if(typeof formatModMdBlockHtml==='function')return formatModMdBlockHtml(escaped);
+ return '<pre style="white-space:pre-wrap;margin:0">'+escaped+'</pre>';
+}
+async function openPatchNotes(modId){
+ const m=(state.packages||[]).find(x=>x.id===modId);
+ pnModId=modId;
+ $('#pnTitle').textContent=(m?.name||'Mod')+' · Patch notes';
+ $('#pnMeta').textContent='Loading release notes…';
+ $('#pnBody').innerHTML='<p class="small">Fetching patch notes…</p>';
+ $('#pnExtLink').style.display='none';
+ $('#pnUpdateBtn').style.display=m?.latest?.available?'':'none';
+ $('#pnUpdateBtn').textContent=m?.kind==='installer'?'Download update':'Update now';
+ if(!patchNotesDialog.open)patchNotesDialog.showModal();
+ try{
+  const r=await fetch('/api/mod-patchnotes?'+new URLSearchParams({mod:modId}));
+  const d=await r.json();if(!r.ok)throw Error(d.error);
+  const ver=d.currentTag&&d.tag&&d.currentTag!==d.tag?`${d.currentTag} → ${d.tag}`:(d.tag||'Latest release');
+  const pub=d.published?ghDate(d.published):'';
+  $('#pnMeta').textContent=[ver,pub,d.repo||''].filter(Boolean).join(' · ');
+  $('#pnBody').innerHTML=renderPatchNotesMd(d.notes,!!d.isHtml);
+  if(d.url){$('#pnExtLink').href=d.url;$('#pnExtLink').textContent=d.repo?'Open release on GitHub ↗':'Open mod page ↗';$('#pnExtLink').style.display=''}
+ }catch(e){
+  $('#pnMeta').textContent='Could not load patch notes';
+  $('#pnBody').innerHTML=`<div class="notice" style="margin:0">${esc(e.message)}</div>`;
+ }
+}

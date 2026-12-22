@@ -49,13 +49,15 @@ def choices(repo):
         for a in r.get('assets') or []:
             if a['name'].lower().endswith(FILES) and a.get('state', 'uploaded') == 'uploaded':
                 out.append(dict(kind='release', id='asset-%d' % a['id'], tag=r['tag_name'], file=a['name'], bytes=a.get('size') or 0, published=r.get('published_at') or '',
-                                prerelease=bool(r.get('prerelease')), url=a['browser_download_url'], digest=a.get('digest') or '', installer=a['name'].lower().endswith('.exe')))
+                                prerelease=bool(r.get('prerelease')), url=a['browser_download_url'], digest=a.get('digest') or '', installer=a['name'].lower().endswith('.exe'),
+                                notes=(r.get('body') or '').strip()))
     if not out:
         branch = api(repo)['default_branch']
         commit = api(repo + '/commits/' + mm.urllib.parse.quote(branch, safe=''))
         sha = commit['sha']
         out.append(dict(kind='source', id='commit-' + sha, tag=sha[:7], file='Source code (%s)' % branch, bytes=0, published=commit['commit']['committer']['date'],
-                        prerelease=False, url='https://codeload.github.com/%s/zip/%s' % (repo, sha), digest=''))
+                        prerelease=False, url='https://codeload.github.com/%s/zip/%s' % (repo, sha), digest='',
+                        notes=(commit.get('commit', {}).get('message') or '').strip()))
     return out
 
 
@@ -95,10 +97,11 @@ def newest(current, found):
 
 def status(current, found):
     pick, note = newest(current, found)
-    result = dict(checked=datetime.now(timezone.utc).isoformat(timespec='seconds'), available=False, tag='', currentTag=current.get('tag', ''), id='', note=note)
+    result = dict(checked=datetime.now(timezone.utc).isoformat(timespec='seconds'), available=False, tag='', currentTag=current.get('tag', ''), id='', note=note, notes='', published='')
     if pick:
         # Same version with a new ID means the author replaced the file.
-        result.update(tag=pick['tag'], id=pick['id'], available=pick['id'] != current['id'] and pick['published'] >= current['published'])
+        result.update(tag=pick['tag'], id=pick['id'], available=pick['id'] != current['id'] and pick['published'] >= current['published'],
+                      notes=pick.get('notes', ''), published=pick.get('published', ''))
     return result
 
 
@@ -328,7 +331,8 @@ def check_all(h, only=None):
                     note = top[0]['tag'] + ' is out on GitHub (' + detected_repo + '). Use Choose version to pick the right file.'
                 latest = dict(checked=now, available=is_newer, tag=top[0]['tag'], currentTag=cur_tag,
                               id=variant['id'] if variant else '', via='github-detected', repo=detected_repo,
-                              url='https://github.com/' + detected_repo, autoUpdate=bool(is_newer and variant), note=note)
+                              url='https://github.com/' + detected_repo, autoUpdate=bool(is_newer and variant), note=note,
+                              notes=(variant or top[0]).get('notes', ''), published=(variant or top[0]).get('published', ''))
                 if is_newer and variant:
                     picks[pid] = dict(kind='github', repo=detected_repo, choice=variant)
                 elif is_newer:
@@ -358,7 +362,8 @@ def check_all(h, only=None):
                         note = top[0]['tag'] + ' is out on GitHub (' + repo + '). Use Choose version to pick the right file.'
                     latest = dict(checked=now, available=is_newer, tag=top[0]['tag'], currentTag=cur_tag, id=variant['id'] if variant else '',
                                   via='site-github', repo=repo, url=primary['url'], sourceUrl=source,
-                                  autoUpdate=bool(is_newer and variant), note=note)
+                                  autoUpdate=bool(is_newer and variant), note=note,
+                                  notes=(variant or top[0]).get('notes', ''), published=(variant or top[0]).get('published', ''))
                     if is_newer and variant:
                         picks[pid] = dict(kind='github', repo=repo, choice=variant, site=site_snap)
                     elif is_newer:
@@ -656,3 +661,66 @@ def apply(h, pid, zip_path, repo, pick, latest, site=None, label=''):
     if kept: message += '. Kept %d file%s you edited' % (kept, '' if kept == 1 else 's')
     h.event('Updated ' + message)
     return 'Updated ' + message
+
+
+def get_patch_notes(h, mod_id):
+    """Return cached or freshly fetched Markdown patch notes for a mod's latest update."""
+    with h.LOCK:
+        root, data = mm.package(h, mod_id)
+    latest = data.get('latest') or {}
+    gh = data.get('github') or {}
+    repo = gh.get('repo') or data.get('detectedRepo') or latest.get('repo') or ''
+    tag = latest.get('tag') or gh.get('tag') or ''
+    cur_tag = latest.get('currentTag') or gh.get('tag') or data.get('version') or ''
+    notes = str(latest.get('notes') or '').strip()
+    published = str(latest.get('published') or '').strip()
+    source_url = str(latest.get('sourceUrl') or data.get('source') or '').strip()
+    url = ''
+    is_html = False
+
+    if repo:
+        url = f'https://github.com/{repo}/releases' + (f'/tag/{urllib.parse.quote(tag, safe="")}' if tag else '')
+        if not notes:
+            try:
+                found = choices(repo)
+                pick = next((c for c in found if c['id'] == latest.get('id')), None) or next((c for c in found if tag and c['tag'] == tag), None) or (found[0] if found else None)
+                if pick:
+                    notes = str(pick.get('notes') or '').strip()
+                    published = str(pick.get('published') or published).strip()
+                    tag = tag or pick.get('tag', '')
+                    url = f'https://github.com/{repo}/releases/tag/{urllib.parse.quote(tag, safe="")}' if tag else url
+                    if notes:
+                        with h.LOCK:
+                            try:
+                                r2, d2 = mm.package(h, mod_id)
+                                if isinstance(d2.get('latest'), dict):
+                                    d2['latest']['notes'] = notes
+                                    d2['latest']['published'] = published
+                                    mm.save(r2, d2)
+                            except ValueError:
+                                pass
+            except (ValueError, KeyError, OSError):
+                pass
+    elif source_url.startswith(site_browser.BASE.rsplit('/en/', 1)[0] + '/') and not notes:
+        url = source_url
+        try:
+            det = site_browser.load_page(mm.fetch, source_url, 'detail', force=False)
+            tabs = det.get('tabs') or []
+            cl = next((t for t in tabs if re.search(r'change|log|patch|note|update', t.get('name', ''), re.I) and t.get('html')), None)
+            if cl:
+                notes = str(cl.get('html') or '').strip()
+                is_html = True
+        except (ValueError, KeyError, OSError):
+            pass
+
+    return dict(
+        mod=mod_id,
+        name=data.get('name', 'Mod'),
+        currentTag=cur_tag,
+        tag=tag,
+        published=published,
+        repo=repo,
+        url=url or source_url,
+        notes=notes,
+        isHtml=is_html,
+    )

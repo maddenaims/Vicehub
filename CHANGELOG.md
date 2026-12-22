@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.5.0
+
+- **Create & Edit Mod Loadouts + Drag-and-Drop Master Mod List (`mod_profiles.py`, `browse.js`, `server.py`)**: Build new loadouts from scratch or edit existing ones in a side-by-side Loadout Builder modal with a drag-and-drop drop zone, **Copy installed**, **Clear (Vanilla)**, compatibility warnings, and queued mod tracking. The new **Master Mod List** automatically collects every mod used in at least one loadout plus any mods queued from **Browse Mods** (`data/mod-master-list.json`), letting you drag mods straight into any loadout or add them in one click.
+- **Direct-to-Loadout Browsing & Circular `+` Button (`browse.js`, `site_browser.py`)**: Added an **`+ Add to:`** dropdown on **Browse Mods** defaulting to **Master Mod List**, or pick any saved loadout to add mods directly into it (inherently adding them to the Master Mod List too). Replaced the text chip with a larger circular **`+`** button (turns green with **`✓`** when added).
+- **ViceHook / VISE Requirement Badges in Browse Mods (`site_browser.py`, `browse.js`)**: Automatically detects `ViceHook`, `VISE`, and `ViceHook + VISE` mentions on catalogue cards and mod detail pages with word-boundary matching and displays compact badges directly on mod tiles and inside the detail modal.
+- **Browse Mods Global Sorting & Full Tile Metrics (`browse.js`)**: Added a **Sort by** dropdown (**Latest updates**, **Best rated**, **Most liked**, **Downloads**) that sorts across loaded catalogue pages (up to 20 pages) and updated each mod tile with a version pill plus right-aligned rating, likes, and downloads icons.
+- **Mod Update Patch Notes Popup (`github_mods.py`, `github.js`, `server.py`)**: Captures release notes (`body`) and publish dates during update checks (with live fallback via `GET /api/mod-patchnotes?mod=<id>` and Browse Mods changelog tab) and adds a **Patch notes** / **Notes** button that opens a compact Markdown popup window with an external release link and **Update now** button.
+- **Homepage Launcher Card Loadout Dropdown (`index.html`, `mod_profiles.py`)**: Added a **Loadout** dropdown directly on each Home launcher card to switch between saved loadouts, **Vanilla (no mods)** (safely removes tracked hub mods while stashing edited configs), or jump to loadout management.
+
 ## 2.4.0
 
 - **Image & Thumbnail Studio + Pixel Object Removal Suite (`image_editor.js`, `image_inpaint.py`, `recordings.js`, `server.py`)**: Upgraded the screenshot editor into a full studio with multi-aspect canvas presets (`16:9`, `9:16`, `1:1`, `21:9`), one-click thumbnail templates, reusable custom layouts, 7 color-grade presets, a 16-item Gaming & Vice Sticker/Badge Pack (vector arrows, retro sun/palm, LIVE/NEW/4K/FPS/RT/VS badges), FPS telemetry cards pulling live CapFrameX stats, 40-step Undo/Redo, layer visibility/locking/blend modes, magnetic center snapping, YouTube safe-zone overlay, and PNG/JPEG/WebP + clipboard export.
