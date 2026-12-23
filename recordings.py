@@ -47,7 +47,11 @@ def known_folder(csidl, fallback):
 def documents(): return known_folder(5, 'Documents')
 def videos(): return known_folder(14, 'Videos')
 
-def obs_dir(): return Path(OBS_DIR) if OBS_DIR else appdata() / 'obs-studio'
+def obs_dir():
+    if OBS_DIR: return Path(OBS_DIR)
+    import recorder  # the private recorder's OBS keeps its own config and logs
+    private = recorder.active_obs_dir(recorder.RECORDER.h) if recorder.RECORDER.h else None
+    return private or appdata() / 'obs-studio'
 def cfx_dir(): return Path(CFX_DIR) if CFX_DIR else appdata() / 'CapFrameX'
 
 def capture_root():
@@ -151,7 +155,9 @@ def ensure_apps(h, procs=None):
     names = {n.lower() for _, n in (processes() if procs is None else procs)}
     if not names: return []  # process list unavailable: don't risk opening duplicates
     out = []
+    import recorder
     for kind, (exe, label, args) in APPS.items():
+        if kind == 'obs' and recorder.is_on(h): continue  # the private recorder opens its own OBS
         if exe in names: continue
         if kind == 'cfx' and s.get('cfxControl'):
             try:
@@ -789,7 +795,37 @@ def relocate(h, path, launcher_id, index, start=None, stop=None, captures=()):
                                         source=old.get('source') or 'manual')
     return dest
 
+def delete_recording(h, ident):
+    """Move a recording, and the FPS files saved beside it, to the Recycle Bin."""
+    import clips
+    if ident not in _last_paths: listing(h)
+    path = Path(_last_paths.get(ident) or '')
+    if ident not in _last_paths or not path.is_file() or path.suffix.lower() not in VIDEO_EXT:
+        raise ValueError('Recording is no longer available. Refresh the list.')
+    m = MONITOR
+    if m:
+        with m.lock: busy = m.obs['recording'] and m.obs['file'] and norm(m.obs['file']) == norm(path)
+        if busy: raise ValueError('Stop recording before deleting this video.')
+    if any(j['rec'] == ident and j['state'] == 'running' for j in clips.jobs()):
+        raise ValueError('This video is still being trimmed or clipped. Wait for that to finish.')
+    extras = sidecars(path)
+    try: clips.recycle(path, 0x4000)  # 0x4000: Windows asks first if it could only delete permanently
+    except OSError: raise ValueError('Could not move the video to the Recycle Bin. Close any app that has it open and try again.')
+    for extra in extras:
+        try: clips.recycle(extra)
+        except OSError: pass
+    with INDEX_LOCK:
+        index = load_index(h)
+        if index['records'].pop(norm(path), None) is not None: save_index(h, index)
+    _last_paths.pop(ident, None)
+    if m:
+        with m.lock: m.changed += 1
+    with h.LOCK: h.event('Moved to Recycle Bin: ' + path.name); h.persist()
+
 def action(h, name, args):
+    if name.startswith('rec-recorder-'):
+        import recorder
+        return recorder.action(h, name, args)
     if name == 'rec-settings':
         with h.LOCK:
             s = settings(h)
@@ -804,6 +840,7 @@ def action(h, name, args):
         names = {n.lower() for _, n in processes()}
         if {'obs64.exe', 'capframex.exe'} <= names: raise ValueError('OBS and CapFrameX are already open.')
         ensure_apps_async(h); return
+    if name == 'rec-delete': return delete_recording(h, args['id'])
     if name == 'rec-open': os.startfile(str(path_for(h, args['id']))); return
     if name == 'rec-reveal':
         subprocess.Popen(['explorer', '/select,', str(path_for(h, args['id']))]); return
@@ -862,6 +899,7 @@ class Monitor:
 
     # -- process polling
     def refresh_processes(self):
+        import recorder
         procs = processes()
         names = {n.lower() for _, n in procs}
         with self.h.LOCK:
@@ -870,6 +908,7 @@ class Monitor:
             for kind, (exe, _, _) in APPS.items():
                 pid = next((pid for pid, n in procs if n.lower() == exe), None)
                 found = process_path(pid) if pid else ''
+                if found and kind == 'obs' and recorder.inside_recorder(self.h, found): continue  # the private recorder is not the user's OBS
                 if found and norm(found) != norm(s.get(kind + 'Path') or '.'):
                     s[kind + 'Path'] = found; self.h.persist()
         with self.lock:
@@ -1056,6 +1095,13 @@ class Monitor:
         return {'seq': self.seq, 'time': time.time(), 'mode': 'start' if starting else 'stop', 'tone': tone, 'title': title,
                 'subtitle': sub, 'lines': [{'ok': a, 'text': b} for a, b in lines]}
 
+    def push_notice(self, tone, title, subtitle, lines):
+        """Show a custom overlay message (used by the private recorder for saved clips and problems)."""
+        with self.lock:
+            self.seq += 1
+            self.notice = {'seq': self.seq, 'time': time.time(), 'mode': 'stop', 'tone': tone, 'title': title, 'subtitle': subtitle,
+                           'lines': [{'ok': a, 'text': b} for a, b in lines]}
+
     # -- filing
     def file_recording(self, rec, launcher, wait=30):
         h = self.h
@@ -1173,6 +1219,8 @@ def start_monitor(h):
     global MONITOR
     MONITOR = Monitor(h)
     threading.Thread(target=MONITOR.run, daemon=True).start()
+    import recorder
+    recorder.start(h)
     return MONITOR
 
 def live_status(h):
@@ -1181,4 +1229,6 @@ def live_status(h):
         import clips, projects
         s['clipJobs'] = clips.jobs()
         s['exportJobs'] = projects.export_jobs()
+        import recorder
+        s['recorder'] = recorder.status(h)
     return s

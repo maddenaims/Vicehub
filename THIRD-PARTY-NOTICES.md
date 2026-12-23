@@ -4,3 +4,5 @@
 - **Inter** (`fonts/inter-latin.woff2`), SIL Open Font License 1.1. See `fonts/OFL.txt`.
 
 These components keep their own licenses.
+
+Downloaded on request, not bundled: OBS Studio (GPL-2.0-or-later, https://obsproject.com) for the built-in recorder, and magic-wormhole (MIT, https://github.com/magic-wormhole/magic-wormhole) with its dependencies for clip sharing.

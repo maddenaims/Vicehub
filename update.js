@@ -8,13 +8,17 @@ updatePrompt.setAttribute('aria-labelledby','updatePromptTitle');
 updatePrompt.addEventListener('cancel',event=>event.preventDefault());
 document.body.append(updatePrompt);
 
+// Patch notes are a few plain bullets. Their "More details: <release page>" line becomes a link.
+const patchNotesHtml=text=>esc(text.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g,'$1'))
+ .replace(/More details: (https:\/\/github\.com\/maddenaims\/Vicehub\/releases\/tag\/v[\d.]+)/g,'<a href="$1" target="_blank" rel="noopener noreferrer">See more details ↗</a>');
+
 function showUpdatePrompt(){
  const info=appInfo;
  if(!info?.available||info.blocked||appUpdating||deferredVersion===info.latest)return;
  updatePrompt.innerHTML=`<h2 id="updatePromptTitle">ViceHub ${esc(info.latest)} is available</h2>
   <p>You have ${esc(info.version)}. Finish any recording before restarting.</p>
   <h3>Patch notes</h3>
-  <div tabindex="0" aria-label="Patch notes" style="max-height:35vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${info.patchNotes?esc(info.patchNotes.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g,'$1')):'Patch notes are unavailable for this version.'}</div>
+  <div tabindex="0" aria-label="Patch notes" style="max-height:35vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${info.patchNotes?patchNotesHtml(info.patchNotes):'Patch notes are unavailable for this version.'}</div>
   <div class="actions"><button data-applater>Update later</button>
   <button class="primary" data-appinstall>Update and restart</button></div>`;
  if(!updatePrompt.open)updatePrompt.showModal();
@@ -38,8 +42,8 @@ function drawAppUpdate(){const i=appInfo;if(!i)return;
  const r=i.result||{};let html='';
  if(appUpdating)html=`<div><strong>Updating Vicehub…</strong><span class="small">It will close and open again by itself. This takes about a minute.</span></div>`;
  else if(r.ok===false)html=`<div><strong>The update didn't finish, so your previous version was restored</strong><span class="small">${esc(r.error||'')}</span></div><div class="actions"><button data-appdismiss>Dismiss</button></div>`;
- else if(r.ok&&r.version===i.version)html=`<div><strong>Vicehub was updated to ${esc(i.version)}</strong><span class="small"><a href="${esc(i.changes)}" target="_blank" rel="noopener noreferrer">See what changed ↗</a></span></div><div class="actions"><button data-appdismiss>Dismiss</button></div>`;
- else if(i.available)html=`<div><strong>Vicehub ${esc(i.latest)} is available</strong><span class="small">${i.blocked?esc(i.blocked):`You have ${esc(i.version)}. Your saves, mods and settings are kept.`} <a href="${esc(i.changes)}" target="_blank" rel="noopener noreferrer">See what changed ↗</a></span></div>${i.blocked?'':'<div class="actions"><button class="primary" data-appinstall>Update and restart</button></div>'}`;
+ else if(r.ok&&r.version===i.version)html=`<div><strong>Vicehub was updated to ${esc(i.version)}</strong><span class="small"><a href="${esc(i.changes)}" target="_blank" rel="noopener noreferrer">See more details ↗</a></span></div><div class="actions"><button data-appdismiss>Dismiss</button></div>`;
+ else if(i.available)html=`<div><strong>Vicehub ${esc(i.latest)} is available</strong><span class="small">${i.blocked?esc(i.blocked):`You have ${esc(i.version)}. Your saves, mods and settings are kept.`} <a href="${esc(i.changes)}" target="_blank" rel="noopener noreferrer">See more details ↗</a></span></div>${i.blocked?'':'<div class="actions"><button class="primary" data-appinstall>Update and restart</button></div>'}`;
  appBar.innerHTML=html?`<div class="row">${html}</div>`:''}
 async function appCheck(force=false){try{const r=await fetch('/api/app-update'+(force?'?refresh=1':''));const d=await r.json();if(!r.ok)throw Error(d.error);appInfo=d;drawAppUpdate();const panel=document.getElementById('appVersionsPanel');if(panel)panel.innerHTML=renderAppVersions();if(force)deferredVersion='';showUpdatePrompt();if(force)toast(d.error||(d.available?`Vicehub ${d.latest} is available.`:'Vicehub is up to date.'))}catch(e){if(force)toast(e.message)}}
 async function appPost(action,args={}){const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify(args)});const d=await r.json();if(!r.ok)throw Error(d.error);return d}

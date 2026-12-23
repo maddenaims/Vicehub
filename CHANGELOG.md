@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.8.0
+
+- NEW: Record your game with one key. Press = to start and stop.
+- NEW: Send clips to friends. You get a code, they type it in.
+- Clicking a button a bunch of times no longer breaks things.
+- You can now delete recordings. They go to the Recycle Bin.
+
+More details: https://github.com/maddenaims/Vicehub/releases/tag/v2.8.0
+
 ## 2.7.9
 
 - Generate word-by-word English captions for timeline video clips. The first use downloads about 55 MB of speech recognition files. Audio stays on your PC.

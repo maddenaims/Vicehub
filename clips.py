@@ -82,7 +82,7 @@ def clean_name(raw, fallback):
     if name.lower().endswith(tuple(R.VIDEO_EXT)): name = name.rsplit('.', 1)[0]
     return name[:120] or fallback
 
-def recycle(path):
+def recycle(path, extra_flags=0):
     """Send a file to the Recycle Bin (Windows). Elsewhere it is kept in a trash folder."""
     path = Path(path)
     if os.name != 'nt':
@@ -95,7 +95,7 @@ def recycle(path):
                     ('fFlags', ctypes.c_ushort), ('fAnyOperationsAborted', wintypes.BOOL), ('hNameMappings', ctypes.c_void_p),
                     ('lpszProgressTitle', wintypes.LPCWSTR)]
     for attempt in range(6):  # the hub's own player can hold the file for a moment
-        op = OP(None, 3, str(path.resolve()) + '\0', None, 0x40 | 0x10 | 0x04 | 0x400, False, None, None)
+        op = OP(None, 3, str(path.resolve()) + '\0', None, 0x40 | 0x10 | 0x04 | 0x400 | extra_flags, False, None, None)
         if ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not op.fAnyOperationsAborted and not path.exists(): return
         time.sleep(0.5)
     raise OSError('Windows would not move the original to the Recycle Bin (is it open in another app?).')

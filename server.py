@@ -9,6 +9,7 @@ import mod_profiles
 import github_mods
 import app_update
 import save_manager
+import share
 import recordings
 import projects
 import customize
@@ -18,6 +19,7 @@ import launcher_updates
 import launcher_installer
 import session_sync
 import diagnostics
+import guard
 import playtime
 import backup_manager
 import image_inpaint
@@ -304,6 +306,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/browse.js': return self.respond((HOME/'browse.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/update.js': return self.respond((HOME/'update.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/github.js': return self.respond((HOME/'github.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/share.js': return self.respond((HOME/'share.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/api/share-status': return self.respond(share.status(sys.modules[__name__]))
             if self.path=='/recordings.js': return self.respond((HOME/'recordings.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/timeline.js': return self.respond((HOME/'timeline.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/image_editor.js': return self.respond((HOME/'image_editor.js').read_bytes(),mime='text/javascript; charset=utf-8')
@@ -311,6 +315,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/fastermp.js': return self.respond((HOME/'fastermp.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/launcher_updates.js': return self.respond((HOME/'launcher_updates.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/diagnostics.js': return self.respond((HOME/'diagnostics.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/guard.js': return self.respond((HOME/'guard.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/command_palette.js': return self.respond((HOME/'command_palette.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/api/hub-custom': return self.respond(customize.view(sys.modules[__name__]))
             if self.path.startswith('/hub-art/'): return customize.serve_art(self,sys.modules[__name__])
@@ -419,277 +424,297 @@ class Handler(BaseHTTPRequestHandler):
             length=int(self.headers.get('Content-Length',0))
             if self.path.startswith('/api/hub-'): return customize.handle_post(self,sys.modules[__name__],length)
             if self.path.startswith('/api/mod-upload?'):
-                if length<=0 or length>mod_manager.MAX_ZIP:raise ValueError('Choose a mod ZIP or EXE smaller than 16 GB.')
-                query=parse_qs(urlsplit(self.path).query)
-                fd,tmp=tempfile.mkstemp(suffix='.upload.partial',dir=mod_manager.library(sys.modules[__name__]));tmp=Path(tmp)
-                try:
-                    with os.fdopen(fd,'wb') as out:  # stream to disk so large mods never sit in memory
-                        left=length
-                        while left>0:
-                            chunk=self.rfile.read(min(1024*1024,left))
-                            if not chunk:raise ValueError('The upload stopped early. Try again.')
-                            out.write(chunk);left-=len(chunk)
-                    with LOCK:
-                        pkg=mod_manager.import_package(sys.modules[__name__],tmp,query.get('name',['Imported mod'])[0],query.get('filename',[''])[0],query.get('source',[''])[0]);persist();return self.respond(dict(view(),added=pkg['id']))
-                finally:tmp.unlink(missing_ok=True)
+                ticket=guard.acquire('mod-upload',{'path':self.path,'length':length})
+                try: return self._mod_upload(length)
+                finally: guard.release(ticket,True)
             if self.path=='/api/import-zip':
                 if length<=0 or length>64*1024*1024: raise ValueError('Choose a ZIP smaller than 64 MB.')
-                with LOCK:
-                    import_zip(self.rfile.read(length)); return self.respond(view())
+                ticket=guard.acquire('import-zip',{'length':length})
+                try:
+                    with LOCK:
+                        import_zip(self.rfile.read(length)); return self.respond(view())
+                finally: guard.release(ticket,True)
             max_json=24*1024*1024 if self.path in ('/api/proj-timeline-save','/api/proj-save-image','/api/image-inpaint','/api/image-gen-inpaint') else 1024*1024
             if length>max_json: raise ValueError('Request too large.')
             args=json.loads(self.rfile.read(length)); action=self.path.removeprefix('/api/')
-            if action=='proj-caption':
-                return self.respond(projects.caption_clip(sys.modules[__name__],args))
-            if action=='image-inpaint':
-                return self.respond(image_inpaint.inpaint(args.get('image',''),args.get('mask',''),args.get('mode','auto'),args.get('radius',5)))
-            if action=='image-gen-inpaint':
-                return self.respond(image_inpaint.gen_inpaint(args.get('image',''),args.get('mask',''),args.get('prompt',''),args.get('negativePrompt',''),args.get('strength',0.88),args.get('steps',22),args.get('guidance',7.5),args.get('seed',-1)))
-            if action=='image-inpaint-install':
-                return self.respond(image_inpaint.start_install(args.get('engine','')))
-            if action=='shutdown':
-                self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
-            if action=='pick-path':
-                return self.respond({'path':pick_path(args.get('kind','folder'),args.get('title',''),args.get('initial',''),args.get('filter',''))})
-            if action=='loadout-intro-seen':
-                (DATA/'loadout-intro-seen').touch()
-                return self.respond({'ok':True})
-            if action=='app-update-dismiss': app_update.dismiss(sys.modules[__name__]); return self.respond({'ok':True})
-            if action=='app-update-install': return self.respond({'version':app_update.install(sys.modules[__name__],args.get('version'))})
-            if action=='stop-game':
-                res=save_manager.stop_game(sys.modules[__name__])
-                with LOCK: return self.respond(dict(view(),stopped=res['stopped']))
-            if action.startswith('rec-'):
-                # Outside LOCK: recording actions take the index lock first, then LOCK.
-                hub=sys.modules[__name__]
-                recordings.action(hub,action,args)
-                return self.respond(recordings.listing(hub,recordings.live_status(hub)))
-            if action.startswith('proj-'):
-                hub=sys.modules[__name__]
-                created_id=projects.action(hub,action,args)
-                if action=='proj-save-editor': return self.respond({'ok':True})
-                res=projects.listing(hub)
-                if created_id: res['createdId']=created_id
-                return self.respond(res)
-            if action.startswith('fmp-'):
-                hub=sys.modules[__name__]
-                if action in ('fmp-install','fmp-install-start'):
-                    return self.respond(fastermp.action(hub,action,args))
-                with LOCK:
-                    return self.respond(fastermp.action(hub,action,args))
-            if action=='launcher-setup-updates':
-                hub=sys.modules[__name__]
-                configured=launcher_updates.setup_updates(hub,args.get('items',[]))
-                with LOCK: return self.respond(dict(view(),configuredIds=configured))
-            if action=='launcher-toggle-prerelease':
-                hub=sys.modules[__name__]
-                launcher_updates.toggle_prerelease(hub,args.get('id',''),bool(args.get('includePrerelease',False)))
-                with LOCK: return self.respond(view())
-            if action=='launcher-check-updates':
-                hub=sys.modules[__name__]
-                launcher_updates.check_all(hub,args.get('id',''))
-                with LOCK: return self.respond(view())
-            if action=='launcher-update':
-                hub=sys.modules[__name__]
-                res=launcher_updates.apply_update(hub,args['id'],args.get('asset',''))
-                with LOCK: return self.respond(dict(view(),launcherUpdate=res))
-            if action=='launcher-rollback':
-                hub=sys.modules[__name__]
-                res=launcher_updates.rollback_update(hub,args['id'],args.get('snapshot',''))
-                with LOCK: return self.respond(dict(view(),launcherRollback=res))
-            if action=='mod-install-dep':
-                hub=sys.modules[__name__]
-                with LOCK: res=mod_manager.install_dependency(hub,args)
-                with LOCK: persist(); return self.respond(dict(view(),depInstall=res))
-            if action=='github-token-save':
-                st=mod_manager.set_github_token(args.get('token',''))
-                rl=None
-                if args.get('test'):
-                    try: rl=mod_manager.github_rate_limit()
-                    except Exception as ex: rl={'error':str(ex)}
-                with LOCK: event('Saved GitHub API token'); persist(); return self.respond(dict(view(),githubToken=st,rateLimit=rl))
-            if action=='github-token-clear':
-                st=mod_manager.clear_github_token()
-                with LOCK: event('Removed GitHub API token'); persist(); return self.respond(dict(view(),githubToken=st))
-            if action=='launcher-mark-current':
-                hub=sys.modules[__name__]
-                launcher_updates.mark_current(hub,args['id'],args.get('tag',''))
-                with LOCK: return self.respond(view())
-            if action=='launcher-clear-cache':
-                hub=sys.modules[__name__]
-                res=launcher_updates.clear_shader_cache(hub,args['id'])
-                with LOCK: return self.respond(dict(view(),launcherOption=res))
-            if action=='launcher-clear-logs':
-                hub=sys.modules[__name__]
-                res=launcher_updates.clear_logs(hub,args['id'])
-                with LOCK: return self.respond(dict(view(),launcherOption=res))
-            if action=='launcher-open-folder':
-                hub=sys.modules[__name__]
-                res=launcher_updates.open_launcher_folder(hub,args['id'],args.get('kind','root'))
-                return self.respond(res)
-            if action=='launcher-install-start':
-                hub=sys.modules[__name__]
-                job=launcher_installer.start_install_job(hub,args.get('id',''),args.get('installDir',''),args.get('gameDir',''))
-                return self.respond({'job':job})
-            if action=='set-game-dir':
-                hub=sys.modules[__name__]
-                with LOCK:
-                    launcher_installer.set_game_dir(hub,args.get('gameDir',''))
-                    return self.respond(view())
-            if action in ('mod-github-add','mod-github-check','mod-github-update','mod-check','mod-update'):
-                # These take the lock themselves, only while changing files.
-                hub=sys.modules[__name__];report=[];added=''
-                if action=='mod-github-check': github_mods.check(hub)
-                elif action=='mod-github-add': report,added=github_mods.add(hub,args)
-                elif action=='mod-github-update': report=github_mods.update(hub,args)
-                elif action=='mod-check': github_mods.check_all(hub,args.get('mod'))
-                else: report=github_mods.update_all(hub,args)
-                with LOCK: return self.respond(dict(view(),report=report,added=added))
-            if action=='mod-download':
-                # Download outside LOCK so the rest of the hub keeps working during a big download.
-                hub=sys.modules[__name__]
-                if args.get('stage'):
-                    tmp=mod_manager.take_site_zip(DATA,args['stage'],mod_manager.library(hub))
-                else:
-                    tmp=mod_manager.download(args['url'],mod_manager.library(hub),allow_exe=not args.get('browseZip'))
-                try:
-                    fname=Path(urlsplit(args['url']).path).name
-                    with LOCK:
-                        pkg=mod_manager.import_package(hub,tmp,args.get('name','Downloaded mod'),fname,args.get('source',args['url']));persist()
-                        if pkg and pkg.get('kind')!='installer':
-                            try: mod_profiles.master_list_add(hub,dict(mod=pkg['id'],name=pkg['name']))
-                            except Exception: pass
-                        return self.respond(dict(view(),added=(pkg or {}).get('id','')))
-                finally:tmp.unlink(missing_ok=True)
-            if action=='mod-run-installer':
-                with LOCK:
-                    session=mod_manager.run_installer(sys.modules[__name__],args);persist()
-                    return self.respond(dict(view(),session=session))
-            if action=='mod-finish-installer':
-                with LOCK:
-                    res=mod_manager.finish_installer(sys.modules[__name__],args);persist()
-                    return self.respond(dict(view(),installerResult=res))
-            if action=='find-launchers':
-                # Search outside LOCK: walking folders can take a while.
-                raw=str(args.get('folder','')).strip().strip('"')
-                if raw and (not Path(raw).is_absolute() or not Path(raw).is_dir()): raise ValueError('That folder does not exist. Enter a full folder path.')
-                paths=discovery.discover(HOME, folder=raw or None)
-                with LOCK:
-                    added=add_found(paths); persist(); return self.respond(dict(view(),found=len(paths),added=added))
-            with LOCK:
-                p=next((p for p in state['profiles'] if p['id']==args.get('id')),None)
-                if action=='save-launch':
-                    save_manager.prepare_launch(sys.modules[__name__],p,args); action='launch'
-                if action in ('mod-repair-files','mod-loadout-save','mod-loadout-member','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-master-add','mod-master-remove','mod-conflict-resolve','mod-config-save','mod-config-reset'):
-                    res=mod_profiles.action(sys.modules[__name__],action,args)
-                    persist()
-                    extra={}
-                    if action=='mod-loadout-save': extra['savedLoadoutId']=res['id']
-                    elif action=='mod-loadout-apply': extra['loadoutResult']=res
-                    elif action in ('mod-config-save','mod-config-reset'): extra['configResult']=res
-                    elif action=='mod-conflict-resolve': extra['conflictResult']=res
-                    self.respond(dict(view(), **extra)); return
-                if action.startswith('diag-'):
-                    res=diagnostics.action(sys.modules[__name__],action,args)
-                    persist(); self.respond(dict(view(), diagResult=res)); return
-                if action.startswith('playtime-'):
-                    res=playtime.action(sys.modules[__name__],action,args)
-                    persist(); self.respond(dict(view(), playtimeResult=res)); return
-                if action.startswith('backup-'):
-                    res=backup_manager.action(sys.modules[__name__],action,args)
-                    persist(); self.respond(dict(view(), backupResult=res, backups=backup_manager.summary(sys.modules[__name__]))); return
-                if action=='desktop-prefs':
-                    prefs=_save_desktop_prefs(args)
-                    self.respond(dict(view(), desktopPrefs=prefs)); return
-                if action.startswith('mod-'):
-                    mod_manager.action(sys.modules[__name__],action,args)
-                elif action.startswith('save-'):
-                    res=save_manager.action(sys.modules[__name__],action,args)
-                    if isinstance(res, dict):
-                        persist(); self.respond(dict(view(), autoGrabResult=res)); return
-                elif action in ('settings-save','preset-save','preset-apply','preset-delete','preset-rename'):
-                    settings_manager.action(sys.modules[__name__],action,args)
-                elif action=='profile':
-                    if not p:
-                        p=new_profile(); state['profiles'].append(p)
-                    for key in ('saves','mods'):
-                        val=str(args.get(key,'')).strip()
-                        if val:
-                            args[key]=str(directory(val, create=True))
-                    if p['exe'] != args['exe']: p['settingsFiles']=[]
-                    rel_url=str(args.get('releaseUrl','') or '').strip()
-                    if rel_url: launcher_updates.parse_release_url(rel_url)
-                    if p.get('releaseUrl','') != rel_url or bool(p.get('includePrerelease',False)) != bool(args.get('includePrerelease',False)): p.pop('releaseStatus',None)
-                    p['releaseUrl']=rel_url
-                    if rel_url: p.pop('releaseUrlCleared',None)
-                    elif args.get('id'): p['releaseUrlCleared']=True
-                    p['installedVersion']=str(args.get('installedVersion','') or '').strip()
-                    p['includePrerelease']=bool(args.get('includePrerelease',False))
-                    p.pop('needsReleasePrompt',None)
-                    p.update({k:args[k] for k in ['name','exe','saves','mods']})
-                    discovery.complete(p, create_missing=True)
-                    event('Configured '+p['name'])
-                    try: save_manager.auto_grab(sys.modules[__name__], profiles=[p])
-                    except Exception: pass
-                elif action=='profile-remove': remove_profile(p)
-                elif action=='profile-reorder':
-                    session_sync.reorder_profiles(sys.modules[__name__], args.get('order', []))
-                elif action=='profile-delete':
-                    if not p: raise ValueError('Launcher not found.')
-                    hub=sys.modules[__name__]
-                    if args.get('importTo'):
-                        session_sync.import_session(
-                            hub,
-                            p['id'],
-                            args['importTo'],
-                            import_saves=bool(args.get('importSaves')),
-                            import_settings=bool(args.get('importSettings')),
-                            import_mods=bool(args.get('importMods')),
-                        )
-                    recovery_paths=[]
-                    delete_files=bool(args.get('deleteFiles'))
-                    if delete_files:
-                        session_sync.delete_launcher_files(hub, p, recovery_paths=recovery_paths)
-                    session_sync.detach_mod_installations(hub, p['id'])
-                    state['profiles'].remove(p)
-                    if state.get('lastLaunchedId') == p['id']:
-                        state['lastLaunchedId'] = ''
-                        state['lastLaunchedAt'] = ''
-                    if recovery_paths:
-                        persist()
-                        self.respond(dict(view(),recoveryPaths=recovery_paths))
-                        return
-                    event(('Deleted ' + p['name'] + ' and moved its files to Recycle Bin') if delete_files else ('Removed ' + p['name'] + ' from the hub; its files were not changed'))
-                elif action=='launch':
-                    if not p: raise ValueError('Launcher not found.')
-                    exe=Path(p['exe'])
-                    if not exe.is_file() or exe.suffix.lower() not in ('.exe','.cmd','.bat'): raise ValueError('Choose an existing launcher EXE, CMD or BAT.')
-                    if args.get('importFrom'):
-                        session_sync.import_session(
-                            sys.modules[__name__],
-                            args['importFrom'],
-                            p['id'],
-                            import_saves=bool(args.get('importSaves')),
-                            import_settings=bool(args.get('importSettings')),
-                            import_mods=bool(args.get('importMods')),
-                            remove_extra_mods=bool(args.get('removeExtraMods')),
-                        )
-                    safe_mode=bool(args.get('safeMode'))
-                    if safe_mode: diagnostics.enter_safe_mode(sys.modules[__name__],p['id'])
-                    if recordings.settings(sys.modules[__name__]).get('autoStart'): recordings.ensure_apps_async(sys.modules[__name__])
-                    if args.get('direct') and save_manager.direct_play(sys.modules[__name__],p): pass
-                    elif exe.suffix.lower()=='.exe': subprocess.Popen([str(exe)],cwd=exe.parent)
-                    else: os.startfile(str(exe),cwd=str(exe.parent))
-                    playtime.start_session(sys.modules[__name__],p,safe_mode=safe_mode)
-                    session_sync.record_launch(sys.modules[__name__],p); event(('Opened '+p['name']+' in Safe Mode (No Mods)') if safe_mode else ('Opened '+p['name']))
-                elif action=='snapshot': snapshot(p,args.get('label',''))
-                elif action=='restore': restore(p,args['snapshot'])
-                elif action=='open-data': os.startfile(str(DATA))
-                else: raise ValueError('Unknown action.')
-                persist(); self.respond(view())
+            ticket=guard.acquire(action,args); ok=False
+            try:
+                self._dispatch(action,args); ok=True
+            finally: guard.release(ticket,ok)
+        except guard.Busy as e: self.respond({'error':str(e),'busy':True},409)
         except mod_manager.DependencyError as e:
             self.respond(dict(error=str(e),dependency=e.detail),400)
         except Exception as e: self.respond({'error':str(e)},400)
+
+    def _mod_upload(self,length):
+        """Stream an uploaded mod ZIP or EXE to disk and import it."""
+        if length<=0 or length>mod_manager.MAX_ZIP:raise ValueError('Choose a mod ZIP or EXE smaller than 16 GB.')
+        query=parse_qs(urlsplit(self.path).query)
+        fd,tmp=tempfile.mkstemp(suffix='.upload.partial',dir=mod_manager.library(sys.modules[__name__]));tmp=Path(tmp)
+        try:
+            with os.fdopen(fd,'wb') as out:  # stream to disk so large mods never sit in memory
+                left=length
+                while left>0:
+                    chunk=self.rfile.read(min(1024*1024,left))
+                    if not chunk:raise ValueError('The upload stopped early. Try again.')
+                    out.write(chunk);left-=len(chunk)
+            with LOCK:
+                pkg=mod_manager.import_package(sys.modules[__name__],tmp,query.get('name',['Imported mod'])[0],query.get('filename',[''])[0],query.get('source',[''])[0]);persist();return self.respond(dict(view(),added=pkg['id']))
+        finally:tmp.unlink(missing_ok=True)
+
+    def _dispatch(self,action,args):
+        """Run one parsed POST action. Errors propagate to do_POST, which turns them into JSON replies."""
+        if action=='proj-caption':
+            return self.respond(projects.caption_clip(sys.modules[__name__],args))
+        if action=='image-inpaint':
+            return self.respond(image_inpaint.inpaint(args.get('image',''),args.get('mask',''),args.get('mode','auto'),args.get('radius',5)))
+        if action=='image-gen-inpaint':
+            return self.respond(image_inpaint.gen_inpaint(args.get('image',''),args.get('mask',''),args.get('prompt',''),args.get('negativePrompt',''),args.get('strength',0.88),args.get('steps',22),args.get('guidance',7.5),args.get('seed',-1)))
+        if action=='image-inpaint-install':
+            return self.respond(image_inpaint.start_install(args.get('engine','')))
+        if action=='shutdown':
+            self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
+        if action=='pick-path':
+            return self.respond({'path':pick_path(args.get('kind','folder'),args.get('title',''),args.get('initial',''),args.get('filter',''))})
+        if action=='loadout-intro-seen':
+            (DATA/'loadout-intro-seen').touch()
+            return self.respond({'ok':True})
+        if action=='app-update-dismiss': app_update.dismiss(sys.modules[__name__]); return self.respond({'ok':True})
+        if action=='app-update-install': return self.respond({'version':app_update.install(sys.modules[__name__],args.get('version'))})
+        if action=='stop-game':
+            res=save_manager.stop_game(sys.modules[__name__])
+            with LOCK: return self.respond(dict(view(),stopped=res['stopped']))
+        if action.startswith('share-'):
+            share.action(sys.modules[__name__],action,args)
+            return self.respond(share.status(sys.modules[__name__]))
+        if action.startswith('rec-'):
+            # Outside LOCK: recording actions take the index lock first, then LOCK.
+            hub=sys.modules[__name__]
+            recordings.action(hub,action,args)
+            return self.respond(recordings.listing(hub,recordings.live_status(hub)))
+        if action.startswith('proj-'):
+            hub=sys.modules[__name__]
+            created_id=projects.action(hub,action,args)
+            if action=='proj-save-editor': return self.respond({'ok':True})
+            res=projects.listing(hub)
+            if created_id: res['createdId']=created_id
+            return self.respond(res)
+        if action.startswith('fmp-'):
+            hub=sys.modules[__name__]
+            if action in ('fmp-install','fmp-install-start'):
+                return self.respond(fastermp.action(hub,action,args))
+            with LOCK:
+                return self.respond(fastermp.action(hub,action,args))
+        if action=='launcher-setup-updates':
+            hub=sys.modules[__name__]
+            configured=launcher_updates.setup_updates(hub,args.get('items',[]))
+            with LOCK: return self.respond(dict(view(),configuredIds=configured))
+        if action=='launcher-toggle-prerelease':
+            hub=sys.modules[__name__]
+            launcher_updates.toggle_prerelease(hub,args.get('id',''),bool(args.get('includePrerelease',False)))
+            with LOCK: return self.respond(view())
+        if action=='launcher-check-updates':
+            hub=sys.modules[__name__]
+            launcher_updates.check_all(hub,args.get('id',''))
+            with LOCK: return self.respond(view())
+        if action=='launcher-update':
+            hub=sys.modules[__name__]
+            res=launcher_updates.apply_update(hub,args['id'],args.get('asset',''))
+            with LOCK: return self.respond(dict(view(),launcherUpdate=res))
+        if action=='launcher-rollback':
+            hub=sys.modules[__name__]
+            res=launcher_updates.rollback_update(hub,args['id'],args.get('snapshot',''))
+            with LOCK: return self.respond(dict(view(),launcherRollback=res))
+        if action=='mod-install-dep':
+            hub=sys.modules[__name__]
+            with LOCK: res=mod_manager.install_dependency(hub,args)
+            with LOCK: persist(); return self.respond(dict(view(),depInstall=res))
+        if action=='github-token-save':
+            st=mod_manager.set_github_token(args.get('token',''))
+            rl=None
+            if args.get('test'):
+                try: rl=mod_manager.github_rate_limit()
+                except Exception as ex: rl={'error':str(ex)}
+            with LOCK: event('Saved GitHub API token'); persist(); return self.respond(dict(view(),githubToken=st,rateLimit=rl))
+        if action=='github-token-clear':
+            st=mod_manager.clear_github_token()
+            with LOCK: event('Removed GitHub API token'); persist(); return self.respond(dict(view(),githubToken=st))
+        if action=='launcher-mark-current':
+            hub=sys.modules[__name__]
+            launcher_updates.mark_current(hub,args['id'],args.get('tag',''))
+            with LOCK: return self.respond(view())
+        if action=='launcher-clear-cache':
+            hub=sys.modules[__name__]
+            res=launcher_updates.clear_shader_cache(hub,args['id'])
+            with LOCK: return self.respond(dict(view(),launcherOption=res))
+        if action=='launcher-clear-logs':
+            hub=sys.modules[__name__]
+            res=launcher_updates.clear_logs(hub,args['id'])
+            with LOCK: return self.respond(dict(view(),launcherOption=res))
+        if action=='launcher-open-folder':
+            hub=sys.modules[__name__]
+            res=launcher_updates.open_launcher_folder(hub,args['id'],args.get('kind','root'))
+            return self.respond(res)
+        if action=='launcher-install-start':
+            hub=sys.modules[__name__]
+            job=launcher_installer.start_install_job(hub,args.get('id',''),args.get('installDir',''),args.get('gameDir',''))
+            return self.respond({'job':job})
+        if action=='set-game-dir':
+            hub=sys.modules[__name__]
+            with LOCK:
+                launcher_installer.set_game_dir(hub,args.get('gameDir',''))
+                return self.respond(view())
+        if action in ('mod-github-add','mod-github-check','mod-github-update','mod-check','mod-update'):
+            # These take the lock themselves, only while changing files.
+            hub=sys.modules[__name__];report=[];added=''
+            if action=='mod-github-check': github_mods.check(hub)
+            elif action=='mod-github-add': report,added=github_mods.add(hub,args)
+            elif action=='mod-github-update': report=github_mods.update(hub,args)
+            elif action=='mod-check': github_mods.check_all(hub,args.get('mod'))
+            else: report=github_mods.update_all(hub,args)
+            with LOCK: return self.respond(dict(view(),report=report,added=added))
+        if action=='mod-download':
+            # Download outside LOCK so the rest of the hub keeps working during a big download.
+            hub=sys.modules[__name__]
+            if args.get('stage'):
+                tmp=mod_manager.take_site_zip(DATA,args['stage'],mod_manager.library(hub))
+            else:
+                tmp=mod_manager.download(args['url'],mod_manager.library(hub),allow_exe=not args.get('browseZip'))
+            try:
+                fname=Path(urlsplit(args['url']).path).name
+                with LOCK:
+                    pkg=mod_manager.import_package(hub,tmp,args.get('name','Downloaded mod'),fname,args.get('source',args['url']));persist()
+                    if pkg and pkg.get('kind')!='installer':
+                        try: mod_profiles.master_list_add(hub,dict(mod=pkg['id'],name=pkg['name']))
+                        except Exception: pass
+                    return self.respond(dict(view(),added=(pkg or {}).get('id','')))
+            finally:tmp.unlink(missing_ok=True)
+        if action=='mod-run-installer':
+            with LOCK:
+                session=mod_manager.run_installer(sys.modules[__name__],args);persist()
+                return self.respond(dict(view(),session=session))
+        if action=='mod-finish-installer':
+            with LOCK:
+                res=mod_manager.finish_installer(sys.modules[__name__],args);persist()
+                return self.respond(dict(view(),installerResult=res))
+        if action=='find-launchers':
+            # Search outside LOCK: walking folders can take a while.
+            raw=str(args.get('folder','')).strip().strip('"')
+            if raw and (not Path(raw).is_absolute() or not Path(raw).is_dir()): raise ValueError('That folder does not exist. Enter a full folder path.')
+            paths=discovery.discover(HOME, folder=raw or None)
+            with LOCK:
+                added=add_found(paths); persist(); return self.respond(dict(view(),found=len(paths),added=added))
+        with LOCK:
+            p=next((p for p in state['profiles'] if p['id']==args.get('id')),None)
+            if action=='save-launch':
+                save_manager.prepare_launch(sys.modules[__name__],p,args); action='launch'
+            if action in ('mod-repair-files','mod-loadout-save','mod-loadout-member','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-master-add','mod-master-remove','mod-conflict-resolve','mod-config-save','mod-config-reset'):
+                res=mod_profiles.action(sys.modules[__name__],action,args)
+                persist()
+                extra={}
+                if action=='mod-loadout-save': extra['savedLoadoutId']=res['id']
+                elif action=='mod-loadout-apply': extra['loadoutResult']=res
+                elif action in ('mod-config-save','mod-config-reset'): extra['configResult']=res
+                elif action=='mod-conflict-resolve': extra['conflictResult']=res
+                self.respond(dict(view(), **extra)); return
+            if action.startswith('diag-'):
+                res=diagnostics.action(sys.modules[__name__],action,args)
+                persist(); self.respond(dict(view(), diagResult=res)); return
+            if action.startswith('playtime-'):
+                res=playtime.action(sys.modules[__name__],action,args)
+                persist(); self.respond(dict(view(), playtimeResult=res)); return
+            if action.startswith('backup-'):
+                res=backup_manager.action(sys.modules[__name__],action,args)
+                persist(); self.respond(dict(view(), backupResult=res, backups=backup_manager.summary(sys.modules[__name__]))); return
+            if action=='desktop-prefs':
+                prefs=_save_desktop_prefs(args)
+                self.respond(dict(view(), desktopPrefs=prefs)); return
+            if action.startswith('mod-'):
+                mod_manager.action(sys.modules[__name__],action,args)
+            elif action.startswith('save-'):
+                res=save_manager.action(sys.modules[__name__],action,args)
+                if isinstance(res, dict):
+                    persist(); self.respond(dict(view(), autoGrabResult=res)); return
+            elif action in ('settings-save','preset-save','preset-apply','preset-delete','preset-rename'):
+                settings_manager.action(sys.modules[__name__],action,args)
+            elif action=='profile':
+                if not p:
+                    p=new_profile(); state['profiles'].append(p)
+                for key in ('saves','mods'):
+                    val=str(args.get(key,'')).strip()
+                    if val:
+                        args[key]=str(directory(val, create=True))
+                if p['exe'] != args['exe']: p['settingsFiles']=[]
+                rel_url=str(args.get('releaseUrl','') or '').strip()
+                if rel_url: launcher_updates.parse_release_url(rel_url)
+                if p.get('releaseUrl','') != rel_url or bool(p.get('includePrerelease',False)) != bool(args.get('includePrerelease',False)): p.pop('releaseStatus',None)
+                p['releaseUrl']=rel_url
+                if rel_url: p.pop('releaseUrlCleared',None)
+                elif args.get('id'): p['releaseUrlCleared']=True
+                p['installedVersion']=str(args.get('installedVersion','') or '').strip()
+                p['includePrerelease']=bool(args.get('includePrerelease',False))
+                p.pop('needsReleasePrompt',None)
+                p.update({k:args[k] for k in ['name','exe','saves','mods']})
+                discovery.complete(p, create_missing=True)
+                event('Configured '+p['name'])
+                try: save_manager.auto_grab(sys.modules[__name__], profiles=[p])
+                except Exception: pass
+            elif action=='profile-remove': remove_profile(p)
+            elif action=='profile-reorder':
+                session_sync.reorder_profiles(sys.modules[__name__], args.get('order', []))
+            elif action=='profile-delete':
+                if not p: raise ValueError('Launcher not found.')
+                hub=sys.modules[__name__]
+                if args.get('importTo'):
+                    session_sync.import_session(
+                        hub,
+                        p['id'],
+                        args['importTo'],
+                        import_saves=bool(args.get('importSaves')),
+                        import_settings=bool(args.get('importSettings')),
+                        import_mods=bool(args.get('importMods')),
+                    )
+                recovery_paths=[]
+                delete_files=bool(args.get('deleteFiles'))
+                if delete_files:
+                    session_sync.delete_launcher_files(hub, p, recovery_paths=recovery_paths)
+                session_sync.detach_mod_installations(hub, p['id'])
+                state['profiles'].remove(p)
+                if state.get('lastLaunchedId') == p['id']:
+                    state['lastLaunchedId'] = ''
+                    state['lastLaunchedAt'] = ''
+                if recovery_paths:
+                    persist()
+                    self.respond(dict(view(),recoveryPaths=recovery_paths))
+                    return
+                event(('Deleted ' + p['name'] + ' and moved its files to Recycle Bin') if delete_files else ('Removed ' + p['name'] + ' from the hub; its files were not changed'))
+            elif action=='launch':
+                if not p: raise ValueError('Launcher not found.')
+                exe=Path(p['exe'])
+                if not exe.is_file() or exe.suffix.lower() not in ('.exe','.cmd','.bat'): raise ValueError('Choose an existing launcher EXE, CMD or BAT.')
+                if args.get('importFrom'):
+                    session_sync.import_session(
+                        sys.modules[__name__],
+                        args['importFrom'],
+                        p['id'],
+                        import_saves=bool(args.get('importSaves')),
+                        import_settings=bool(args.get('importSettings')),
+                        import_mods=bool(args.get('importMods')),
+                        remove_extra_mods=bool(args.get('removeExtraMods')),
+                    )
+                safe_mode=bool(args.get('safeMode'))
+                if safe_mode: diagnostics.enter_safe_mode(sys.modules[__name__],p['id'])
+                if recordings.settings(sys.modules[__name__]).get('autoStart'): recordings.ensure_apps_async(sys.modules[__name__])
+                if args.get('direct') and save_manager.direct_play(sys.modules[__name__],p): pass
+                elif exe.suffix.lower()=='.exe': subprocess.Popen([str(exe)],cwd=exe.parent)
+                else: os.startfile(str(exe),cwd=str(exe.parent))
+                playtime.start_session(sys.modules[__name__],p,safe_mode=safe_mode)
+                session_sync.record_launch(sys.modules[__name__],p); event(('Opened '+p['name']+' in Safe Mode (No Mods)') if safe_mode else ('Opened '+p['name']))
+            elif action=='snapshot': snapshot(p,args.get('label',''))
+            elif action=='restore': restore(p,args['snapshot'])
+            elif action=='open-data': os.startfile(str(DATA))
+            else: raise ValueError('Unknown action.')
+            persist(); self.respond(view())
 
 if __name__=='__main__':
     server_lock=None

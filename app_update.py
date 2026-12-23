@@ -58,6 +58,11 @@ def latest():
     return next(iter(published_versions()), '')
 
 
+def release_page(version):
+    """Where the full details of a version live. The in-app notes stay short and link here."""
+    return f'https://github.com/{REPO}/releases/tag/v{version}'
+
+
 def release_notes(version):
     url = f'https://api.github.com/repos/{REPO}/contents/CHANGELOG.md?ref=v{version}'
     try:
@@ -102,7 +107,7 @@ def view(h, force=False):
         except (OSError, ValueError) as e: error = 'Could not check for a Vicehub update: ' + str(e)
     newer = number(saved.get('latest'))
     return dict(version=current(), patchNotes=saved.get('patchNotes', ''), versions=saved.get('versions', []), latest=saved.get('latest', ''), available=bool(newer and newer > number(current())), blocked=blocked(), error=error,
-                result=_read(h.DATA / 'app-update-result.json'), changes='https://github.com/' + REPO + '/blob/main/CHANGELOG.md')
+                result=_read(h.DATA / 'app-update-result.json'), changes=release_page(saved.get('latest') if newer and newer > number(current()) else current()))
 
 
 def dismiss(h): (h.DATA / 'app-update-result.json').unlink(missing_ok=True)

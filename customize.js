@@ -342,6 +342,7 @@ function draw(){
  <section><h3>Wallpaper</h3><div class="hs-launcher"><div class="hs-thumb" ${photos.wallpaper?`style="background-image:url('${photos.wallpaper}')"`:''}>${photos.wallpaper?'':'None'}</div><strong>Hub background picture</strong><button type="button" data-hsphoto="wallpaper">${photos.wallpaper?'Change…':'Choose picture…'}</button>${photos.wallpaper?'<button type="button" data-hsremove="wallpaper">Remove</button>':''}</div>
  ${arts.length?`<label>Official GTA VI artwork</label><div class="hs-artstrip">${arts.map(pr=>`<button type="button" class="hs-artbtn${c.artPreset===pr.artPreset&&!c.wallpaperRemoved?' on':''}" data-hsart="${pr.artPreset}"><span class="img" style="background-image:url('${artPresets[pr.artPreset]}')"></span><span class="lbl">${hesc(pr.label)}</span></button>`).join('')}</div>`:''}
  ${photos.wallpaper?`<div class="hs-two"><div>${rangeRow('wallDim','Darkness',0,95,'%')}</div><div>${rangeRow('wallBlur','Blur',0,20,'px')}</div></div>`:''}</section>
+ <section><h3>Recording</h3><div class="hs-rowhead"><span class="small">Recorder hotkeys, replay length, quality and microphone.</span><button type="button" data-hs="recorder">Recorder settings…</button></div></section>
  <section><h3>Name</h3><div class="hs-two"><div><label>Hub name</label><input data-hstext="brand" maxlength="24" placeholder="VICEHUB" value="${hesc(c.brand)}"></div><div><label>Tagline</label><input data-hstext="tagline" maxlength="40" placeholder="YOUR PLAYGROUND" value="${hesc(c.tagline)}"></div></div><p class="hs-note">The last word of the name is shown in your accent color.</p></section>
  <div class="hs-foot"><button type="button" data-hs="reset">Reset to defaults</button><span class="grow"></span><button type="button" data-hs="close">Cancel</button><button type="button" class="primary" data-hs="save">Save</button></div>`;
 }
@@ -355,6 +356,7 @@ dlg.addEventListener('cancel',e=>{draft=null;fetchCustom()});
 dlg.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;
  if(d.hstheme){draft.theme=d.hstheme;draft.colors={};live();draw()}
  else if(d.hsart){draft.artPreset=d.hsart;draft.wallpaperRemoved=false;draft.clearCustomWallpaper=true;if(artPresets[d.hsart])photos.wallpaper=artPresets[d.hsart];live();draw()}
+ else if(d.hs==='recorder'){if(typeof openRecorderSettings==='function')openRecorderSettings()}
  else if(d.hs==='openwelcome'){draft=null;apply(saved);dlg.close();openWelcome(false)}
  else if(d.hs==='resetcolors'){draft.colors={};live();draw()}
  else if(d.hs==='reset'){draft=JSON.parse(JSON.stringify(DEFAULTS));draft.welcomeVersion=saved.welcomeVersion;draft.clearCustomWallpaper=true;if(artPresets.default)photos.wallpaper=artPresets.default;live();draw()}

@@ -12,6 +12,8 @@ Vicehub does not include or download games. You can import mods and install supp
 - **Mods from GitHub:** add a mod from its GitHub link, check for newer releases, and update it across setups at once.
 - **Settings:** edit compatibility layer and mod config files, and save them as reusable presets.
 - **Shared sync:** sync saves, settings, and compatible mod files across setups.
+- **One-key recorder:** record gameplay or save a replay clip without opening or setting up OBS.
+- **Send clips to friends:** share a clip with a one-time code. Neither of you sees the other's IP address.
 - **Recordings:** group OBS recordings by setup, show matching CapFrameX FPS telemetry, edit on a timeline, and export clips.
 
 ## Requirements
@@ -22,7 +24,7 @@ Vicehub does not include or download games. You can import mods and install supp
 
 Optional tools:
 
-- [OBS Studio](https://obsproject.com/) and [CapFrameX](https://www.capframex.com/) for the Recordings page
+- The built-in recorder downloads its own private copy of OBS when you set it up. You can also use your own [OBS Studio](https://obsproject.com/) and [CapFrameX](https://www.capframex.com/) for FPS data
 - ffmpeg for trimming and exporting clips: `winget install Gyan.FFmpeg`
 
 ## Install
@@ -75,7 +77,7 @@ Only public repositories work. GitHub allows about 60 checks an hour without an 
 
 Everything the hub stores is in the `data` folder inside the install folder. Back up that folder to keep your hub saves, mod library, and presets. Replaced files are in `data/backups`, each with an `origin.txt` that says where it came from.
 
-The app runs a small local service that only your own PC can reach (`127.0.0.1`). It goes online only for mod browsing/downloads and update checks. There is no account or tracking.
+The app runs a small local service that only your own PC can reach (`127.0.0.1`). It goes online only for mod browsing/downloads, update checks, setting up the recorder or clip sharing, and sending or receiving a clip. There is no account or tracking.
 
 ## Development
 
@@ -89,7 +91,7 @@ powershell -ExecutionPolicy Bypass -File ".\Build Desktop.ps1"
 python -m unittest discover tests
 ```
 
-To release a version, change `VERSION` and `CHANGELOG.md`, push, then push a matching tag such as `v2.1.2`. Installed copies offer the newest tag.
+To release a version, follow [RELEASING.md](RELEASING.md). Installed copies offer the newest tag.
 
 To run it in your browser without building the window, use `python server.py`.
 
