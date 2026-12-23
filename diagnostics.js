@@ -14,7 +14,7 @@ window.homeDiagBanners=function(){
  const parts=[];
  const sm=state?.safeMode||[];
  if(sm.length){
-  parts.push(`<div class="fw-conflict-banner" style="background:rgba(255,190,118,.12);border-color:rgba(255,190,118,.45)"><div><strong>🛡 Safe Mode active</strong><div class="small" style="margin-top:2px">${sm.map(x=>`${esc(x.launcher)} (${x.count} mod files stashed)`).join(' · ')}. Mods auto-restore when the game closes, or restore manually now.</div></div><button type="button" class="primary" data-diag-restore-all="1">Restore all mods</button></div>`);
+  parts.push(`<div class="fw-conflict-banner" style="background:rgba(255,190,118,.12);border-color:rgba(255,190,118,.45)"><div><strong>No mods active</strong><div class="small" style="margin-top:2px">${sm.map(x=>`${esc(x.launcher)} (${x.count} mod files stashed)`).join(' · ')}. Mods auto-restore when the game closes, or restore manually now.</div></div><button type="button" class="primary" data-diag-restore-all="1">Restore all mods</button></div>`);
  }
  const lc=state?.lastCrash;
  if(lc&&lc.unseen){
@@ -81,7 +81,7 @@ function renderPlaytimeTab(){
   const t=(pt.totals||{})[p.id]||{totalSec:0,sessions:0,lastPlayed:''};
   return `<div class="row"><div><strong>${esc(p.name)}</strong><span class="small">${t.sessions} session${t.sessions===1?'':'s'}${t.lastPlayed?' · Last played '+esc(t.lastPlayed):' · Never launched via hub'}</span></div><div><strong>${fmtDuration(t.totalSec)}</strong></div></div>`;
  }).join('');
- const recentHtml=(pt.recent||[]).map(s=>`<div class="row"><div><strong>${esc(s.launcher)}</strong>${s.safeMode?' <span class="fw-pill fw-vise">Safe Mode</span>':''}<span class="small">${esc(s.started)} → ${esc(s.ended)}</span></div><div><strong>${fmtDuration(s.durationSec)}</strong></div></div>`).join('')||'<p class="small">No completed sessions recorded yet.</p>';
+ const recentHtml=(pt.recent||[]).map(s=>`<div class="row"><div><strong>${esc(s.launcher)}</strong>${s.safeMode?' <span class="fw-pill fw-vise">No mods</span>':''}<span class="small">${esc(s.started)} → ${esc(s.ended)}</span></div><div><strong>${fmtDuration(s.durationSec)}</strong></div></div>`).join('')||'<p class="small">No completed sessions recorded yet.</p>';
  return `<div class="library-summary"><div><strong>${fmtDuration(totalSec)}</strong><span>Total tracked playtime</span></div><div><strong>${totalSessions}</strong><span>Sessions logged</span></div></div><div class="sectionhead"><h2>Per-Launcher Playtime</h2><button type="button" id="clearPlaytime">Clear history</button></div>${totalsHtml}<div class="sectionhead" style="margin-top:20px"><h2>Recent Sessions</h2></div>${recentHtml}`;
 }
 

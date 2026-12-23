@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.9.0
+
+- NEW: My mods. Flip a switch to turn a mod on or off.
+- NEW: Tick a box to use VISE Menu (F8) or Kerosene (F4) trainers.
+- The "Safe" button is now "Use no mods".
+- "Use no mods" now works with Larp More Better.
+- Loadouts moved off Home. Saved lists are under Advanced mods.
+
+More details: https://github.com/maddenaims/Vicehub/releases/tag/v2.9.0
+
 ## 2.8.0
 
 - NEW: Record your game with one key. Press = to start and stop.

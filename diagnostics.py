@@ -84,15 +84,18 @@ def enter_safe_mode(h, profile_id):
                 if fp.is_file() and fp.suffix.lower() in _SAFE_MODE_EXTS:
                     add_file(fp)
 
-    # 2. VISE root files + plugins/ + scripts/
-    if root and root.is_dir() and not root.is_symlink():
-        has_vise = bool(mod_manager._find_file_ci(root, 'vise_core.dll'))
+    # 2. VISE files + plugins/ + scripts/, beside the launcher and beside the runner (Larp keeps them in bin\)
+    runner = mod_manager.runner_bin_dir(p) if root else None
+    for folder in (root, runner):
+        if not (folder and folder.is_dir() and not folder.is_symlink()):
+            continue
+        has_vise = bool(mod_manager._find_file_ci(folder, 'vise_core.dll'))
         for fn in _SAFE_MODE_ROOT_FILES:
-            add_file(mod_manager._find_file_ci(root, fn))
+            add_file(mod_manager._find_file_ci(folder, fn))
         if has_vise:
-            add_file(mod_manager._find_file_ci(root, 'xinput1_4.dll'))
+            add_file(mod_manager._find_file_ci(folder, 'xinput1_4.dll'))
         for sub_name in ('plugins', 'scripts'):
-            sdir = root / sub_name
+            sdir = folder / sub_name
             if sdir.is_dir() and not sdir.is_symlink():
                 for fp in sdir.rglob('*'):
                     if fp.is_file() and fp.suffix.lower() in _SAFE_MODE_EXTS:

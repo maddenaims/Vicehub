@@ -15,7 +15,7 @@ function buildCommands(){
  }
  for(const p of (state?.profiles||[])){
   items.push({label:`Play ${p.name}`,meta:'Launch',run:()=>api('launch',{id:p.id,direct:true})});
-  items.push({label:`Launch ${p.name} in Safe Mode (No Mods)`,meta:'Safe Mode',run:()=>api('launch',{id:p.id,direct:true,safeMode:true})});
+  items.push({label:`Launch ${p.name} with no mods`,meta:'No mods',run:()=>api('launch',{id:p.id,direct:true,safeMode:true})});
  }
  for(const l of (state?.modLoadouts||[])){
   for(const p of state.profiles||[]){
@@ -103,7 +103,7 @@ function pollGamepad(){
   }
   if(justPressed(2)&&cards[gpFocusIdx]){ // X button -> Safe Mode
    const pid=cards[gpFocusIdx].dataset.profileId;
-   if(pid&&confirm('Launch in Safe Mode (No Mods)?'))api('launch',{id:pid,direct:true,safeMode:true});
+   if(pid&&confirm('Launch with no mods?'))api('launch',{id:pid,direct:true,safeMode:true});
   }
   if(justPressed(3)){window.openCommandPalette()} // Y button -> Command Palette
   if(justPressed(1)&&pal.open){pal.close()} // B button -> Close Palette

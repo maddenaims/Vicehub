@@ -57,9 +57,13 @@ You can add any other `.exe`, `.cmd` or `.bat` compatibility layer launcher and 
 - **The F8 message** expects F8 to be your recording hotkey in OBS. You can turn off the message, its sound, and the REC badge.
 - **Importing a save replaces that slot** in the target setup. Current saves are backed up in the hub first.
 
+## My mods and trainers
+
+Open **My mods** to switch mods on or off per launcher and tick **VISE Menu** (F8) or **Kerosene** (F4). On Home, **Use no mods** starts the game once without any.
+
 ## Mod loadouts
 
-Choose **New loadout** in **Browse Mods**, select a launcher, then use **Save & browse mods**. Add packages with the plus button and choose **Review & apply**. You can use the same list on another launcher from Home.
+Loadouts live under **Advanced mods**. Choose **New loadout** in **Browse Mods**, select a launcher, then use **Save & browse mods**. Add packages with the plus button and choose **Review & apply**. The same list can be used on another launcher.
 
 See [Using mod loadouts](MOD-LOADOUTS.md) for dependency installation, file checks, and recovery.
 

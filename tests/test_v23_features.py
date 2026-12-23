@@ -71,6 +71,20 @@ class V23FeatureTests(unittest.TestCase):
         self.assertTrue((mods / 'scripts' / 'test.luau').exists())
         self.assertEqual(len(diagnostics.safe_mode_status(server)), 0)
 
+    def test_safe_mode_clears_a_runner_in_bin(self):
+        prof, pdir, _, _ = self._make_profile('LMB bin')
+        runner = pdir / 'bin'
+        (runner / 'plugins').mkdir(parents=True)
+        files = [runner / 'vise_core.dll', runner / 'xinput1_4.dll', runner / 'plugins' / 'vise-menu.asi']
+        for f in [runner / 'larp.exe', *files]:
+            f.write_bytes(b'x')
+
+        diagnostics.enter_safe_mode(server, prof['id'])
+        self.assertEqual([f for f in files if f.exists()], [])
+
+        diagnostics.restore_safe_mode(server, prof['id'])
+        self.assertTrue(all(f.is_file() for f in files))
+
     def test_crash_inspect_and_doctor(self):
         prof, pdir, mods, _ = self._make_profile('LMB')
         (pdir / 'larp.log').write_text('Starting...\nFATAL: Access violation at 0x0000\n', encoding='utf-8')

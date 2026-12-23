@@ -1,5 +1,7 @@
 # Using mod loadouts in Vicehub
 
+Loadouts are optional. To turn single mods on or off, use **My mods**. Saved lists live under **Advanced mods**.
+
 ## Build and apply
 
 1. In **Browse Mods**, choose **New loadout**, enter a name, and select a launcher. Choose **Save & browse mods**.
@@ -11,7 +13,7 @@ Changing a saved list does not change the running game or the installed mods. Ap
 
 ## Use another launcher
 
-On **Home**, open the destination launcher's loadout menu and choose a saved list under **Other launchers' loadouts**. The original list stays available. Each launcher should have its own runner and mods folders. When importing a previous session, unmanaged mod files are optional. Choose a loadout to transfer managed mods.
+Under **Advanced mods**, open the saved list and apply it to the destination launcher. The original list stays available. Each launcher should have its own runner and mods folders. When importing a previous session, unmanaged mod files are optional. Choose a loadout to transfer managed mods.
 
 ## Troubleshooting
 
