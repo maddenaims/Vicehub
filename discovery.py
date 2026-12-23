@@ -67,7 +67,13 @@ def _victory(root):
     return data / 'saves', app / 'mods', [root / 'default-settings.ini', app / 'launcher/config.json', data / 'settings.ini']
 
 # Launcher file name (lower case): (display name, layout)
+def _amer(root):
+    data = root / 'data' / TITLE
+    return data / 'saves', root / 'mods', [data / 'settings.ini', data / 'storage/settings/settings.xml']
+
+
 KNOWN = {
+    'amerlauncher.exe': ('AMER', _amer),
     'vodka-launcher.exe': ('VODKA', _vodka),
     'larp-launcher.exe': ('Larp More Better', _larp),
     'victory-suspect-launcher.exe': ('Victory Suspect', _victory),
@@ -75,6 +81,7 @@ KNOWN = {
 
 _GTAHUB_HOST = '.'.join(('git', 'gtahub', 'st'))
 KNOWN_RELEASES = {
+    'amerlauncher.exe': 'https://github.com/MorizBrasco/amer',
     'vodka-launcher.exe': 'https://' + _GTAHUB_HOST + '/skuza/vodka',
     'vodka.exe': 'https://' + _GTAHUB_HOST + '/skuza/vodka',
     'larp-launcher.exe': 'https://' + _GTAHUB_HOST + '/larp-more-better/larp-more-better',

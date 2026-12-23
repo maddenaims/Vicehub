@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.4
+
+- Install AMER from the Launchers screen for low-VRAM graphics cards (~6 GB). Open AMER and select your game folder on first launch. Find launchers also detects existing AMER installations.
+
 ## 2.7.3
 
 - Removing a downloaded mod from the Master Mod List now deletes its archive and extracted files from the ViceHub library after confirmation. Mods in saved loadouts or installed on launchers stay protected.

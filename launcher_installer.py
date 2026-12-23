@@ -36,6 +36,20 @@ CATALOG = [
         'accentClass': 'a1',
     },
     {
+        'id': 'amer',
+        'name': 'AMER',
+        'shortName': 'AMER',
+        'tagline': 'For low-VRAM graphics cards (~6 GB).',
+        'folderName': 'AMER',
+        'exeNames': ('amerlauncher.exe',),
+        'nameTokens': ('amer',),
+        'primaryRepo': 'https://github.com/MorizBrasco/amer',
+        'fallbackRepos': (),
+        'includePrerelease': False,
+        'oneClick': True,
+        'accentClass': 'a3',
+    },
+    {
         'id': 'victory-suspect',
         'name': 'Victory Suspect',
         'shortName': 'VS',
@@ -811,8 +825,8 @@ def _run_install_job(hub, job, entry, install_dir_str, game_dir_str):
             profileId=profile_id,
             exe=str(exe_path),
             installDir=str(install_dir),
-            gameDirConfigured=bool(game_dir),
-            detail=f"{entry['name']} {tag} is ready to play!" if game_dir else f"{entry['name']} {tag} installed. Set your GTA VI game folder to instant-boot.",
+            gameDirConfigured=bool(game_dir) and entry['id'] != 'amer',
+            detail="AMER installed. Open AMER and select your game folder." if entry["id"] == "amer" else f"{entry['name']} {tag} is ready to play!" if game_dir else f"{entry['name']} {tag} installed. Set your GTA VI game folder to instant-boot.",
         )
     except Exception as e:
         _update_job(job, status='error', phase='error', error=str(e), detail=str(e))
