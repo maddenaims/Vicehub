@@ -6,6 +6,7 @@ import sys
 import settings_manager
 import mod_manager
 import mod_profiles
+import mod_switches
 import github_mods
 import app_update
 import save_manager
@@ -269,7 +270,7 @@ def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
     hub = sys.modules[__name__]
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),loadoutIntroPending=not (DATA/'loadout-intro-seen').exists(),modLoadouts=mod_profiles.loadouts_listing(hub),masterModList=mod_profiles.master_list_view(hub),modConflicts=mod_profiles.scan_conflicts(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),loadoutIntroPending=not (DATA/'loadout-intro-seen').exists(),modLoadouts=mod_profiles.loadouts_listing(hub),masterModList=mod_profiles.master_list_view(hub),modConflicts=mod_profiles.scan_conflicts(hub),modSwitches=mod_switches.view(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -303,6 +304,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/': return self.respond((HOME/'index.html').read_bytes(),mime='text/html; charset=utf-8')
             if self.path=='/settings.js': return self.respond((HOME/'settings.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/saves.js': return self.respond((HOME/'saves.js').read_bytes(),mime='text/javascript; charset=utf-8')
+            if self.path=='/switches.js': return self.respond((HOME/'switches.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/browse.js': return self.respond((HOME/'browse.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/update.js': return self.respond((HOME/'update.js').read_bytes(),mime='text/javascript; charset=utf-8')
             if self.path=='/github.js': return self.respond((HOME/'github.js').read_bytes(),mime='text/javascript; charset=utf-8')
@@ -610,6 +612,7 @@ class Handler(BaseHTTPRequestHandler):
                 save_manager.prepare_launch(sys.modules[__name__],p,args); action='launch'
             if action in ('mod-repair-files','mod-loadout-save','mod-loadout-member','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-master-add','mod-master-remove','mod-conflict-resolve','mod-config-save','mod-config-reset'):
                 res=mod_profiles.action(sys.modules[__name__],action,args)
+                if action=='mod-loadout-apply': mod_switches.enforce(sys.modules[__name__],res['profile'])
                 persist()
                 extra={}
                 if action=='mod-loadout-save': extra['savedLoadoutId']=res['id']
@@ -617,6 +620,10 @@ class Handler(BaseHTTPRequestHandler):
                 elif action in ('mod-config-save','mod-config-reset'): extra['configResult']=res
                 elif action=='mod-conflict-resolve': extra['conflictResult']=res
                 self.respond(dict(view(), **extra)); return
+            if action in ('mod-toggle','mod-trainer'):
+                res=mod_switches.action(sys.modules[__name__],action,args)
+                if not res.get('choice'): mod_switches.enforce(sys.modules[__name__],args.get('profile'))
+                persist(); self.respond(dict(view(), switchResult=res)); return
             if action.startswith('diag-'):
                 res=diagnostics.action(sys.modules[__name__],action,args)
                 persist(); self.respond(dict(view(), diagResult=res)); return

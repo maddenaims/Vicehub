@@ -12,7 +12,7 @@ const QUIET=/^\/api\/(hub-|proj-save-editor|loadout-intro-seen|app-update-dismis
 const LABELS={
  'launch':'Starting the game','save-launch':'Starting the game','stop-game':'Closing the game',
  'mod-install':'Installing mod','mod-remove':'Removing mod','mod-delete':'Deleting mod','mod-download':'Downloading mod','mod-upload':'Adding mod',
- 'mod-loadout-apply':'Applying loadout','mod-repair-files':'Repairing mod files','mod-install-dep':'Installing requirement',
+ 'mod-loadout-apply':'Applying loadout','mod-toggle':'Switching the mod','mod-trainer':'Setting up the trainer','mod-repair-files':'Repairing mod files','mod-install-dep':'Installing requirement',
  'mod-github-add':'Adding mod from GitHub','mod-github-check':'Checking for updates','mod-github-update':'Updating mod','mod-check':'Checking for updates','mod-update':'Updating mods',
  'launcher-update':'Updating launcher','launcher-rollback':'Rolling back launcher','launcher-check-updates':'Checking for updates',
  'launcher-install-start':'Installing launcher','find-launchers':'Looking for launchers','profile':'Saving launcher',

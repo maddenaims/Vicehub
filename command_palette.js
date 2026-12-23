@@ -22,7 +22,7 @@ function buildCommands(){
    items.push({label:`Switch loadout: ${l.name} (${p.name})`,meta:'Mod Loadout',run:()=>reviewLoadout(l.id,p.id)});
   }
  }
- for(const [pg,lbl] of [['home','Go to Home'],['saves','Go to Saves'],['mods','Go to Mod Library'],['browse','Go to Browse Mods'],['settings','Go to Settings'],['recordings','Go to Recordings'],['fastermp','Go to FasterMP'],['tools','Go to Tools, Health & Benchmarks']]){
+ for(const [pg,lbl] of [['home','Go to Home'],['saves','Go to Saves'],['switches','Go to My mods'],['mods','Go to Advanced mods'],['browse','Go to Browse Mods'],['settings','Go to Settings'],['recordings','Go to Recordings'],['fastermp','Go to FasterMP'],['tools','Go to Tools, Health & Benchmarks']]){
   items.push({label:lbl,meta:'Page',run:()=>{page=pg;render()}});
  }
  items.push({label:'Run System Health Check (Doctor)',meta:'Tools',run:()=>{page='tools';render();const b=document.querySelector('[data-diag-tab="doctor"]');if(b)b.click()}});

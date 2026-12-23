@@ -544,6 +544,8 @@ def health(h, profile_id, quick=False):
             if mod_manager.package_document(f.get('relative','')) and f.get('overriddenBy'): continue
             if f.get('overriddenBy'):
                 issues.append('Overridden by another mod: '+path.name)
+            elif not path.is_file() and _turned_off(path):
+                continue
             elif not path.is_file() or (not quick and not _is_config_file(path) and h.digest(path)!=f.get('hash')):
                 issues.append(('Modified: ' if path.is_file() else 'Missing: ')+f['relative'])
                 if not quick and not path.is_symlink() and not path.is_junction():
@@ -870,9 +872,10 @@ def delete_loadout(h, args):
     h.event(f"Deleted mod loadout '{data.get('name', 'Loadout')}'")
 
 
-def preview_loadout(h, lid, profile_id=''):
+def preview_loadout(h, lid, profile_id='', data=None):
     vanilla = lid == '__vanilla__'
-    data = dict(id=lid,name='Vanilla',profile=profile_id,mods=[]) if vanilla else _read_loadout(h,lid)[1]
+    if data is None:
+        data = dict(id=lid,name='Vanilla',profile=profile_id,mods=[]) if vanilla else _read_loadout(h,lid)[1]
     p = _profile_by_id(h, profile_id or data['profile'])
     pkgs = {m['id']: m for m in mod_manager.listing(h)}
     by_src = _pkg_by_source(pkgs)
@@ -1123,8 +1126,14 @@ def _misplaced(pkg,ins,profile,fw):
     return False
 
 
+def _turned_off(path):
+    """VISE's own off switch: the plugin was moved into a .disabled folder beside it."""
+    return (path.parent/'.disabled'/path.name).is_file()
+
+
 def _needs_repair(ins):
-    return any(not f.get('overriddenBy') and not Path(f['target']).is_file() for f in ins['files'])
+    return any(not f.get('overriddenBy') and not Path(f['target']).is_file()
+               and not _turned_off(Path(f['target'])) for f in ins['files'])
 
 
 def _prepare_fixes(h,args,fixes,want,pkgs):
@@ -1182,9 +1191,11 @@ def install_single(h,args):
             raise ValueError('Verification failed. Check the loader and dependency ZIP folders. Changes reverted.')
 
 
-def apply_loadout(h, args):
+def apply_loadout(h, args, data=None):
+    """data: an unsaved mod list (used by the per-launcher switches) instead of a saved loadout."""
     vanilla = bool(args.get('vanilla'))
-    data = dict(id='', name='Vanilla', mods=[], profile=args.get('profile')) if vanilla else _read_loadout(h,args['loadout'])[1]
+    if data is None:
+        data = dict(id='', name='Vanilla', mods=[], profile=args.get('profile')) if vanilla else _read_loadout(h,args['loadout'])[1]
     p = _profile_by_id(h,args.get('profile') or data['profile'])
     pid = p['id']
     mod_manager.validate_launcher(h,p)
@@ -1196,7 +1207,7 @@ def apply_loadout(h, args):
     info = mod_manager.detect_framework(p)
     target = 'none'
     fixes = []
-    preview = preview_loadout(h,'__vanilla__' if vanilla else data['id'],pid)
+    preview = preview_loadout(h,'__vanilla__' if vanilla else data['id'],pid,data=None if vanilla else data)
     if args.get('revision') and args['revision']!=preview.get('revision'):
         raise ValueError('The launcher or loadout changed. Review the updated switch before applying.')
     if not vanilla:

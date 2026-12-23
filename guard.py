@@ -28,6 +28,7 @@ LABELS = {
     'profile-delete': 'removing a launcher', 'profile-remove': 'removing a launcher', 'profile': 'saving launcher settings',
     'mod-config-save': 'saving a mod config', 'mod-config-reset': 'resetting a mod config',
     'mod-conflict-resolve': 'resolving a mod conflict',
+    'mod-toggle': 'turning a mod on or off', 'mod-trainer': 'setting up a trainer',
 }
 # Actions that start the game (one at a time, and never twice in a row for the same launcher).
 GAME = {'launch', 'save-launch'}
@@ -36,7 +37,7 @@ FILES = GAME | {
     'stop-game', 'restore', 'mod-install', 'mod-remove', 'mod-switch-framework', 'mod-fix-conflict',
     'mod-loadout-apply', 'mod-repair-files', 'mod-install-dep', 'mod-run-installer', 'mod-finish-installer',
     'mod-github-update', 'mod-update', 'launcher-update', 'launcher-rollback', 'profile-delete',
-    'mod-config-save', 'mod-config-reset', 'mod-conflict-resolve',
+    'mod-config-save', 'mod-config-reset', 'mod-conflict-resolve', 'mod-toggle', 'mod-trainer',
 }
 
 def _label(action):
