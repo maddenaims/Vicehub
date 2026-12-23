@@ -124,15 +124,15 @@ class SwitchTests(unittest.TestCase):
         self.tick(a, 'visemenu', True)
         self.assertEqual(menu.read_bytes(), b'MZ menu')
 
-    def test_vise_menu_uses_f7_but_keeps_a_chosen_key(self):
+    def test_vise_menu_uses_f8_but_keeps_a_chosen_key(self):
         a, root, _ = self.launcher('A')
         self.vise()
-        self.assertIn('F7', self.tick(a, 'visemenu', True)['message'])
+        self.assertIn('F8', self.tick(a, 'visemenu', True)['message'])
         settings = root / 'plugins' / 'vise-menu-settings.json'
         settings.write_text('{"ui": {"toggle_vk": 36}, "tuning": {"godmode": true}}')
         self.assertIn('Home', self.tick(a, 'visemenu', True)['message'])
         settings.write_text('{"ui": {"toggle_vk": 45}, "tuning": {"godmode": true}}')
-        self.assertIn('F7', self.tick(a, 'visemenu', True)['message'])
+        self.assertIn('F8', self.tick(a, 'visemenu', True)['message'])
         self.assertIn('godmode', settings.read_text())
 
     def test_kerosene_tick_unpacks_from_vise(self):

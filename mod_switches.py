@@ -384,7 +384,7 @@ def _ensure_bridge(h, p):
 
 
 def _menu_key_off_insert(p):
-    """Many keyboards have no Insert key, so VISE Menu opens with F7. A key the user picked stays."""
+    """Many keyboards have no Insert key, so VISE Menu opens with F8. A key the user picked stays."""
     path = mod_manager.runner_bin_dir(p) / 'plugins' / 'vise-menu-settings.json'
     if path.is_file():
         try:
@@ -395,7 +395,7 @@ def _menu_key_off_insert(p):
             return  # Leave a file we can't read as it is.
     else:
         data = {'version': 1, 'ui': {}}
-    data['ui']['toggle_vk'] = 118  # F7
+    data['ui']['toggle_vk'] = 119  # F8
     _write(path, json.dumps(data, indent=2).encode())
 
 
