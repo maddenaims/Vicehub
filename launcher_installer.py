@@ -15,7 +15,7 @@ CATALOG = [
         'folderName': 'VODKA',
         'exeNames': ('vodka-launcher.exe',),
         'nameTokens': ('vodka',),
-        'primaryRepo': 'https://git.gtahub.st/skuza/vodka',
+        'primaryRepo': discovery.KNOWN_RELEASES['vodka-launcher.exe'],
         'fallbackRepos': (),
         'includePrerelease': True,
         'oneClick': True,

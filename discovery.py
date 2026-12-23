@@ -82,8 +82,8 @@ KNOWN = {
 _GTAHUB_HOST = '.'.join(('git', 'gtahub', 'st'))
 KNOWN_RELEASES = {
     'amerlauncher.exe': 'https://github.com/MorizBrasco/amer',
-    'vodka-launcher.exe': 'https://' + _GTAHUB_HOST + '/skuza/vodka',
-    'vodka.exe': 'https://' + _GTAHUB_HOST + '/skuza/vodka',
+    'vodka-launcher.exe': 'https://' + _GTAHUB_HOST + '/skuza/vodka/releases',
+    'vodka.exe': 'https://' + _GTAHUB_HOST + '/skuza/vodka/releases',
     'larp-launcher.exe': 'https://' + _GTAHUB_HOST + '/larp-more-better/larp-more-better',
     'larp.exe': 'https://' + _GTAHUB_HOST + '/larp-more-better/larp-more-better',
     'larpmorebetter.exe': 'https://' + _GTAHUB_HOST + '/larp-more-better/larp-more-better',
@@ -139,7 +139,8 @@ def complete(profile, create_missing=True):
         if not profile.get(key): profile[key] = found[key]
     profile['settingsFiles'] = list(dict.fromkeys([*(profile.get('settingsFiles') or []), *found['settingsFiles']]))
     if (Path(profile['exe']).name.lower() in ('vodka.exe','vodka-launcher.exe')
-            and 'github.com/skuza-oss/vodka' in str(profile.get('releaseUrl','')).lower()):
+            and ('github.com/skuza-oss/vodka' in str(profile.get('releaseUrl','')).lower()
+                 or str(profile.get('releaseUrl','')).lower().rstrip('/') == KNOWN_RELEASES['vodka.exe'].removesuffix('/releases'))):
         profile['releaseUrl'] = KNOWN_RELEASES['vodka.exe']
         profile.pop('releaseStatus', None)
     if not profile.get('releaseUrl') and not profile.get('releaseUrlCleared'):

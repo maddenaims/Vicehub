@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.5
+
+- VODKA installs and updates now use [GTAHub releases](https://git.gtahub.st/skuza/vodka/releases). Existing profiles using the old default link migrate automatically.
+
 ## 2.7.4
 
 - Install AMER from the Launchers screen for low-VRAM graphics cards (~6 GB). Open AMER and select your game folder on first launch. Find launchers also detects existing AMER installations.
