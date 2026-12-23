@@ -2,6 +2,37 @@
 let appInfo=null,appUpdating=false;
 const appBar=document.createElement('div');appBar.id='appUpdate';document.getElementById('content').before(appBar);
 const appFoot=document.createElement('span');document.querySelector('footer').prepend(appFoot);
+let deferredVersion='';
+const updatePrompt=document.createElement('dialog');
+updatePrompt.setAttribute('aria-labelledby','updatePromptTitle');
+updatePrompt.addEventListener('cancel',event=>event.preventDefault());
+document.body.append(updatePrompt);
+
+function showUpdatePrompt(){
+ const info=appInfo;
+ if(!info?.available||info.blocked||appUpdating||deferredVersion===info.latest)return;
+ updatePrompt.innerHTML=`<h2 id="updatePromptTitle">ViceHub ${esc(info.latest)} is available</h2>
+  <p>You have ${esc(info.version)}. Finish any recording before restarting.</p>
+  <h3>Patch notes</h3>
+  <div tabindex="0" aria-label="Patch notes" style="max-height:35vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere">${info.patchNotes?esc(info.patchNotes.replace(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g,'$1')):'Patch notes are unavailable for this version.'}</div>
+  <div class="actions"><button data-applater>Update later</button>
+  <button class="primary" data-appinstall>Update and restart</button></div>`;
+ if(!updatePrompt.open)updatePrompt.showModal();
+}
+
+function renderAppVersions(){
+ const info=appInfo;
+ if(!info)return '<p>Checking available ViceHub versions…</p>';
+ const choices=(info.versions||[]).filter(v=>v!==info.version);
+ const reason=info.blocked||info.error;
+ return `<section class="card" style="padding:20px;margin-bottom:16px"><h3>ViceHub version</h3>
+  <p>Installed version: ${esc(info.version)}</p>
+  ${reason?`<p class="small">${esc(reason)}</p>`:''}
+  ${choices.length?`<label for="appVersionChoice">Switch to version</label><div class="actions">
+   <select id="appVersionChoice">${choices.map(v=>`<option>${esc(v)}</option>`).join('')}</select>
+   <button data-appswitch ${info.blocked||appUpdating?'disabled':''}>Switch and restart</button></div>`:'<p class="small">No other versions available.</p>'}
+  <button data-appcheck>Check for updates</button></section>`;
+}
 function drawAppUpdate(){const i=appInfo;if(!i)return;
  appFoot.innerHTML=`Vicehub ${esc(i.version)} · <button data-appcheck style="padding:3px 9px;font-size:12px">Check for updates</button>`;
  const r=i.result||{};let html='';
@@ -10,16 +41,21 @@ function drawAppUpdate(){const i=appInfo;if(!i)return;
  else if(r.ok&&r.version===i.version)html=`<div><strong>Vicehub was updated to ${esc(i.version)}</strong><span class="small"><a href="${esc(i.changes)}" target="_blank" rel="noopener noreferrer">See what changed ↗</a></span></div><div class="actions"><button data-appdismiss>Dismiss</button></div>`;
  else if(i.available)html=`<div><strong>Vicehub ${esc(i.latest)} is available</strong><span class="small">${i.blocked?esc(i.blocked):`You have ${esc(i.version)}. Your saves, mods and settings are kept.`} <a href="${esc(i.changes)}" target="_blank" rel="noopener noreferrer">See what changed ↗</a></span></div>${i.blocked?'':'<div class="actions"><button class="primary" data-appinstall>Update and restart</button></div>'}`;
  appBar.innerHTML=html?`<div class="row">${html}</div>`:''}
-async function appCheck(force=false){try{const r=await fetch('/api/app-update'+(force?'?refresh=1':''));const d=await r.json();if(!r.ok)throw Error(d.error);appInfo=d;drawAppUpdate();if(force)toast(d.error||(d.available?`Vicehub ${d.latest} is available.`:'Vicehub is up to date.'))}catch(e){if(force)toast(e.message)}}
-async function appPost(action){const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:'{}'});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
+async function appCheck(force=false){try{const r=await fetch('/api/app-update'+(force?'?refresh=1':''));const d=await r.json();if(!r.ok)throw Error(d.error);appInfo=d;drawAppUpdate();const panel=document.getElementById('appVersionsPanel');if(panel)panel.innerHTML=renderAppVersions();if(force)deferredVersion='';showUpdatePrompt();if(force)toast(d.error||(d.available?`Vicehub ${d.latest} is available.`:'Vicehub is up to date.'))}catch(e){if(force)toast(e.message)}}
+async function appPost(action,args={}){const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify(args)});const d=await r.json();if(!r.ok)throw Error(d.error);return d}
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
  if('appcheck' in b.dataset)appCheck(true);
  if('appdismiss' in b.dataset){try{await appPost('app-update-dismiss');await appCheck()}catch(x){toast(x.message)}}
- if('appinstall' in b.dataset&&!appUpdating&&confirm('Vicehub will close, update and open again. Finish any recording first. Continue?')){appUpdating=true;drawAppUpdate();
-  try{await appPost('app-update-install');
+ if('applater' in b.dataset){deferredVersion=appInfo.latest;updatePrompt.close();return}
+ if(('appinstall' in b.dataset||'appswitch' in b.dataset)&&!appUpdating){
+  const version='appswitch' in b.dataset?document.getElementById('appVersionChoice').value:appInfo.latest;
+  if('appswitch' in b.dataset&&!confirm(`Switch to ViceHub ${version} and restart now?`))return;
+  if(updatePrompt.open)updatePrompt.close();
+  appUpdating=true;drawAppUpdate();
+  try{await appPost('app-update-install',{version});
    // The desktop window closes itself, which also stops the service. In a browser, stop the service directly.
    if(window.chrome?.webview)window.chrome.webview.postMessage({type:'hub-close'});else{await appPost('shutdown');appBar.innerHTML='<div class="row"><div><strong>Vicehub is updating</strong><span class="small">It will open in its own window. You can close this tab.</span></div></div>'}}
-  catch(x){appUpdating=false;drawAppUpdate();toast(x.message)}}
+  catch(x){appUpdating=false;drawAppUpdate();showUpdatePrompt();toast(x.message)}}
 });
 // Keep the invitation local to this installation, even if the desktop port changes.
 let introShown=false;

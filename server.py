@@ -453,7 +453,7 @@ class Handler(BaseHTTPRequestHandler):
                 (DATA/'loadout-intro-seen').touch()
                 return self.respond({'ok':True})
             if action=='app-update-dismiss': app_update.dismiss(sys.modules[__name__]); return self.respond({'ok':True})
-            if action=='app-update-install': return self.respond({'version':app_update.install(sys.modules[__name__])})
+            if action=='app-update-install': return self.respond({'version':app_update.install(sys.modules[__name__],args.get('version'))})
             if action=='stop-game':
                 res=save_manager.stop_game(sys.modules[__name__])
                 with LOCK: return self.respond(dict(view(),stopped=res['stopped']))

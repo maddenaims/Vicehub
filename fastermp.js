@@ -318,7 +318,7 @@
 
     const relSummary = rel.tag
       ? `${rel.tag}${rel.modAsset?.size ? ' · ' + (rel.modAsset.size / 1024 / 1024).toFixed(1) + ' MB' : ''}`
-      : 'Latest GitHub release';
+      : 'FasterMP mod package';
 
     const targetHtml = usable.length === 1
       ? `<div class="fmp-gate-box">
@@ -798,11 +798,11 @@
     let html = `
       <div class="row">
         <div>
-          <strong>Latest FasterMP release · ${esc(relLabel)}</strong>
+          <strong>FasterMP install package · ${esc(relLabel)}</strong>
           <span class="small">${rel.publishedAt ? 'Published ' + esc(rel.publishedAt.slice(0,10)) : ''}${rel.modAsset ? ' · ' + esc(rel.modAsset.name) + ' (' + (rel.modAsset.size/1024/1024).toFixed(1) + ' MB)' : ''}${rel.error ? ' · ' + esc(rel.error) : ''}</span>
         </div>
         <div class="actions">
-          <button id="fmpCheckRelease" ${fmp.loading?'disabled':''}>Check updates ↻</button>
+          <button id="fmpCheckRelease" ${fmp.loading?'disabled':''}>Refresh ↻</button>
           <button data-fmp-open="data">Data folder ↗</button>
           <button data-fmp-open="logs">Logs folder ↗</button>
         </div>
@@ -838,7 +838,7 @@
               <div>
                 <strong>${esc(p.name)} <span class="fmp-pill ${badgeCls}">${esc(p.statusLabel)}${esc(verText)}</span></strong>
                 <span class="small">${esc(p.mods || (p.exe ? 'Mods folder will be created automatically on install' : 'No launcher path configured'))}</span>
-                ${p.pinnedBuild ? `<div class="small" style="color:#ffd073;margin-top:3px">Server-pinned build: ${esc(p.pinnedBuild)} (re-installing puts the latest release back in)</div>` : ''}
+                ${p.pinnedBuild ? `<div class="small" style="color:#ffd073;margin-top:3px">Server-pinned build: ${esc(p.pinnedBuild)} (re-installing puts the packaged release back in)</div>` : ''}
               </div>
               <div class="actions">
                 <button class="primary" data-fmp-install="${esc(p.id)}" ${busyThis || (!p.mods && !p.exe) ? 'disabled' : ''}>${busyThis ? 'Installing…' : (p.installed === 'yes' ? 'Update / Reinstall' : 'Install FasterMP')}</button>

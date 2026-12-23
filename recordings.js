@@ -105,7 +105,7 @@ document.addEventListener('click',async e=>{if(page!=='recordings')return;
  if(d.recquick){recQuickProj=recQuickProj===d.recquick?null:d.recquick;renderRecList();return}
  if(d.recquickclose!==undefined){recQuickProj=null;renderRecList();return}
  if(d.recquickgo){const wrap=b.closest('.tl-quick-proj'),sel=wrap?.querySelector('[data-recquickselect]'),ni=wrap?.querySelector('[data-recquicknew]'),tl=wrap?.querySelector('[data-recquicktl]');const proj=sel?.value==='__new__'?(ni?.value||'').trim():sel?.value;if(!proj){toast('Enter a project folder name.');ni?.focus();return}if(await projPost('proj-add-recording',{project:proj,recId:d.recquickgo,addToTimeline:!!tl?.checked})){recQuickProj=null;renderRecList();toast('Copied recording + FPS data to project "'+proj+'".')}return}
- if(d.reclauncher){recLauncher=d.reclauncher;renderRecList()}
+ if(d.reclauncher!==undefined){recLauncher=d.reclauncher;renderRecList()}
  if(d.recrefresh!==undefined){recData=null;renderRecordings()}
  if(d.recplay){recPlaying=recPlaying===d.recplay?null:d.recplay;renderRecList();if(recPlaying)window.scrollTo({top:0,behavior:'smooth'})}
  if(d.recopen)await recPost('rec-open',{id:d.recopen},false);

@@ -3,7 +3,7 @@
 The new version is downloaded into data/app-update. Its install.ps1 waits for Vicehub to close,
 replaces the app files, and opens Vicehub again. If anything fails it restores the old files.
 """
-import json, os, re, shutil, subprocess, threading, time, uuid, zipfile
+import base64, json, os, re, shutil, subprocess, threading, time, uuid, zipfile
 from pathlib import Path
 
 import clips
@@ -35,12 +35,48 @@ def _read(path):
     return data if isinstance(data, dict) else {}
 
 
+def published_versions():
+    versions = set()
+    page = 1
+    while True:
+        tags = json.loads(mm.fetch(f'https://api.github.com/repos/{REPO}/tags?per_page=100&page={page}'))
+        if not isinstance(tags, list):
+            raise ValueError('Unexpected tag list from GitHub.')
+        for tag in tags:
+            name = tag.get('name', '')
+            value = number(name)
+            # v2.7.0 contains 2.6.3. Only offer canonical installable tags.
+            if value and name == 'v' + '.'.join(map(str, value)) and name != 'v2.7.0':
+                versions.add(value)
+        if len(tags) < 100:
+            break
+        page += 1
+    return ['.'.join(map(str, v)) for v in sorted(versions, reverse=True)]
+
+
 def latest():
-    """Newest version tag, e.g. '1.2.0'. Tags that are not plain versions (betas) are ignored."""
-    tags = json.loads(mm.fetch('https://api.github.com/repos/' + REPO + '/tags?per_page=100'))
-    # The published v2.7.0 tag points to the 2.6.3 archive.
-    versions = [number(t.get('name')) for t in tags if t.get('name') != 'v2.7.0']
-    return '.'.join(map(str, max(v for v in versions if v))) if any(versions) else ''
+    return next(iter(published_versions()), '')
+
+
+def release_notes(version):
+    url = f'https://api.github.com/repos/{REPO}/contents/CHANGELOG.md?ref=v{version}'
+    try:
+        document = json.loads(mm.fetch(url))
+        if not isinstance(document, dict) or document.get('encoding') != 'base64':
+            return ''
+        lines = base64.b64decode(document.get('content', '')).decode('utf-8-sig').splitlines()
+    except (OSError, ValueError):
+        return ''
+    notes = []
+    found = False
+    for line in lines:
+        if line.startswith('## '):
+            if found:
+                break
+            found = line[3:].strip() == version
+        elif found:
+            notes.append(line)
+    return '\n'.join(notes).strip()
 
 
 def blocked():
@@ -54,13 +90,18 @@ def blocked():
 def view(h, force=False):
     saved_file = h.DATA / 'app-update.json'
     saved, error = _read(saved_file), ''
-    if force or time.time() - saved.get('checked', 0) > CHECK_EVERY:
+    if force or 'patchNotes' not in saved or 'versions' not in saved or time.time() - saved.get('checked', 0) > CHECK_EVERY:
         try:
-            saved = dict(checked=time.time(), latest=latest())
+            versions = published_versions()
+            offered = versions[0] if versions else ''
+            notes = saved.get('patchNotes', '') if offered == saved.get('latest') else ''
+            if offered and number(offered) > number(current()) and not notes:
+                notes = release_notes(offered)
+            saved = dict(checked=time.time(), versions=versions, latest=offered, patchNotes=notes)
             saved_file.write_text(json.dumps(saved), encoding='utf-8')
         except (OSError, ValueError) as e: error = 'Could not check for a Vicehub update: ' + str(e)
     newer = number(saved.get('latest'))
-    return dict(version=current(), latest=saved.get('latest', ''), available=bool(newer and newer > number(current())), blocked=blocked(), error=error,
+    return dict(version=current(), patchNotes=saved.get('patchNotes', ''), versions=saved.get('versions', []), latest=saved.get('latest', ''), available=bool(newer and newer > number(current())), blocked=blocked(), error=error,
                 result=_read(h.DATA / 'app-update-result.json'), changes='https://github.com/' + REPO + '/blob/main/CHANGELOG.md')
 
 
@@ -85,7 +126,7 @@ def extract(path, folder, version):
         raise ValueError(f'Expected ViceHub {version}, but the download contains {found}. Nothing was installed. Check for updates again later.')
 
 
-def install(h):
+def install(h, version=None):
     """Download the newest version and start its installer, which waits for this app to close."""
     if blocked(): raise ValueError(blocked())
     if any(j['state'] == 'running' for j in list(clips.JOBS.values())): raise ValueError('A clip is still being saved. Wait for it to finish, then update.')
@@ -93,18 +134,23 @@ def install(h):
     try:
         info = view(h, force=True)
         if info['error']: raise ValueError(info['error'])
-        if not info['available']: raise ValueError('Vicehub is already up to date.')
+        if version is None and not info['available']: raise ValueError('Vicehub is already up to date.')
+        target = info['latest'] if version is None else version
+        if target not in info['versions']:
+            raise ValueError('Choose a published ViceHub version.')
+        if target == info['version']:
+            raise ValueError('That version is already installed.')
         root = h.DATA / 'app-update'; shutil.rmtree(root, ignore_errors=True)
         folder = root / uuid.uuid4().hex; folder.mkdir(parents=True)
-        path = mm.download('https://codeload.github.com/%s/zip/refs/tags/v%s' % (REPO, info['latest']), root, MAX_DOWNLOAD)
-        try: extract(path, folder, info['latest'])
+        path = mm.download('https://codeload.github.com/%s/zip/refs/tags/v%s' % (REPO, target), root, MAX_DOWNLOAD)
+        try: extract(path, folder, target)
         finally: path.unlink(missing_ok=True)
         dismiss(h)
         shell = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
         subprocess.Popen([str(shell), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(folder / 'install.ps1'), '-InstallDir', str(HOME), '-Update', '-WaitFor', str(os.getpid())],
                          cwd=str(root), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=0x08000000)
-        h.event('Updating Vicehub ' + info['version'] + ' to ' + info['latest'])
-        return info['latest']
+        h.event('Updating Vicehub ' + info['version'] + ' to ' + target)
+        return target
     finally: _lock.release()
 
 

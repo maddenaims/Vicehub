@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.7.8
+
+- See patch notes in the update window, then choose Update and restart or Update later.
+- Switch between published ViceHub versions in Settings > Hub & API.
+- Find and edit recordings without launcher or FPS data, including videos saved directly in Videos and Videos/Captures.
+- Install FasterMP p11 from the direct mod download with SHA-256 verification.
+
 ## 2.7.7
 
 - Start AMER directly in Standard GPU mode using its saved game folder or ViceHub's configured folder. Legacy and No-RT modes still open AMER.

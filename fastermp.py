@@ -16,27 +16,16 @@ import zipfile
 from pathlib import Path
 
 DEFAULT_SITE = 'https://fastermp.app'
-GITHUB_OWNER = 'traidy2222'
-GITHUB_REPO = 'FasterMP'
+MOD_PACKAGE_URL = DEFAULT_SITE + '/downloads/sixm-mod-p11.zip'
 USER_AGENT = 'Vicehub-FasterMP/1.0'
 HEX64_RE = re.compile(r'^[0-9a-fA-F]{64}$')
 INVITE_RE = re.compile(r'^sixm-[a-zA-Z0-9]{4}-[a-zA-Z0-9]{4}-[a-zA-Z0-9]{4}$')
-BUILD_RE = re.compile(r'(?:build\s*|p\d+\.)(\d+)', re.I)
 
 _CACHE_LOCK = threading.Lock()
 _SERVERS_CACHE = {'at': 0.0, 'site': '', 'data': None}
 _STATS_CACHE = {'at': 0.0, 'site': '', 'data': None}
-_RELEASE_CACHE = {'at': 0.0, 'data': None}
 _INSTALL_JOBS_LOCK = threading.Lock()
 _INSTALL_JOBS = {}
-
-
-def _github_latest_api():
-    return urllib.parse.urlunparse(('https', 'api.github.com', f'/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest', '', '', ''))
-
-
-def _github_releases_web():
-    return f'https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases/latest'
 
 
 def local_appdata():
@@ -506,64 +495,24 @@ def boot_server(hub, args):
 # Launcher Replacement: Release Check, Install/Update, Strays, Log Diagnostics
 # ---------------------------------------------------------------------------
 
-def _parse_build_num(tag, name=''):
-    for text in (name, tag):
-        m = BUILD_RE.search(str(text or ''))
-        if m:
-            try:
-                return int(m.group(1))
-            except ValueError:
-                pass
-    return 0
-
-
-def latest_release(refresh=False):
-    now = time.time()
-    with _CACHE_LOCK:
-        if not refresh and _RELEASE_CACHE['data'] is not None and (now - _RELEASE_CACHE['at']) < 600:
-            return _RELEASE_CACHE['data']
-    try:
-        rel = _http_json(_github_latest_api(), timeout=12)
-        assets = rel.get('assets') if isinstance(rel.get('assets'), list) else []
-        mod_asset = None
-        launcher_asset = None
-        server_asset = None
-        for a in assets:
-            aname = str(a.get('name') or '')
-            low = aname.lower()
-            if low.startswith('sixm-mod') and low.endswith('.zip'):
-                mod_asset = a
-            elif 'launcher' in low and low.endswith('.zip'):
-                launcher_asset = a
-            elif low.startswith('sixm-server') and low.endswith('.zip'):
-                server_asset = a
-        tag = str(rel.get('tag_name') or '')
-        title = str(rel.get('name') or tag)
-        data = {
-            'tag': tag,
-            'name': title,
-            'build': _parse_build_num(tag, title),
-            'publishedAt': str(rel.get('published_at') or ''),
-            'htmlUrl': str(rel.get('html_url') or _github_releases_web()),
-            'body': str(rel.get('body') or '')[:3000],
-            'modAsset': {
-                'name': mod_asset.get('name'),
-                'url': mod_asset.get('browser_download_url'),
-                'size': mod_asset.get('size', 0),
-                'digest': mod_asset.get('digest', ''),
-            } if mod_asset else None,
-            'launcherAssetUrl': launcher_asset.get('browser_download_url') if launcher_asset else '',
-            'serverAssetUrl': server_asset.get('browser_download_url') if server_asset else '',
-            'error': '',
-        }
-        with _CACHE_LOCK:
-            _RELEASE_CACHE.update({'at': now, 'data': data})
-        return data
-    except Exception as e:
-        with _CACHE_LOCK:
-            if _RELEASE_CACHE['data'] is not None:
-                return dict(_RELEASE_CACHE['data'], error=str(e))
-        return {'tag': '', 'name': '', 'build': 0, 'modAsset': None, 'error': str(e)}
+def latest_release():
+    return {
+        'tag': 'p11',
+        'name': 'FasterMP p11',
+        'build': 0,
+        'publishedAt': '',
+        'htmlUrl': DEFAULT_SITE,
+        'body': '',
+        'modAsset': {
+            'name': 'sixm-mod-p11.zip',
+            'url': MOD_PACKAGE_URL,
+            'size': 17537294,
+            'digest': 'sha256:a69724fac250c3a6831d8137439a1fedaac550fd9a140bc5de4de3a814f8cdc6',
+        },
+        'launcherAssetUrl': '',
+        'serverAssetUrl': '',
+        'error': '',
+    }
 
 
 def _norm_path(p):
@@ -848,11 +797,9 @@ def install_to_profile(hub, profile_id, progress_cb=None):
     report(9, 'Checking FasterMP dependencies…')
     deps = ensure_runtime_dependencies(hub, progress_cb=report)
 
-    report(16, 'Fetching latest FasterMP release…')
-    rel = latest_release(refresh=True)
-    asset = rel.get('modAsset')
-    if not asset or not asset.get('url'):
-        raise ValueError(rel.get('error') or 'Could not find sixm-mod-*.zip in the latest FasterMP GitHub release.')
+    report(16, 'Preparing FasterMP package…')
+    rel = latest_release()
+    asset = rel['modAsset']
 
     expected_size = int(asset.get('size') or 0)
     asset_name = str(asset.get('name') or 'FasterMP release')
@@ -1425,7 +1372,7 @@ def overview(hub, refresh=False):
         'prefs': prefs,
         'profiles': profiles,
         'running': running_game_process() or '',
-        'release': latest_release(refresh=refresh),
+        'release': latest_release(),
         'diagnostics': host_log_diagnostics(hub.state['profiles']),
         'settings': read_client_settings(),
         'notes': list_notes(hub),

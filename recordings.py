@@ -552,6 +552,11 @@ def listing(h, live=None):
     candidates = {}
     for key, r in history.items(): candidates[key] = r['path']
     for key, r in index['records'].items(): candidates[key] = r['path']
+    video_folder = videos()
+    for folder in (video_folder, video_folder / 'Captures'):
+        for video in folder.glob('*'):
+            if video.suffix.lower() in VIDEO_EXT:
+                candidates[norm(video)] = str(video)
     if root.is_dir():
         for base, dirs, names in os.walk(root):
             if norm(base) == norm(root):
@@ -598,7 +603,10 @@ def listing(h, live=None):
         known = index['captureLaunchers'].get(norm(c['path']))
         if known and any(p['id'] == known for p in profiles): return known, 'detected live'
         with h.LOCK: return launcher_for_process(h, c['process'], c['start'])
+    profile_ids = {p['id'] for p in profiles}
     for r in recs:
+        if r['launcher'] not in profile_ids:
+            r['launcher'], r['launcherSource'] = '', ''
         if not r['launcher']:
             for c in r['captures']:
                 owner, how = capture_launcher(c)
@@ -639,7 +647,7 @@ def listing(h, live=None):
             if owner and any(p['id'] == owner for p in profiles): r['launcher'], r['launcherSource'] = owner, 'game detected while recording'
     for c in orphans: c['launcher'] = c.get('launcher') or capture_launcher(c)[0]
     groups = []
-    for p in profiles + [dict(id='', name='Needs a launcher')]:
+    for p in profiles + [dict(id='', name='Unassigned')]:
         items = sorted([r for r in recs if r['launcher'] == p['id']], key=lambda r: r['start'], reverse=True)
         caps = sorted([c for c in orphans if c['launcher'] == p['id']], key=lambda c: c['start'], reverse=True)
         groups.append(dict(id=p['id'], name=p['name'], recordings=items, captures=caps))
