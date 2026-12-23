@@ -383,6 +383,22 @@ def _ensure_bridge(h, p):
     _write(runner / 'ViceHook.dll', source.read_bytes())
 
 
+def _menu_key_off_insert(p):
+    """Many keyboards have no Insert key, so VISE Menu opens with F7. A key the user picked stays."""
+    path = mod_manager.runner_bin_dir(p) / 'plugins' / 'vise-menu-settings.json'
+    if path.is_file():
+        try:
+            data = json.loads(path.read_text(encoding='utf-8-sig'))
+            if data.setdefault('ui', {}).get('toggle_vk', 45) != 45:
+                return
+        except (OSError, ValueError, AttributeError):
+            return  # Leave a file we can't read as it is.
+    else:
+        data = {'version': 1, 'ui': {}}
+    data['ui']['toggle_vk'] = 118  # F7
+    _write(path, json.dumps(data, indent=2).encode())
+
+
 def _trainer_on(h, p, trainer):
     framework = mod_manager.detect_framework(p)['framework']
     path = _trainer_path(p, trainer, framework)
@@ -398,6 +414,8 @@ def _trainer_on(h, p, trainer):
             _write(path, source.read_bytes())
         else:
             _unpack_kerosene(h, p, path.parent)
+    if trainer['id'] == 'visemenu':
+        _menu_key_off_insert(p)
     if trainer['id'] == 'kerosene' and framework == 'vise':
         _ensure_bridge(h, p)
         _kerosene_extras(p, path.parent)
