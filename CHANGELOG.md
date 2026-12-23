@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.7.9
+
+- Generate word-by-word English captions for timeline video clips. The first use downloads about 55 MB of speech recognition files. Audio stays on your PC.
+- Correct words, set group breaks and clear times, and choose single words, building phrases or whole groups.
+- Customize font, size, placement and entrance animations. Captions are included in exported videos.
+- Save your place with Ctrl+S or Save project. Switching projects remembers your playhead, selection, zoom, FPS overlay settings and export name.
+- Keep your chosen theme after updates. The theme picker opens automatically only on first setup.
+
 ## 2.7.8
 
 - See patch notes in the update window, then choose Update and restart or Update later.

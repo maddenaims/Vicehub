@@ -208,7 +208,7 @@ def view(hub):
     data['gallery'] = gallery
     data['appVersion'] = app_ver
     data['isFirstRun'] = is_first_run
-    data['needsThemePrompt'] = bool(app_ver and data.get('welcomeVersion') != app_ver)
+    data['needsThemePrompt'] = bool(app_ver and is_first_run)
     return data
 
 

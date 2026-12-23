@@ -282,6 +282,7 @@ async function loadProjects(silent=false){
     const d=await r.json();
     if(!r.ok)throw Error(d.error);
     projData=d;
+    if(!projSelectedId){try{projSelectedId=localStorage.getItem('vh_last_project')}catch{}}
     if(!projSelectedId||!d.projects.some(p=>p.id===projSelectedId)){
       projSelectedId=d.projects[0]?.id||null;
     }
@@ -305,7 +306,7 @@ async function projPost(action,args={}){
     if(!r.ok)throw Error(d.error);
     projData=d;
     if(d.exportJobs)tlExportJobsTick(d.exportJobs);
-    if(d.createdId&&action==='proj-create')projSelectedId=d.createdId;
+    if(d.createdId&&['proj-create','proj-rename'].includes(action))projSelectedId=d.createdId;
     else if(!projSelectedId||!d.projects.some(p=>p.id===projSelectedId))projSelectedId=d.projects[0]?.id||null;
     if(page==='recordings'){
       updateRecSubnavCount();
@@ -659,13 +660,14 @@ function renderProjectsView(){
     return;
   }
   const proj=activeProject();
+  tlRestoreProject(proj);
   const projectOpts=projData.projects.map(p=>`<option value="${p.id}" ${proj&&p.id===proj.id?'selected':''}>${esc(p.name)} (${p.clips.length} clips)</option>`).join('');
   let html=`<div class="tl-root" id="tlRoot"><div class="tl-bar">
     <strong style="font-size:14px">Project</strong>
     ${projData.projects.length?`<select id="tlProjSelect">${projectOpts}</select>`:'<span class="small">No projects yet</span>'}
     <input id="tlNewProjName" placeholder="New project folder name…">
     <button class="primary" data-tlcreateproj>+ New project</button>
-    ${proj?`<button data-tlopenfolder="${proj.id}">Open folder ↗</button><button data-tlrenameproj="${proj.id}">Rename</button><button data-tldelproj="${proj.id}">Delete</button>`:''}
+    ${proj?`<button data-tlsaveproject title="Save timeline and editor position (Ctrl+S)">Save project</button><button data-tlopenfolder="${proj.id}">Open folder ↗</button><button data-tlrenameproj="${proj.id}">Rename</button><button data-tldelproj="${proj.id}">Delete</button>`:''}
     <div class="tl-glass-ctrl" title="Switch panel surface between Grey Glass and White Glass, and adjust opacity">
       <div class="tl-glass-seg">
         <button class="${tlGlass.mode==='grey'?'active':''}" data-tlglass="grey">Grey Glass</button>
@@ -772,7 +774,7 @@ function renderProjectsView(){
         <div class="tl-video-wrap">
           ${items.length?`<div class="tl-video-stage" id="tlVideoStage">
             <video id="tlVideo" preload="metadata" playsinline></video>
-            <div class="tl-stage-overlays" id="tlStageOverlays"></div>
+            <div id="tlWord" style="position:absolute;pointer-events:none;z-index:6;transform:translate(-50%,-50%);white-space:nowrap;line-height:1;font-weight:700;color:white;paint-order:stroke fill"></div><div class="tl-stage-overlays" id="tlStageOverlays"></div>
             ${tlPreviewFps?`<div class="tl-fps-overlay" id="tlFpsOverlay" title="Drag to move · Drag bottom-right corner to resize">
               <div class="tl-fps-readout">
                 <span class="tl-fps-main"><span class="tl-fps-val" id="tlFpsVal">50.4</span><span class="tl-fps-unit">FPS</span></span>
@@ -940,6 +942,7 @@ function renderProjectsView(){
           <button data-tlremove>✕ Remove</button>
         </span>
       </div>
+      ${tlCaptionPanel(selV)}
       ${tlShowClipFx?`<div class="tl-fx-drawer">
         <div class="tl-fx-slider-row">
           <strong style="font-size:12px;min-width:96px">Clip Volume</strong>
@@ -1056,6 +1059,9 @@ function renderProjectsView(){
   tlWireSplitters(proj);
   tlWireOverlays(proj);
   tlWireMonitor(proj);
+  tlWireWords(proj,selV);
+  if($('#tlScroll'))$('#tlScroll').scrollLeft=tlScrollDraft;
+  if(tlExportDraft&&$('#tlExportName'))$('#tlExportName').value=tlExportDraft;
 }
 
 function tlWireSplitters(proj){
@@ -1345,7 +1351,7 @@ function tlWireMonitor(proj){
   v.volume=Math.min(1,Math.max(0,vTrack.volume??1));
   v.addEventListener('loadedmetadata',()=>tlUpdateFpsOverlay(proj));
   if(stage&&typeof ResizeObserver!=='undefined'){
-    const ro=new ResizeObserver(()=>tlUpdateFpsOverlay(proj));
+    const ro=new ResizeObserver(()=>{tlUpdateFpsOverlay(proj);tlPaintWord(proj)});
     ro.observe(stage);
     window._tlStageRO=ro;
   }
@@ -1454,6 +1460,7 @@ function tlUpdatePlayheadUI(proj){
   const avgEl=$('#tlHudClipAvg');if(avgEl)avgEl.textContent=cl&&cl.fpsAvg!=null?cl.fpsAvg:'—';
   const p1El=$('#tlHudClipP1');if(p1El)p1El.textContent=cl&&cl.fpsP1!=null?cl.fpsP1:'—';
   const baseEl=$('#tlHudClipBase');if(baseEl)baseEl.textContent=cl&&cl.base?cl.base.avg:'—';
+  tlPaintWord(proj);
   tlUpdateStageOverlays(proj);
   tlDrawFpsOverlay(proj,!tlPlay.playing);
 }
@@ -1466,7 +1473,7 @@ async function tlSaveTracks(proj,vItems,aItems,opts={}){
       muted:opts.vMuted!==undefined?opts.vMuted:!!vTr.muted,
       volume:opts.vVolume!==undefined?opts.vVolume:(vTr.volume??1),
       items:(vItems||vTr.items||[]).map(it=>({
-        id:it.id,clipId:it.clipId,in:it.in,out:it.out,
+        id:it.id,clipId:it.clipId,captions:it.captions,in:it.in,out:it.out,
         transition:it.transition||'none',transitionDuration:it.transitionDuration||0,
         volume:it.volume??1,fadeIn:it.fadeIn||0,fadeOut:it.fadeOut||0,
       })),
@@ -1492,7 +1499,9 @@ async function tlSaveTracks(proj,vItems,aItems,opts={}){
       })),
     },
   ]};
-  return await projPost('proj-timeline-save',{project:proj.id,timeline:tl});
+  const pending=projPost('proj-timeline-save',{project:proj.id,timeline:tl});
+  tlPendingWrites.add(pending);
+  try{return await pending}finally{tlPendingWrites.delete(pending)}
 }
 
 async function tlSplitAtPlayhead(proj){
@@ -1519,7 +1528,7 @@ async function tlSplitAtPlayhead(proj){
   const it=vItems[hit.idx];
   const splitLocal=hit.local;
   if(splitLocal<=it.in+0.2||splitLocal>=it.out-0.2){toast('Move the playhead inside a clip (at least 0.2s from its edges) to split.');return}
-  const right={id:Math.random().toString(36).slice(2,12),clipId:it.clipId,in:Math.round(splitLocal*100)/100,out:it.out,transition:'none',transitionDuration:0};
+  const right={id:Math.random().toString(36).slice(2,12),clipId:it.clipId,captions:it.captions,in:Math.round(splitLocal*100)/100,out:it.out,transition:'none',transitionDuration:0};
   it.out=Math.round(splitLocal*100)/100;
   vItems.splice(hit.idx+1,0,right);
   tlSelTrack='v1';tlSelItemId=right.id;
@@ -1529,6 +1538,9 @@ async function tlSplitAtPlayhead(proj){
 // Keyboard shortcut: S to split at playhead
 document.addEventListener('keydown',async e=>{
   if(page!=='recordings'||typeof recSubTab==='undefined'||recSubTab!=='projects')return;
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){
+    e.preventDefault();await tlSaveProject();return;
+  }
   if(e.ctrlKey||e.metaKey||e.altKey)return;
   const tag=(e.target?.tagName||'').toUpperCase();
   if(tag==='INPUT'||tag==='TEXTAREA'||tag==='SELECT')return;
@@ -1546,6 +1558,7 @@ document.addEventListener('click',async e=>{
     if(d.tlexportcancel){await projPost('proj-export-cancel',{job:d.tlexportcancel});return}
     if(d.tlexportdismiss){await projPost('proj-export-dismiss',{job:d.tlexportdismiss});return}
     if(d.tlexportjump){
+      if($('#tlRoot')&&!await tlSaveProject(false))return;
       projSelectedId=d.tlexportjump;
       if(typeof recSubTab!=='undefined')recSubTab='projects';
       if(page!=='recordings'){
@@ -1567,9 +1580,12 @@ document.addEventListener('click',async e=>{
       return;
     }
     const proj=activeProject();
+    if(d.tlsaveproject!==undefined){await tlSaveProject();return}
     if(d.tlcreateproj!==undefined){
       const inp=$('#tlNewProjName'),name=(inp?.value||'').trim();
       if(!name){toast('Enter a project folder name.');inp?.focus();return}
+      if(projData.projects.some(p=>p.name.toLowerCase()===name.toLowerCase())){toast('That project already exists. Select it from the project list.');return}
+      if(proj&&!await tlSaveProject(false))return;
       if(await projPost('proj-create',{name})){if(inp)inp.value='';toast('Created project "'+name+'".')}
       return;
     }
@@ -1577,6 +1593,7 @@ document.addEventListener('click',async e=>{
     if(d.tlrenameproj&&proj){
       const nn=prompt('Rename project folder:',proj.name);
       if(nn&&nn.trim()&&nn.trim()!==proj.name){
+        if(!await tlSaveProject(false))return;
         if(await projPost('proj-rename',{id:proj.id,name:nn.trim()}))toast('Project renamed.');
       }
       return;
@@ -2008,9 +2025,16 @@ window.addEventListener('resize',()=>{
 document.addEventListener('change',e=>{
   if(page!=='recordings')return;
   if(e.target.id==='tlProjSelect'){
-    projSelectedId=e.target.value;
-    tlSelItemId=null;tlSelTrack='v1';tlPlay={playing:false,time:0,itemIdx:0,clipId:null,audioId:null,audioItemId:null};
-    renderProjectsView();
+    const select=e.target,target=select.value;
+    select.disabled=true;
+    tlPlay.playing=false;$('#tlVideo')?.pause();$('#tlAudio')?.pause();
+    tlSaveProject(false).then(ok=>{
+      select.disabled=false;
+      if(!ok){select.value=tlOpenId;return}
+      projSelectedId=target;
+      renderProjectsView();
+    });
+    return;
   }
   if(e.target.id==='tlBurnFps'){
     tlBurnFps=!!e.target.checked;
@@ -2407,7 +2431,7 @@ document.addEventListener('drop',async e=>{
     line.style.left=Math.max(0,Math.min(lr.width,e.clientX-lr.left))+'px';
     const tag=line.querySelector('.tl-hover-scrub-tag');
     if(tag)tag.textContent=recClock(timelineT);
-    if(!tlPlay.playing)scheduleSeek(it.clipId,localT);
+    if(!tlPlay.playing){scheduleSeek(it.clipId,localT);tlPaintWord(proj,null,{item:it,local:localT})}
   });
   document.addEventListener('mouseout',e=>{
     if(!hovering)return;
@@ -2421,3 +2445,317 @@ document.addEventListener('drop',async e=>{
   });
   document.addEventListener('dragstart',()=>endTimelineHover(false));
 })();
+
+// Word timings are relative to the source file, including the trim-in.
+let tlCaptionBusy=false;
+function tlCaptionPanel(item){
+  const cc=item.captions||{font:'Arial Black',size:7,x:50,y:80};
+  const slider=(key,label,min,max)=>`<label>${label} <input style="width:100px;vertical-align:middle" type="range" min="${min}" max="${max}" value="${cc[key]}" data-cc="${key}"><output>${cc[key]}%</output></label>`;
+  return `<div id="tlCaptionPanel" class="tl-inspector-row" style="padding:8px 0;border-top:1px solid #ffffff24">
+    <strong>Word captions</strong>
+    <button id="tlGenerateWords" ${tlCaptionBusy?'disabled':''} title="Recognize English speech locally from this video clip">${tlCaptionBusy?'Transcribing...':item.captions?'Regenerate':'Auto-generate (English)'}</button>
+    <select aria-label="Caption font" data-cc="font">${['Arial','Arial Black','Impact','Segoe UI','Verdana','Georgia','Consolas','Trebuchet MS'].map(f=>`<option ${cc.font===f?'selected':''}>${f}</option>`).join('')}</select>
+    <label>Word entrance <select data-cc="animation">${tlEntranceOptions(cc)}</select></label>
+    <label>Duration <input type="range" min="50" max="500" step="10" data-cc="entranceMs" value="${cc.entranceMs||180}" style="width:100px;vertical-align:middle"><output>${cc.entranceMs||180} ms</output></label>
+    ${slider('size','Size',2,14)}${slider('x','Horizontal',5,95)}${slider('y','Vertical',8,92)}
+    ${item.captions?`<button id="tlEditWords">Edit words &amp; groups</button><button id="tlRemoveWords">Remove captions</button>`:''}
+  </div>`;
+}
+
+function tlPaintWord(proj,sample,hover){
+  const el=$('#tlWord'),stage=$('#tlVideoStage');
+  if(!el||!stage)return;
+  const hit=hover||tlItemAtTime(proj,tlPlay.time);
+  const cc=sample||hit?.item.captions;
+  if(sample)el.textContent='Sample';
+  else if(cc)tlDrawCaption(el,hit.item,hit.local);
+  else el.replaceChildren();
+  if(!el.firstChild)return;
+  const px=stage.clientHeight*cc.size/100;
+  el.style.whiteSpace='normal';el.style.width=Math.max(10,2*Math.min(cc.x,100-cc.x)-4)+'%';el.style.textAlign='center';
+  Object.assign(el.style,{left:cc.x+'%',top:cc.y+'%',fontFamily:cc.font,fontSize:px+'px',webkitTextStroke:px*.11+'px black'});
+}
+
+function tlWireWords(proj,item){
+  const panel=$('#tlCaptionPanel');
+  if(!panel||!item)return;
+  const style=()=>Object.fromEntries([...panel.querySelectorAll('[data-cc]')].map(e=>[e.dataset.cc,e.type==='range'?+e.value:e.value]));
+  const save=(p,it,cc)=>tlSaveTracks(p,tlItems(p).map(v=>v.id===it.id?{...v,captions:cc}:v),null);
+  panel.oninput=e=>{
+    if(!e.target.dataset.cc)return;
+    if(e.target.type==='range')e.target.nextElementSibling.value=e.target.value+(e.target.dataset.cc==='entranceMs'?' ms':'%');
+    tlPaintWord(proj,style());
+  };
+  panel.onchange=async e=>{
+    if(!e.target.dataset.cc)return;
+    if(item.captions)await save(proj,item,{...item.captions,...style()});
+  };
+  panel.onfocusout=e=>{if(!panel.contains(e.relatedTarget))tlPaintWord(proj)};
+  const remove=$('#tlRemoveWords');
+  if(remove)$('#tlEditWords').onclick=()=>tlEditCaptions(item,cc=>save(proj,item,cc));
+  if(remove)remove.onclick=()=>{if(confirm('Remove captions and all word edits from this clip?'))save(proj,item,null)};
+  $('#tlGenerateWords').onclick=async()=>{
+    if(tlCaptionBusy)return;
+    if(item.captions&&!confirm('Regenerate captions and replace your word and group edits?'))return;
+    const initial=style();
+    tlCaptionBusy=true;
+    const btn=$('#tlGenerateWords');
+    if(remove){remove.disabled=true;$('#tlEditWords').disabled=true}
+    btn.disabled=true;btn.textContent='Transcribing...';
+    try{
+      const r=await fetch('/api/proj-caption',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify({project:proj.id,item:item.id})});
+      const data=await r.json();
+      if(!r.ok)throw Error(data.error||'Transcription failed');
+      const p=projData.projects.find(v=>v.id===proj.id);
+      const current=p&&tlItems(p).find(v=>v.id===item.id&&v.clipId===item.clipId&&v.in===item.in&&v.out===item.out);
+      if(!current)throw Error('Clip changed during transcription. Generate again.');
+      const settings=panel.isConnected?style():current.captions||initial;
+      if(await save(p,current,{...settings,words:data.words}))toast(data.words.length+' words captioned. Captions will appear in the export.');
+    }catch(err){toast(err.message)}
+    finally{
+      tlCaptionBusy=false;
+      if(remove&&remove.isConnected){remove.disabled=false;$('#tlEditWords').disabled=false}
+      const button=$('#tlGenerateWords');
+      if(button){
+        button.disabled=false;
+        button.textContent=$('#tlRemoveWords')?'Regenerate':'Auto-generate (English)';
+      }
+    }
+  };
+}
+
+
+// Caption editor keeps a private draft until Save.
+function tlEditCaptions(item,save){
+  const cc=structuredClone(item.captions),words=cc.words;
+  const ids=words.map((_,i)=>i).filter(i=>words[i][0]<item.out&&(cc.ends?.[i]??words[i][1])>item.in);
+  if(!ids.length){toast('No words in this trim. Try regenerating captions.');return}
+  tlPlay.playing=false;
+  $('#tlVideo')?.pause();$('#tlAudio')?.pause();
+  const dlg=document.createElement('dialog');
+  dlg.id='tlWordEditor';
+  dlg.innerHTML=`
+    <style>
+    #tlWordEditor{width:min(720px,92vw);max-height:88vh;box-sizing:border-box;background:#151921;color:#f7f8fb;border:1px solid #ffffff30;border-radius:16px;padding:20px;box-shadow:0 20px 80px #0009;font:14px "Segoe UI",sans-serif}
+    #tlWordEditor::backdrop{background:#050811b8}
+    #tlWordEditor .bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0}
+    #tlWordEditor :is(button,input,select){width:auto;background:#252d3b;color:white;border:1px solid #ffffff25;border-radius:6px;padding:6px;min-width:0}
+    #tlWordEditor button{cursor:pointer}
+    #tlWordEditor button:hover{background:#384660}
+    #tlWordEditor .line{display:grid;grid-template-columns:68px 1fr 95px 102px;align-items:center;gap:8px;padding:5px 8px}
+    #tlWordEditor .cut{border-bottom:2px solid #efa15b;margin-bottom:6px}
+    #tlWordEditor input[type=checkbox]{accent-color:#ffa65c}
+    #tlWordEditor .hint{color:#bdc7da;font-size:12px}
+    #tlWordEditor .current{background:#324056}
+    </style>
+    <div class="bar"><strong style="font-size:18px">Edit captions</strong>
+    <select aria-label="Display mode" id="ccMode"><option value="single">One word at a time</option><option value="build">Build word by word</option><option value="whole">Show whole group</option></select></div>
+    <div class="bar"><label>Word entrance <select id="ccEntrance">${tlEntranceOptions(cc)}</select></label>
+    <label>Duration <input id="ccSpeed" type="range" min="50" max="500" step="10" value="${cc.entranceMs||180}"><output id="ccDuration">${cc.entranceMs||180} ms</output></label></div>
+    <div class="bar"><label>Words per group <input id="ccCount" type="number" min="1" max="20" value="4" style="width:55px"></label><button id="ccAuto">Regroup</button><button id="ccHold">Hold until next group</button></div>
+    <div class="hint">Correct the text below. Check End group to start fresh on the next word. Clear times are seconds from the clip start. Click a time to preview.</div>
+    <div id="ccSample" style="padding:12px;text-align:center;background:#090c12;border-radius:8px;margin-top:12px;min-height:26px;font-size:21px;font-weight:bold;overflow-wrap:anywhere"></div>
+    <div class="bar"><button id="ccPlay">Play preview</button><input id="ccTime" aria-label="Preview time" type="range" min="0" step=".001" style="flex:1"><output id="ccClock"></output></div>
+    <div class="line hint"><span>Start (s)</span><span>Caption text</span><span>End group</span><span>Clear at (s)</span></div>
+    <div id="ccRows" style="max-height:36vh;overflow:auto"></div>
+    <div class="bar" style="justify-content:flex-end"><span id="ccError" role="alert" style="color:#ffb484;flex:1"></span><button id="ccCancel">Cancel</button><button id="ccSave" style="background:#ffa65c;color:#17191e;font-weight:bold">Save captions</button></div>`;
+  document.body.append(dlg);
+  const q=id=>dlg.querySelector('#cc'+id),mode=q('Mode'),time=q('Time'),rows=q('Rows');
+  mode.value=cc.mode||'single';
+  const final=ids.at(-1),limit=i=>Math.min(item.out,words[i+1]?.[0]??item.out);
+  const natural=i=>Math.min(limit(i),words[i][1]);
+  const relative=t=>+(t-item.in).toFixed(3);
+  const ends=cc.ends??={};
+  const singles=cc.singleEnds??={};
+  function regroup(n){
+    ids.forEach((i,j)=>{
+      if((j+1)%n===0||i===final||words[i+1][0]-words[i][1]>.55)ends[i]=natural(i);
+      else delete ends[i];
+    });
+  }
+  if(!Object.keys(ends).length)regroup(4);
+  ends[final]??=natural(final);
+  time.max=relative(item.out);
+  time.value=Math.max(0,tlPlay.time-item.offset);
+  if(+time.value>=+time.max)time.value=0;
+  const draft={...item,captions:cc};
+  let active,frame;
+  function preview(){
+    const t=item.in+(+time.value);
+    q('Clock').textContent=(+time.value).toFixed(2)+' s';
+    tlDrawCaption(q('Sample'),draft,t);
+    q('Sample').style.fontFamily=cc.font;
+  }
+  function stop(){cancelAnimationFrame(frame);q('Play').textContent='Play preview';frame=0}
+  q('Play').onclick=()=>{
+    if(frame){stop();return}
+    if(+time.value>=+time.max)time.value=0;
+    const origin=performance.now()-time.value*1000;
+    q('Play').textContent='Pause';
+    const tick=now=>{
+      time.value=(now-origin)/1000;preview();
+      if(+time.value>=+time.max)stop();else frame=requestAnimationFrame(tick);
+    };
+    frame=requestAnimationFrame(tick);
+  };
+  time.oninput=()=>{stop();preview()};
+  function replayEntrance(){
+    cc.animation=q('Entrance').value;
+    cc.entranceMs=+q('Speed').value;
+    q('Duration').textContent=cc.entranceMs+' ms';
+    const t=item.in+(+time.value);
+    const cue=tlCaptionFrame(draft,t);
+    stop();
+    time.value=relative(cue?.at??words[ids.find(i=>words[i][0]>=t)??ids[0]][0]);
+    q('Play').click();
+  }
+  q('Entrance').onchange=replayEntrance;
+  q('Speed').oninput=()=>{q('Duration').textContent=q('Speed').value+' ms'};
+  q('Speed').onchange=replayEntrance;
+  function draw(){
+    cc.mode=mode.value;
+    const single=cc.mode==='single',times=single?singles:ends;
+    rows.innerHTML=ids.map(i=>`<div class="line" data-index="${i}"><button>${Math.max(0,relative(words[i][0])).toFixed(2)}</button><input aria-label="Word ${i+1}" maxlength="100" required><label><input type="checkbox" ${single||i===final?'disabled':''}> End</label><input aria-label="Clear time ${i+1}" type="number" step="any" required></div>`).join('');
+    for(const row of rows.children){
+      const i=+row.dataset.index,[text,cut,clear]=row.querySelectorAll('input');
+      const seek=()=>{stop();time.value=Math.max(0,relative(words[i][0]));active?.classList.remove('current');active=row;row.classList.add('current');preview()};
+      row.querySelector('button').onclick=seek;
+      text.value=words[i][2];text.onfocus=seek;
+      text.oninput=()=>{words[i][2]=text.value;preview()};
+      function refresh(){
+        cut.checked=ends[i]!=null;
+        row.classList.toggle('cut',!single&&cut.checked);
+        clear.disabled=clear.hidden=!single&&!cut.checked;
+        clear.min=Math.max(.001,relative(words[i][0])+.001).toFixed(3);
+        clear.max=relative(limit(i));
+        clear.value=relative(Math.min(limit(i),times[i]??natural(i)));
+      }
+      cut.onchange=()=>{if(cut.checked)ends[i]=natural(i);else delete ends[i];refresh();seek()};
+      clear.oninput=()=>{if(clear.validity.valid){times[i]=+(item.in+Number(clear.value)).toFixed(3);preview()}};
+      refresh();
+    }
+    preview();
+  }
+  mode.onchange=draw;
+  q('Auto').onclick=()=>{
+    if(!q('Count').reportValidity()||!q('Count').value)return;
+    regroup(+q('Count').value);if(mode.value==='single')mode.value='build';draw();
+  };
+  q('Hold').onclick=()=>{
+    for(const i of ids){if(mode.value==='single')singles[i]=limit(i);else if(ends[i]!=null)ends[i]=limit(i)}
+    draw();
+  };
+  dlg.onkeydown=e=>e.stopPropagation();
+  dlg.onclose=()=>{stop();dlg.remove()};
+  q('Cancel').onclick=()=>dlg.close();
+  q('Save').onclick=async()=>{
+    for(const input of rows.querySelectorAll('input:not(:disabled)')){
+      if(input.type==='text')input.setCustomValidity(!input.value.trim()?'Enter a word or phrase.':'');
+      if(!input.reportValidity())return;
+    }
+    stop();q('Save').disabled=true;
+    if(await save(cc))dlg.close();
+    else{q('Save').disabled=false;q('Error').textContent='Could not save. Please retry.'}
+  };
+  draw();dlg.showModal();
+}
+
+let tlOpenId=null,tlSavingView=false,tlPendingWrites=new Set();
+let tlExportDraft='',tlScrollDraft=0;
+function tlRememberView(){
+  if(!tlOpenId)return;
+  tlScrollDraft=$('#tlScroll')?.scrollLeft??tlScrollDraft;
+  tlExportDraft=$('#tlExportName')?.value??tlExportDraft;
+  return {time:tlPlay.time,zoom:tlZoom,scroll:tlScrollDraft,track:tlSelTrack,item:tlSelItemId,
+    preview:tlPreviewFps,burn:tlBurnFps,pos:tlFpsPos,...tlFpsBox,exportName:tlExportDraft};
+}
+function tlRestoreProject(proj){
+  const id=proj?.id||null;
+  if(id===tlOpenId){tlRememberView();return}
+  $('#tlVideo')?.pause();$('#tlAudio')?.pause();
+  tlOpenId=id;
+  const v=proj?.editor||{};
+  tlPlay={playing:false,time:Math.min(v.time||0,proj?tlTotalDur(proj):0),itemIdx:0,clipId:null,audioId:null,audioItemId:null};
+  tlSelTrack=v.track||'v1';
+  const items=proj?(tlSelTrack==='a1'?tlAudioItems(proj):tlSelTrack==='ov1'?tlOvItems(proj):tlItems(proj)):[];
+  tlSelItemId=items.some(it=>it.id===v.item)?v.item:null;
+  tlZoom=v.zoom||1;tlShowClipFx=false;
+  tlBurnFps=!!v.burn;tlPreviewFps=!!v.preview;tlFpsPos=v.pos||'top-left';
+  tlFpsBox={x:v.x??.017,y:v.y??.026,scale:v.scale||1};
+  tlExportDraft=v.exportName||'';tlScrollDraft=v.scroll||0;
+  try{if(id)localStorage.setItem('vh_last_project',id)}catch{}
+}
+async function tlSaveProject(announce=true){
+  if(tlSavingView)return false;
+  const id=tlOpenId;
+  if(!id)return true;
+  tlSavingView=true;
+  const editor=tlRememberView();
+  try{
+    if((await Promise.all([...tlPendingWrites])).includes(false))throw Error('Timeline save failed. Check your last edit before switching.');
+    const r=await fetch('/api/proj-save-editor',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify({project:id,editor})});
+    const result=await r.json();
+    if(!r.ok)throw Error(result.error||'Project save failed.');
+    const p=projData.projects.find(p=>p.id===id);
+    if(p)p.editor=editor;
+    if(announce)toast('Saved '+(p?.name||'project')+' at '+recClock(editor.time)+'.');
+    return true;
+  }catch(e){toast(e.message);return false}
+  finally{tlSavingView=false}
+}
+
+function tlEntranceOptions(cc){
+  return Object.entries({none:'None',pop:'Pop',fade:'Fade in',zoom:'Zoom out',flash:'Gold to white'})
+    .map(([key,label])=>`<option value="${key}" ${key===(cc.animation||'none')?'selected':''}>${label}</option>`).join('');
+}
+
+// Drive the effect from media time so pausing and seeking preserve its exact phase.
+function tlDrawCaption(el,item,t){
+  const cue=tlCaptionFrame(item,t);
+  if(!cue){if(el.firstChild)el.replaceChildren();return}
+  const {prefix,incoming,at,until}=cue;
+  const {animation,entranceMs=180}=item.captions;
+  const duration=Math.max(1,Math.min(entranceMs,Math.round((until-at)*750)));
+  const progress=Math.min(1,Math.max(0,(t-at)*1000/duration));
+  if(!el.lastElementChild||el.firstChild.textContent!==prefix||el.lastElementChild.textContent!==incoming){
+    const span=document.createElement('span');
+    span.textContent=incoming;
+    el.replaceChildren(document.createTextNode(prefix),span);
+  }
+  const style=el.lastElementChild.style;
+  let scale=1;
+  if(animation==='pop')scale=progress<.6?.65+.47*progress/.6:1.12-.12*(progress-.6)/.4;
+  if(animation==='zoom')scale=1.4-.4*progress;
+  style.fontSize=scale+'em';
+  style.opacity=animation==='fade'?String(progress):'1';
+  style.color=animation==='flash'?`rgb(255,${Math.round(212+43*progress)},${Math.round(50+205*progress)})`:'white';
+}
+
+function tlCaptionFrame(item,t){
+  const {words,ends={},mode='single',singleEnds={}}=item.captions;
+  if(t<item.in||t>=item.out)return null;
+  let lo=0,hi=words.length;
+  while(lo<hi){
+    const mid=(lo+hi)>>1;
+    if(words[mid][0]<=t)lo=mid+1;else hi=mid;
+  }
+  const i=lo-1;
+  if(i<0)return null;
+  const last=j=>ends[j]!=null||!words[j+1]||words[j+1][0]>=item.out;
+  let first=i,end=i;
+  if(mode!=='single'){
+    while(first>0&&!last(first-1)&&words[first-1][1]>item.in)first--;
+    if(mode==='whole')while(!last(end))end++;
+  }
+  const limit=Math.min(item.out,words[end+1]?.[0]??item.out);
+  const clear=mode==='single'?singleEnds[end]??words[end][1]:last(end)?ends[end]??words[end][1]:limit;
+  const until=Math.min(limit,clear);
+  if(t>=until)return null;
+  const at=Math.max(item.in,words[mode==='whole'?first:i][0]);
+  const phrase=words.slice(first,end+1).map(w=>w[2]);
+  if(mode==='build'&&phrase.length>1){
+    const incoming=phrase.pop();
+    return {prefix:phrase.join(' ')+' ',incoming,at,until};
+  }
+  return {prefix:'',incoming:phrase.join(' '),at,until};
+}

@@ -14,7 +14,7 @@ from pathlib import Path
 import recordings as R
 
 ACTIONS = {
-    'proj-create', 'proj-rename', 'proj-delete', 'proj-open-folder',
+    'proj-create', 'proj-save-editor', 'proj-rename', 'proj-delete', 'proj-open-folder',
     'proj-add-recording', 'proj-remove-clip', 'proj-add-audio', 'proj-remove-audio',
     'proj-add-media', 'proj-remove-media', 'proj-save-image',
     'proj-timeline-save', 'proj-export', 'proj-export-cancel', 'proj-export-dismiss',
@@ -706,6 +706,7 @@ def hydrate_project(h, folder):
                 'transition': trans,
                 'transitionDuration': td,
                 'volume': cvol,
+                'captions': _captions(it.get('captions')),
                 'fadeIn': fi,
                 'fadeOut': fo,
                 'fpsSeries': series,
@@ -794,6 +795,7 @@ def hydrate_project(h, folder):
         'path': str(folder),
         'created': data.get('created', 0),
         'updated': data.get('updated', 0),
+        'editor': data.get('editor', {}),
         'clips': clips_out,
         'audioClips': audio_out,
         'mediaClips': media_out,
@@ -1232,6 +1234,9 @@ def _export_worker(h, job, exe, folder, items_with_clips, dest, total_dur, opts=
                 exe, '-hide_banner', '-nostdin', '-y', '-progress', 'pipe:1', '-nostats',
                 '-ss', f"{it['in']:.3f}", '-i', str(src),
             ]
+            subtitle = scratch / f'words_{idx}.ass'
+            if _cc_ass(it, subtitle, target_w, target_h):
+                vf += f",ass='{_ffmpeg_filter_path(subtitle)}'"
             if not has_a:
                 cmd += ['-f', 'lavfi', '-i', 'anullsrc=channel_layout=stereo:sample_rate=48000']
             af_parts = []
@@ -1401,6 +1406,30 @@ def _export_worker(h, job, exe, folder, items_with_clips, dest, total_dur, opts=
 
 # ---------------------------------------------------------------- actions
 def action(h, name, args):
+    if name == 'proj-save-editor':
+        # Merge into the latest manifest so saving the view never replaces newer edits.
+        with PROJ_LOCK:
+            folder = project_dir_for(h, args.get('project'))
+            if not isinstance(R.load_json(folder / 'project.json', None), dict):
+                raise ValueError('Cannot read project.json. The project was not overwritten.')
+            data = load_manifest(folder)
+            view = args['editor']
+            def number(key, default, low, high):
+                return max(low, min(high, float(view.get(key, default))))
+            data['editor'] = {
+                'time': number('time',0,0,1e7), 'zoom': number('zoom',1,1,5),
+                'scroll': number('scroll',0,0,1e7),
+                'track': view.get('track') if view.get('track') in ('v1','a1','ov1') else 'v1',
+                'item': str(view.get('item') or '')[:32],
+                'preview': bool(view.get('preview')), 'burn': bool(view.get('burn')),
+                'pos': view.get('pos') if view.get('pos') in (*OVERLAY_POSITIONS,'custom') else 'top-left',
+                'x': number('x',.017,0,1), 'y': number('y',.026,0,1),
+                'scale': number('scale',1,.5,2.5),
+                'exportName': str(view.get('exportName') or '')[:160],
+            }
+            save_manifest(folder, data)
+        return
+
     if name == 'proj-create':
         folder = ensure_project(h, args.get('name'))
         with h.LOCK:
@@ -1423,7 +1452,7 @@ def action(h, name, args):
                 with h.LOCK:
                     h.event('Renamed project to ' + new_name)
                     h.persist()
-        return
+        return R.rid(target)
 
     if name == 'proj-delete':
         import clips
@@ -1724,6 +1753,7 @@ def action(h, name, args):
                             'transition': trans,
                             'transitionDuration': td if trans != 'none' else 0.0,
                             'volume': max(0.0, min(2.0, round(float(it.get('volume') if it.get('volume') is not None else 1.0), 2))),
+                            'captions': _captions(it.get('captions')),
                             'fadeIn': max(0.0, min(10.0, round(float(it.get('fadeIn') or 0.0), 2))),
                             'fadeOut': max(0.0, min(10.0, round(float(it.get('fadeOut') or 0.0), 2))),
                         })
@@ -1767,3 +1797,205 @@ def action(h, name, args):
         return
 
     raise ValueError('Unknown project action.')
+import ctypes as C
+import hashlib
+import urllib.request
+import zipfile
+
+_CC_LOCK = threading.Lock()
+_CC_ROOT = Path(__file__).resolve().parent / 'data' / 'cc'
+_CC_MODEL = 'vosk-model-small-en-us-0.15'
+
+
+def _cc_install():
+    _CC_ROOT.mkdir(parents=True, exist_ok=True)
+    for check, url, digest in [
+        ('vosk/libvosk.dll', 'https://files.pythonhosted.org/packages/c0/4c/deb0861f7da9696f8a255f1731bb73e9412cca29c4b3888a3fcb2a930a59/vosk-0.3.45-py3-none-win_amd64.whl', '6994ddc68556c7e5730c3b6f6bad13320e3519b13ce3ed2aa25a86724e7c10ac'),
+        (_CC_MODEL+'/am/final.mdl', 'https://alphacephei.com/vosk/models/'+_CC_MODEL+'.zip', '30f26242c4eb449f948e42cb302dd7a686cb29a3423a8367f99ff41780942498')
+    ]:
+        if (_CC_ROOT/check).exists():
+            continue
+        import tempfile
+        with tempfile.TemporaryDirectory(dir=_CC_ROOT) as tmp:
+            archive = Path(tmp)/'download.zip'
+            with urllib.request.urlopen(url, timeout=90) as src, archive.open('wb') as dst:
+                shutil.copyfileobj(src, dst)
+            if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+                raise ValueError('Caption download failed verification. Please retry.')
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(tmp)
+            (Path(tmp)/check.split('/')[0]).rename(_CC_ROOT/check.split('/')[0])
+
+
+def _cc_words(exe, path, start, end):
+    import clips
+    _cc_install()
+    lib = C.CDLL(str(_CC_ROOT/'vosk/libvosk.dll'))
+    ptr, string = C.c_void_p, C.c_char_p
+    def bind(name, result, *args):
+        f = getattr(lib, 'vosk_'+name)
+        f.restype, f.argtypes = result, args
+        return f
+    bind('set_log_level', None, C.c_int)(-1)
+    model = bind('model_new', ptr, string)(str(_CC_ROOT/_CC_MODEL).encode())
+    if not model:
+        raise ValueError('English speech model could not load.')
+    rec = None
+    words = []
+    def collect(raw):
+        for w in json.loads(raw).get('result', []):
+            a, b = round(start+w['start'],3), min(end,round(start+w['end'],3))
+            if b > a:
+                words.append([a,b,w['word']])
+    try:
+        rec = bind('recognizer_new', ptr, ptr, C.c_float)(model,16000)
+        if not rec:
+            raise ValueError('Cannot initialize speech recognition.')
+        bind('recognizer_set_words',None,ptr,C.c_int)(rec,1)
+        accept = bind('recognizer_accept_waveform',C.c_int,ptr,string,C.c_int)
+        result = bind('recognizer_result',string,ptr)
+        cmd = [exe,'-nostdin','-v','error','-ss',str(start),'-i',str(path),'-t',str(end-start),
+               '-map','0:a:0','-ac','1','-ar','16000','-f','s16le','pipe:1']
+        with subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,**clips.run_flags()) as proc:
+            while chunk := proc.stdout.read(8000):
+                status = accept(rec,chunk,len(chunk))
+                if status < 0:
+                    raise ValueError('Speech recognition failed.')
+                if status:
+                    collect(result(rec))
+            if proc.wait():
+                raise ValueError('Could not read the audio. Choose a clip with speech.')
+        collect(bind('recognizer_final_result',string,ptr)(rec))
+    finally:
+        if rec:
+            bind('recognizer_free',None,ptr)(rec)
+        bind('model_free',None,ptr)(model)
+    if not words:
+        raise ValueError('No English speech detected in the selected range.')
+    return words
+
+
+def caption_clip(h,args):
+    import clips
+    folder = project_dir_for(h,args.get('project'))
+    proj = hydrate_project(h,folder)
+    item = next((i for t in proj['timeline']['tracks'] if t['type']=='video'
+                 for i in t['items'] if i['id']==args.get('item')),None)
+    if not item:
+        raise ValueError('Select a video clip first.')
+    clip = next(c for c in proj['clips'] if c['id']==item['clipId'])
+    path = (folder/clip['file']).resolve()
+    if path.parent != folder.resolve():
+        raise ValueError('Invalid project clip.')
+    with _CC_LOCK:
+        return {'words':_cc_words(clips.ffmpeg(h),path,item['in'],item['out'])}
+
+
+def _captions(raw):
+    if not raw:
+        return None
+    fonts = ('Arial','Arial Black','Impact','Segoe UI','Verdana','Georgia','Consolas','Trebuchet MS')
+    words = []
+    for a,b,w in raw.get('words',[]):
+        a,b = float(a),float(b)
+        w = re.sub(r'[\\{}\x00-\x1f]', '', str(w))[:100].strip()
+        if w and 0 <= a < b < 1e7 and (not words or a>=words[-1][0]):
+            words.append([a,b,w])
+    options = {}
+    if raw.get('animation') in ('none','fade','pop','zoom','flash'):
+        options['animation'] = raw['animation']
+        options['entranceMs'] = max(50,min(500,int(raw.get('entranceMs',180))))
+    if raw.get('mode') in ('single','build','whole'):
+        options['mode'] = raw['mode']
+        for field in ('ends','singleEnds'):
+            ends = raw.get(field) or {}
+            options[field] = {}
+            for i,(a,b,_) in enumerate(words):
+                key = str(i)
+                if key in ends:
+                    limit = words[i+1][0] if i+1<len(words) else 1e7
+                    options[field][key] = min(limit,max(a+.001,float(ends[key])))
+    return dict(**options,words=words,font=raw['font'] if raw.get('font') in fonts else fonts[0],
+                size=max(2,min(14,int(raw.get('size',7)))),
+                x=max(5,min(95,int(raw.get('x',50)))),y=max(8,min(92,int(raw.get('y',80)))))
+
+
+def _cc_entrance(cc, seconds):
+    """ASS overrides affect only the incoming text in this dialogue event."""
+    effect = cc.get('animation')
+    ms = max(1,min(cc.get('entranceMs',180),round(seconds*750)))
+    if effect == 'fade':
+        return rf'{{\alpha&HFF&\t(0,{ms},\alpha&H00&)}}'
+    if effect == 'flash':
+        return rf'{{\1c&H32D4FF&\t(0,{ms},\1c&HFFFFFF&)}}'
+    if effect == 'zoom':
+        return rf'{{\fscx140\fscy140\t(0,{ms},\fscx100\fscy100)}}'
+    if effect == 'pop':
+        peak = round(ms*.6)
+        return rf'{{\fscx65\fscy65\t(0,{peak},\fscx112\fscy112)\t({peak},{ms},\fscx100\fscy100)}}'
+    return ''
+
+
+def _cc_cues(cc, start, stop, animate=False):
+    def entrance(a,b):
+        return _cc_entrance(cc,b-a) if animate else ''
+
+    words = cc['words']
+    ends = cc.get('ends', {})
+    mode = cc.get('mode','single')
+    if mode == 'single':
+        ends = cc.get('singleEnds', {})
+    group = []
+    for i,(a,b,text) in enumerate(words):
+        if a >= stop:
+            break
+        limit = min(stop,words[i+1][0]) if i+1<len(words) else stop
+        clear = min(limit,ends.get(str(i),b))
+        last = str(i) in ends or limit >= stop
+        if mode == 'single':
+            if clear > max(start,a):
+                yield max(start,a),clear,entrance(max(start,a),clear)+text
+            continue
+        if (clear if last else b) > start:
+            group.append((max(start,a),text))
+        if last and group:
+            if mode == 'whole':
+                yield group[0][0],clear,entrance(group[0][0],clear)+' '.join(w for _,w in group)
+            else:
+                phrase = []
+                for j,(at,w) in enumerate(group):
+                    phrase.append(w)
+                    until = group[j+1][0] if j+1<len(group) else clear
+                    if until>at:
+                        yield at,until,' '.join([*phrase[:-1],entrance(at,until)+w])
+            group = []
+
+
+def _cc_ass(item,path,width,height):
+    cc = item.get('captions')
+    if not cc:
+        return False
+    size = height*cc['size']/100
+    x,y = width*cc['x']/100,height*cc['y']/100
+    rows = []
+    margin = round(width*min(.45,abs(.5-cc['x']/100)+.02))
+    for a,b,w in _cc_cues(cc,item['in'],item['out'],animate=True):
+        a,b = max(a,item['in']),min(b,item['out'])
+        if b>a:
+            start,end = _ass_time(round(a-item['in'],2)),_ass_time(round(b-item['in'],2))
+            rows.append(f'Dialogue: 0,{start},{end},Word,,0,0,0,,{{\\pos({x:.1f},{y:.1f})}}{w}')
+    if not rows:
+        return False
+    path.write_text(f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+ScaledBorderAndShadow: yes
+WrapStyle: 1
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Word,{cc['font']},{size*1.15:.2f},&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,{size*.055:.2f},0,5,{margin},{margin},0,1
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+""" + '\n'.join(rows)+'\n',encoding='utf-8')
+    return True

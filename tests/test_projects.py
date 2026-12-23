@@ -176,9 +176,22 @@ class ProjectTimelineTests(unittest.TestCase):
             {'id': 'it1', 'clipId': action['id'], 'in': 0.0, 'out': 3.5},
             {'id': 'it2', 'clipId': intro['id'], 'in': 0.5, 'out': 2.5},
         ]}]}
+        captions = dict(font='Impact', size=9, x=35, y=75,
+                        words=[[0,0.3,'before'],[0.4,1.2,'hello'],[2.0,2.7,'world']])
+        new_tl['tracks'][0]['items'][1]['captions'] = captions
         projects.action(hub, 'proj-timeline-save', dict(project=proj['id'], timeline=new_tl))
         proj2 = projects.listing(hub)['projects'][0]
         self.assertAlmostEqual(proj2['timeline']['duration'], 5.5, delta=0.3)
+
+        trimmed = proj2['timeline']['tracks'][0]['items'][1]
+        self.assertEqual(trimmed['captions'], captions)
+        sub = Path(self.rec.path_for(hub, intro['id'])).with_suffix('.ass')
+        self.assertTrue(projects._cc_ass(trimmed, sub, 640, 360))
+        text = sub.read_text(encoding='utf-8')
+        self.assertNotIn('before', text)
+        self.assertIn('0:00:00.00,0:00:00.70', text)
+        self.assertIn('0:00:01.50,0:00:02.00', text)
+        self.assertIn('pos(224.0,270.0)', text)
 
         # Export multi-clip timeline and verify merged video + merged .fps.json
         projects.action(hub, 'proj-export', dict(project=proj['id'], name='final cut'))
@@ -190,6 +203,25 @@ class ProjectTimelineTests(unittest.TestCase):
         self.assertAlmostEqual(clips.duration(FFMPEG, Path(exp['path'])), 5.5, delta=0.35)
         self.assertIsNotNone(exp['fpsAvg'])
         self.assertGreater(exp['fpsAvg'], 85.0)
+
+
+        # Save two distinct editor sessions, then read both back from disk.
+        projects.action(hub, 'proj-save-editor', dict(project=proj['id'], editor=dict(
+            time=4.25, zoom=3, track='v1', item='it2', scroll=150, burn=True, exportName='My cut')))
+        second = projects.action(hub, 'proj-create', dict(name='Second project'))
+        projects.action(hub, 'proj-save-editor', dict(project=second, editor=dict(time=0, zoom=1)))
+        reopened = {p['id']:p for p in projects.listing(hub)['projects']}
+        view = reopened[proj['id']]['editor']
+        self.assertEqual((view['time'],view['zoom'],view['item'],view['scroll']), (4.25,3,'it2',150))
+        self.assertEqual(view['exportName'],'My cut')
+        self.assertTrue(view['burn'])
+        self.assertEqual(reopened[proj['id']]['timeline']['tracks'][0]['items'][1]['captions'],captions)
+        self.assertEqual(reopened[second]['editor']['zoom'],1)
+        self.assertFalse(reopened[second]['editor']['burn'])
+        self.assertFalse(reopened[second]['timeline']['tracks'][0]['items'])
+
+
+        projects.project_dir_for(hub, second).rename(self.root / 'other-project')
 
         # 5. Timeline v2: add A1 audio clip, apply crossfade transition, and export with burned-in FPS overlay
         wav = self.root / 'music.wav'
@@ -350,6 +382,28 @@ class ProjectTimelineTests(unittest.TestCase):
         proj_unpinned = next(p for p in projects.listing(hub)['projects'] if p['id'] == proj['id'])
         ov_map2 = {x['id']: x for x in next(t for t in proj_unpinned['timeline']['tracks'] if t['type'] == 'overlay')['items']}
         self.assertIsNone(ov_map2['ov_pinned']['pinClipId'])
+
+
+class CaptionGroups(unittest.TestCase):
+    def test_word_entrance(self):
+        for effect in ('fade','pop','zoom','flash','none'):
+            cc = projects._captions(dict(mode='build',animation=effect,entranceMs=220,
+                                         words=[[0,.3,'one'],[.4,.8,'two']]))
+            self.assertEqual(cc['entranceMs'],220)
+            cues = list(projects._cc_cues(cc,0,1,animate=True))
+            self.assertEqual(cues[1][2], 'one '+projects._cc_entrance(cc,.4)+'two')
+            self.assertEqual(r'\t(' in cues[1][2], effect!='none')
+        self.assertNotIn('invalid',str(projects._captions(dict(animation='invalid'))))
+
+    def test_group_modes(self):
+        cc = projects._captions(dict(mode='build', words=[[1,1.3,'GTA'],[1.4,1.7,'six'],[2,2.4,'today']],
+                                     ends={'1':1.9,'2':2.8},singleEnds={'0':1.35}))
+        self.assertEqual(list(projects._cc_cues(cc,1,3)),[(1,1.4,'GTA'),(1.4,1.9,'GTA six'),(2,2.8,'today')])
+        self.assertEqual(list(projects._cc_cues(cc,1.4,2.1)),[(1.4,1.9,'six'),(2,2.1,'today')])
+        cc['mode']='whole'
+        self.assertEqual(list(projects._cc_cues(cc,1,3)),[(1,1.9,'GTA six'),(2,2.8,'today')])
+        cc['mode']='single'
+        self.assertEqual(list(projects._cc_cues(cc,1,3)),[(1,1.35,'GTA'),(1.4,1.7,'six'),(2,2.4,'today')])
 
 
 if __name__ == '__main__':

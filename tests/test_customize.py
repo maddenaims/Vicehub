@@ -24,6 +24,20 @@ class T(unittest.TestCase):
 
     def tearDown(self): self.tmp.cleanup()
 
+    def test_theme_prompt_only_on_first_setup(self):
+        self.h.HOME = Path(self.tmp.name)
+        version = self.h.HOME / 'VERSION'
+        version.write_text('2.7.8')
+        self.assertTrue(customize.view(self.h)['needsThemePrompt'])
+        customize.save(self.h, dict(theme='ocean',artPreset='jason-lucia-beach',welcomeVersion='2.7.8'))
+        version.write_text('2.7.9')
+        after = customize.view(self.h)
+        self.assertFalse(after['needsThemePrompt'])
+        self.assertEqual(after['theme'],'ocean')
+        self.assertEqual(after['artPreset'],'jason-lucia-beach')
+        customize.save(self.h, dict(theme='glass',welcomeVersion=''))
+        self.assertFalse(customize.view(self.h)['needsThemePrompt'])
+
     def test_defaults_and_clean(self):
         v = customize.view(self.h)
         self.assertEqual(v['theme'], 'glass'); self.assertEqual(v['clarity'], 100)

@@ -436,9 +436,11 @@ class Handler(BaseHTTPRequestHandler):
                 if length<=0 or length>64*1024*1024: raise ValueError('Choose a ZIP smaller than 64 MB.')
                 with LOCK:
                     import_zip(self.rfile.read(length)); return self.respond(view())
-            max_json=24*1024*1024 if self.path in ('/api/proj-save-image','/api/image-inpaint','/api/image-gen-inpaint') else 1024*1024
+            max_json=24*1024*1024 if self.path in ('/api/proj-timeline-save','/api/proj-save-image','/api/image-inpaint','/api/image-gen-inpaint') else 1024*1024
             if length>max_json: raise ValueError('Request too large.')
             args=json.loads(self.rfile.read(length)); action=self.path.removeprefix('/api/')
+            if action=='proj-caption':
+                return self.respond(projects.caption_clip(sys.modules[__name__],args))
             if action=='image-inpaint':
                 return self.respond(image_inpaint.inpaint(args.get('image',''),args.get('mask',''),args.get('mode','auto'),args.get('radius',5)))
             if action=='image-gen-inpaint':
@@ -465,6 +467,7 @@ class Handler(BaseHTTPRequestHandler):
             if action.startswith('proj-'):
                 hub=sys.modules[__name__]
                 created_id=projects.action(hub,action,args)
+                if action=='proj-save-editor': return self.respond({'ok':True})
                 res=projects.listing(hub)
                 if created_id: res['createdId']=created_id
                 return self.respond(res)
