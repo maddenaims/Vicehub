@@ -101,6 +101,16 @@ def enter_safe_mode(h, profile_id):
                     if fp.is_file() and fp.suffix.lower() in _SAFE_MODE_EXTS:
                         add_file(fp)
 
+    # 3. Code the hub installed anywhere else (for example mods\homestead.dll, which the launcher loads itself)
+    for pkg in mod_manager.listing(h):
+        for ins in pkg.get('installations', []):
+            if ins.get('profile') != p['id']:
+                continue
+            for item in ins.get('files', []):
+                fp = Path(item['target'])
+                if fp.suffix.lower() in _SAFE_MODE_EXTS | {'.dll'} and not fp.name.lower().startswith(('sdl', 'msvcp', 'vcruntime')):
+                    add_file(fp)
+
     files_dir = stage / 'files'
     files_dir.mkdir(parents=True, exist_ok=True)
     moved = []
