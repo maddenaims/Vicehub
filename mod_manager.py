@@ -107,7 +107,7 @@ _VICEHOOK_LOADER_FILES=('vicehook.dll','vicehook.ini','vicelua.asi','viceluau.as
 _VISE_LOADER_ROOT_FILES=('vise_core.dll','vise.ini','xinput1_4.dll','vicehook.ini')
 _VISE_BUILTIN_PLUGIN_PREFIX='vise-'
 _FRAMEWORK_STASH_DIRNAME='.vicehub-stash'
-_RUNNER_BIN_EXES=('larp.exe','larp-znver5.exe','larp64.exe')
+_RUNNER_BIN_EXES=('AmerAsli.exe','larp.exe','larp-znver5.exe','larp64.exe')
 _MAX_BIN_SCAN=8*1024*1024
 
 KNOWN_DEPENDENCIES={

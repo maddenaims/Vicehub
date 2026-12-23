@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.7.7
+
+- Start AMER directly in Standard GPU mode using its saved game folder or ViceHub's configured folder. Legacy and No-RT modes still open AMER.
+- Recognize AmerAsli.exe and report disabled mods, mismatched mod folders and missing VISE startup files in Check Mods.
+
 ## 2.7.6
 
 - Retry VODKA archive downloads with Windows curl over IPv4 when Windows reports error 10049.

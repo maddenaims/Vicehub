@@ -1000,12 +1000,68 @@ def _vodka_command(p, exe):
     return argv, engine.parent, env, log
 
 
-def direct_command(p):
+def amer_settings(root):
+    config = root / 'launcher-config.ini'
+    if not config.is_file():
+        return {}
+    lines = config.read_text(encoding='utf-8-sig').splitlines()
+    return {k.strip().lower(): v.strip() for line in lines
+            if '=' in line and not line.lstrip().startswith((';', '#'))
+            for k, v in [line.split('=', 1)]}
+
+
+def _amer_command(root, fallback):
+    cfg = amer_settings(root)
+    # Legacy and No-RT need AMER's own graphics setup before startup.
+    if cfg.get('gpu_mode', 'standard').lower() != 'standard':
+        return None
+    folder = root / 'bin'
+    engine = next((folder / n for n in ('AmerAsli.exe', 'larp.exe') if (folder / n).is_file()), None)
+    if not engine:
+        return None
+    marker = root / 'game-dir.txt'
+    paths = marker.read_text(encoding='utf-8-sig').splitlines() if marker.is_file() else []
+    for value in [*paths, fallback]:
+        game = Path(str(value or '').strip().strip('"'))
+        title = game / 'game_scarlett_master.exe'
+        if game.is_absolute() and title.is_file():
+            break
+    else:
+        return None
+    console = cfg.get('console', 'series-x').lower()
+    argv = [str(engine), 'run', str(title), '--console',
+            console if console in ('series-x', 'series-s') else 'series-x', '--execute']
+    if cfg.get('stream_budget', '').isdigit():
+        argv.extend(['--stream-budget', cfg['stream_budget']])
+    if cfg.get('skip_intro', '').lower() in ('1', 'true', 'yes', 'on'):
+        argv.extend(['--', '-skipToIIS'])
+    env = dict(LARP_GAME_DIR=str(game), LARP_DATA_DIR=str(root / 'data'),
+               LARP_CACHE_DIR=str(root / 'cache'), LARP_SDL_PATH=str(folder))
+    for name, key in [('dlss','DLSS_PATH'), ('fsr','FSR_PATH'), ('streamline','STREAMLINE_DIR'),
+                      ('xess','XESS_PATH'), ('shader-replace','SHADER_REPLACE'),
+                      ('shader-replace-hybrid','SHADER_REPLACE')]:
+        if (folder / name).is_dir():
+            env['LARP_' + key] = str(folder / name)
+    for key in ('disabled_mods', 'resolution', 'display_mode', 'upscaler', 'dlss_preset', 'prompts'):
+        value = cfg.get(key, '')
+        if value and value.lower() != 'auto':
+            env['LARP_' + ('MODS_DISABLED' if key == 'disabled_mods' else key.upper())] = value
+    if cfg.get('fps_cap', '').isdigit():
+        env['LARP_FRAME_RATE'] = cfg['fps_cap']
+    return argv, root, env, root / 'logs' / 'hub-play.log'
+
+
+def direct_command(p, game_dir=''):
     """(argv, cwd, extra env, log file or None) that starts the game without the launcher window, or None."""
     exe = Path(p.get('exe') or '')
     if not exe.is_file():
         return None
     name = exe.name.lower()
+    if name == 'amerlauncher.exe':
+        try:
+            return _amer_command(exe.parent, game_dir)
+        except (OSError, ValueError):
+            return None
     if name == 'larp-launcher.exe' and (exe.parent / 'bin' / 'launch.ps1').is_file():
         # LarpMoreBetter 0.6.x: the launcher's Play runs bin\launch.ps1 with the saved options.
         return (['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(exe.parent / 'bin' / 'launch.ps1')], exe.parent, {}, None)
@@ -1031,11 +1087,20 @@ def direct_play(h, p, extra_env=None):
     """Start the game for launcher `p` directly. False when this launcher has no direct start
     (the caller then opens the launcher). If the game process fails within a few seconds,
     the launcher is opened instead."""
+    amer = Path(p['exe']).name.lower() == 'amerlauncher.exe'
     cmd = direct_command(p)
+    if amer and not cmd:
+        import launcher_installer
+        cmd = direct_command(p, launcher_installer.get_game_dir(h))
     if not cmd:
         return False
     argv, cwd, extra, log = cmd
-    env = dict(os.environ, **extra)
+    env = dict(os.environ)
+    if amer:
+        env = {k: v for k, v in env.items() if not k.upper().startswith('LARP_')}
+        for name in ('mods', 'cache', 'data'):
+            (cwd / name).mkdir(exist_ok=True)
+    env.update(extra)
     if extra_env:
         env.update(extra_env)
     out = subprocess.DEVNULL
@@ -1072,7 +1137,7 @@ def direct_play(h, p, extra_env=None):
 
 
 GAME_WINDOW_EXES = {
-    'vodka.exe', 'larp.exe', 'americas.exe', 'gta6.exe',
+    'vodka.exe', 'larp.exe', 'amerasli.exe', 'larp-legacy.exe', 'americas.exe', 'gta6.exe',
     'game_scarlett_master.exe', 'larpmorebetter.exe', 'larpcity.exe',
     'victorysuspect.exe', 'victory-suspect.exe',
 }

@@ -794,6 +794,10 @@ def _run_install_job(hub, job, entry, install_dir_str, game_dir_str):
             _configure_vodka(exe_path, game_dir)
         elif entry['id'] == 'lmb':
             _configure_lmb(exe_path, game_dir)
+        elif entry['id'] == 'amer' and game_dir:
+            marker = exe_path.parent / 'game-dir.txt'
+            if not marker.exists():
+                marker.write_text(str(Path(game_dir).resolve()), encoding='utf-8')
 
         with hub.LOCK:
             # Avoid duplicate profile if user added it while download was running
@@ -825,8 +829,8 @@ def _run_install_job(hub, job, entry, install_dir_str, game_dir_str):
             profileId=profile_id,
             exe=str(exe_path),
             installDir=str(install_dir),
-            gameDirConfigured=bool(game_dir) and entry['id'] != 'amer',
-            detail="AMER installed. Open AMER and select your game folder." if entry["id"] == "amer" else f"{entry['name']} {tag} is ready to play!" if game_dir else f"{entry['name']} {tag} installed. Set your GTA VI game folder to instant-boot.",
+            gameDirConfigured=bool(game_dir),
+            detail=f"{entry['name']} {tag} is ready to play!" if game_dir else f"{entry['name']} {tag} installed. Set your GTA VI game folder to instant-boot.",
         )
     except Exception as e:
         _update_job(job, status='error', phase='error', error=str(e), detail=str(e))

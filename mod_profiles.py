@@ -510,6 +510,27 @@ def health(h, profile_id, quick=False):
     rows = []
     repairs = []
     owned = set()
+    if Path(p.get('exe') or '').name.lower() == 'amerlauncher.exe':
+        import save_manager
+        root = Path(p['exe']).parent
+        mods = root / 'mods'
+        issues = []
+        try:
+            disabled = save_manager.amer_settings(root).get('disabled_mods', '')
+            if disabled:
+                issues.append('Disabled in AMER: ' + disabled + '. Enable wanted files in AMER Mods.')
+        except (OSError, ValueError):
+            issues.append('Cannot read AMER launcher-config.ini')
+        if p.get('mods') and Path(p['mods']).resolve() != mods.resolve():
+            issues.append('Set the AMER mods folder to ' + str(mods) + ' and reapply the loadout.')
+        if info['hasVise']:
+            for file in ('vise_core.dll', 'xinput1_4.dll'):
+                if not (root / 'bin' / file).is_file():
+                    issues.append('Missing bin/' + file + ' beside the AMER runner')
+        if (mods / 'Kerosene.asi').is_file() and not (mods / 'ViceHook.dll').is_file():
+            issues.append('Kerosene in mods needs mods/ViceHook.dll. With VISE use bin/plugins instead.')
+        if issues:
+            rows.append(dict(name='AMER startup', issues=issues))
     for pkg,ins in _installed_zip_mods_for_profile(h,profile_id):
         comp = pkg['compatibility']
         if comp.get('isLoader') and comp['loaderFramework'] in info['stashedFrameworks']:
