@@ -659,24 +659,8 @@ if(page==='launchers'){
   const baseLabel='READY';
   const meta=p.lastLaunch?('Last played '+esc(p.lastLaunch)):'Ready for your first session';
   const shortCode=esc((p.name||'LN').replace(/[^a-zA-Z0-9 ]/g,' ').trim().split(/\s+/).slice(0,2).map(w=>w[0]).join('').toUpperCase()||'LN');
-  const allLoadouts=state.modLoadouts||[];
-  const installedCount=(state.packages||[]).filter(m=>m.kind!=='installer'&&(m.installations||[]).some(ins=>ins.profile===p.id)).length;
-  const curFw=(state.frameworks||{})[p.id]?.framework||'none';
-  const lastLoKey='vh_home_loadout_'+p.id;
-  let lastLoId='';try{lastLoId=localStorage.getItem(lastLoKey)||''}catch{}
-  const matchedLast=lastLoId&&lastLoId!=='__vanilla__'?allLoadouts.find(l=>l.id===lastLoId):null;
-  const activeLoadout=matchedLast?.matchingProfiles?.includes(p.id)?matchedLast:allLoadouts.find(l=>l.matchingProfiles?.includes(p.id)&&l.count);
-  const isVanillaActive=!activeLoadout&&curFw==='none'&&!state.packages.some(m=>!m.compatibility?.isLoader&&m.installations?.some(i=>i.profile===p.id));
-  const loCurVal=activeLoadout?activeLoadout.id:(isVanillaActive?'__vanilla__':'__custom__');
-  const fmtLoOpt=l=>`<option value="${esc(l.id)}" ${l.id===loCurVal?'selected':''}>${esc(l.name)}</option>`;
-  const loOpts=(loCurVal==='__custom__'?`<option value="__custom__" selected disabled>Custom</option>`:'')
-   +`<option value="__vanilla__" ${loCurVal==='__vanilla__'?'selected':''}>Vanilla</option>`
-   +allLoadouts.map(l=>fmtLoOpt(l)).join('')
-   +`<option value="__manage__">+ Create / edit loadouts…</option>`;
-  const loStatusCls=activeLoadout||isVanillaActive?' is-ready':'';
-  const loStatusTxt=activeLoadout?'Loadout matched':(isVanillaActive?'No managed mods enabled':'Custom setup');
-  const loadoutRow=`<div class="home-loadout-row"><span class="home-loadout-lbl">Loadout</span><select class="home-loadout-select" data-home-loadout="${p.id}" data-prev-val="${esc(loCurVal)}" aria-label="Mod loadout for ${esc(p.name)}" ${isRun?'disabled':''}>${loOpts}</select></div><div class="home-loadout-status${loStatusCls}" data-loadout-status="${p.id}">${loStatusTxt} <button type="button" data-verify-mods="${p.id}">Check mods</button></div>`;
-  return `<article class="card home-launcher-card" draggable="true" data-profile-id="${p.id}"><span class="home-card-badge home-play-badge${isRun?' is-running':''}" data-base-label="${baseLabel}">${isRun?'● RUNNING':baseLabel}</span><button type="button" class="home-card-trash" data-delete-launcher="${p.id}" data-tip="Delete launcher and its data" title="Delete launcher and its data" aria-label="Delete launcher and its data">${TRASH_SVG}</button><div class="art a${i%4}"><span class="catalog-art-code">${shortCode}</span></div><div class="body"><div class="lc-info"><div class="lc-title-row"><h2>${esc(p.name)}</h2>${lastPill}</div><div class="lc-pills">${verPill}${fwPill}${savePill}${ptPill}</div><div class="lc-meta">${meta}</div>${loadoutRow}</div><div class="actions">${fixBtn}${safeBtn}<button class="home-play-btn ${isRun?'danger is-running':'primary'}" data-home-play="1" data-action="${isRun?'stop-game':'launch'}" data-direct="1" data-id="${p.id}" title="${isRun?'Stop game':'Start the game directly'}">${isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>')}</button></div></div></article>`;
+  const checkRow=`<div class="home-loadout-status"><button type="button" data-verify-mods="${p.id}">Check mods</button></div>`;
+  return `<article class="card home-launcher-card" draggable="true" data-profile-id="${p.id}"><span class="home-card-badge home-play-badge${isRun?' is-running':''}" data-base-label="${baseLabel}">${isRun?'● RUNNING':baseLabel}</span><button type="button" class="home-card-trash" data-delete-launcher="${p.id}" data-tip="Delete launcher and its data" title="Delete launcher and its data" aria-label="Delete launcher and its data">${TRASH_SVG}</button><div class="art a${i%4}"><span class="catalog-art-code">${shortCode}</span></div><div class="body"><div class="lc-info"><div class="lc-title-row"><h2>${esc(p.name)}</h2>${lastPill}</div><div class="lc-pills">${verPill}${fwPill}${savePill}${ptPill}</div><div class="lc-meta">${meta}</div>${checkRow}</div><div class="actions">${fixBtn}${safeBtn}<button class="home-play-btn ${isRun?'danger is-running':'primary'}" data-home-play="1" data-action="${isRun?'stop-game':'launch'}" data-direct="1" data-id="${p.id}" title="${isRun?'Stop game':'Start the game directly'}">${isRun?(STOP_SVG+'<span>Stop game</span>'):(PLAY_SVG+'<span>Play</span>')}</button></div></div></article>`;
  }).join('');
  const hasOneClickCatalog=catalog.some(c=>c.oneClick);
  const gameDirBanner=(!state.gameDir&&hasOneClickCatalog)?`<div class="home-gamedir-banner"><span>GTA VI folder not detected yet — pick it once so one-click installs can boot immediately.</span><button type="button" id="pickGameDirBtn">Choose game folder…</button></div>`:'';
@@ -705,25 +689,7 @@ if(page==='launchers'){
    const pid=btn.dataset.verifyMods;
    let last='';
    try{last=localStorage.getItem('vh_home_loadout_'+pid)}catch{}
-   const selected=btn.closest('article')?.querySelector('.home-loadout-select')?.value;
-   verifyMods(pid,selected&&!selected.startsWith('__')?selected:last);
-  };
- });
- document.querySelectorAll('.home-loadout-select').forEach(ls=>{
-  ls.addEventListener('mousedown',e=>e.stopPropagation());
-  ls.addEventListener('click',e=>e.stopPropagation());
-  ls.onchange=async()=>{
-   const pid=ls.dataset.homeLoadout,val=ls.value,prev=ls.dataset.prevVal||'__vanilla__';
-   const prof=(state.profiles||[]).find(x=>x.id===pid);
-   if(val==='__manage__'){
-    ls.value=prev;
-    if(typeof libraryLauncher!=='undefined')libraryLauncher=pid;
-    if(typeof libraryView!=='undefined')libraryView='loadouts';
-    page='mods';render();return;
-   }
-   ls.disabled=true;
-   try{if(!await reviewLoadout(val,pid))ls.value=prev}
-   finally{ls.disabled=false}
+   verifyMods(pid,last);
   };
  });
 }

@@ -41,10 +41,9 @@ function renderSwitches(){
   return `<td class="sw-cell"><button type="button" class="sw-switch" role="switch" aria-checked="${c.on}" data-mod="${esc(m.id)}" data-profile="${esc(l.id)}" aria-label="${esc(m.name)} on ${esc(l.name)}" ${off(l)?'disabled':''}></button>${c.note?`<small>${esc(c.note)}</small>`:''}</td>`}).join('')}</tr>`).join('');
  $('#content').innerHTML=(running?'<div class="notice">The game is open. Close it to change mods.</div>':'')+
   `<div class="sw-bar"><h2>Trainers</h2></div><div class="sw-wrap"><table class="sw-table">${switchHead('Tick to use',d.launchers)}<tbody>${trainers}</tbody></table></div>`+
-  `<div class="sw-bar"><h2>Mods</h2><div><button type="button" id="swSets">Saved sets</button> <button type="button" data-page="browse">Get more mods</button> <button type="button" class="primary" id="swAdd">+ Add a mod file</button></div></div>`+
+  `<div class="sw-bar"><h2>Mods</h2><div><button type="button" data-page="browse">Get more mods</button> <button type="button" class="primary" id="swAdd">+ Add a mod file</button></div></div>`+
   (d.mods.length?`<div class="sw-wrap"><table class="sw-table">${switchHead('On or off',d.launchers)}<tbody>${mods}</tbody></table></div>`:'<div class="empty">No mods yet. Press “Add a mod file” and pick the ZIP you downloaded.</div>');
  $('#swAdd').onclick=()=>pickZIP('',async()=>{render();toast('Added. Now flip its switch on.')});
- $('#swSets').onclick=()=>{libraryView='loadouts';page='mods';render()};
  document.querySelectorAll('.sw-switch').forEach(b=>b.onclick=()=>flipSwitch('mod-toggle',{profile:b.dataset.profile,mod:b.dataset.mod,on:b.getAttribute('aria-checked')!=='true'}));
  document.querySelectorAll('.sw-tick').forEach(b=>b.onchange=()=>flipSwitch('mod-trainer',{profile:b.dataset.profile,trainer:b.dataset.trainer,on:b.checked}));
 }

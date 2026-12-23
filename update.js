@@ -61,31 +61,4 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
    if(window.chrome?.webview)window.chrome.webview.postMessage({type:'hub-close'});else{await appPost('shutdown');appBar.innerHTML='<div class="row"><div><strong>Vicehub is updating</strong><span class="small">It will open in its own window. You can close this tab.</span></div></div>'}}
   catch(x){appUpdating=false;drawAppUpdate();showUpdatePrompt();toast(x.message)}}
 });
-// Keep the invitation local to this installation, even if the desktop port changes.
-let introShown=false;
-window.offerLoadoutIntro=function(){
- if(introShown||!state?.loadoutIntroPending||page!=='launchers'||busy||state.runningGame?.running||document.querySelector('dialog[open]'))return;
- const dialog=document.createElement('dialog');
- dialog.setAttribute('aria-labelledby','loadoutIntroTitle');
- dialog.style.cssText='width:min(460px,90vw);padding:24px';
- dialog.innerHTML=`<form method="dialog">
-  <h2 id="loadoutIntroTitle" style="margin:0">Create a mod loadout</h2>
-  <p>Pick any mods from your library and save them together as a named list. You can also add mods from Browse Mods.</p>
-  <p>Choose a launcher when you apply the list. ViceHub checks dependencies automatically, shows you what’s missing, and asks before installing fixes. You’ll see any conflicts that need your attention.</p>
-  <div class="actions" style="justify-content:flex-end;margin-top:20px">
-   <button value="skip">Maybe later</button>
-   <button value="create" class="primary">Create loadout</button>
-  </div></form>`;
- dialog.addEventListener('close',()=>{
-  dialog.remove();
-  appPost('loadout-intro-seen').catch(()=>toast('Could not save your preference. This tip may appear again.'));
-  if(dialog.returnValue==='create'){
-   page='mods';libraryView='loadouts';render();openLoadoutBuilder();
-  }
- },{once:true});
- document.body.append(dialog);
- dialog.showModal();
- introShown=true;
-};
-if(typeof state!=='undefined'&&state)window.offerLoadoutIntro();
 appCheck();setInterval(appCheck,6*3600e3);
