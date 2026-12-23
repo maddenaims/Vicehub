@@ -412,8 +412,8 @@ def _fetch_install_release(entry):
 
 def _download_with_progress(url, dest_path, job, base_downloaded, total_bytes, part_label=''):
     req = urllib.request.Request(url, headers={'User-Agent': launcher_updates.USER_AGENT})
-    with urllib.request.urlopen(req, timeout=45) as r:
-        hdr_len = int(r.headers.get('Content-Length') or 0)
+    with launcher_updates.open_archive(req, timeout=45) as r:
+        hdr_len = int(getattr(r, 'headers', {}).get('Content-Length') or 0)
         if total_bytes <= 0 and hdr_len > 0:
             total_bytes = base_downloaded + hdr_len
         done_part = 0

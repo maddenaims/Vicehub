@@ -1,4 +1,5 @@
 """Check GitHub and Gitea/Forgejo releases for configured launchers and extract updated ZIPs over the launcher folder."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -122,7 +123,7 @@ def _http_json(url, timeout=15):
         if e.code == 404:
             raise ValueError('Repository or releases not found (404). Check the release URL.')
         if e.code in (403, 429):
-            raise ValueError('Rate limited by the release host. Add an optional GitHub token in Settings → Hub & API or try again shortly.')
+            raise ValueError('Rate limited by the release host. Add an optional GitHub token in Settings â†’ Hub & API or try again shortly.')
         raise ValueError(f'Release host returned HTTP {e.code}.')
     except OSError as e:
         raise ValueError(f'Could not reach release host: {getattr(e, "reason", e)}')
@@ -534,6 +535,34 @@ def _sha256_file(path):
     return h.hexdigest()
 
 
+@contextmanager
+def open_archive(req, timeout):
+    try:
+        response = urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.URLError as exc:
+        if (getattr(exc.reason, 'winerror', None) != 10049 or
+                not req.full_url.startswith('https://git.gtahub.st/skuza/vodka/releases/download/')):
+            raise
+        # Use Windows curl for this public archive only. Keep HTTPS verification enabled.
+        curl = Path(os.environ['SystemRoot']) / 'System32' / 'curl.exe'
+        with tempfile.TemporaryDirectory() as folder:
+            archive = Path(folder) / 'vodka.zip'
+            try:
+                subprocess.run([str(curl), '-q', '--ipv4', '--fail', '--location',
+                                '--proto', '=https', '--max-time', '180', '--silent',
+                                '--max-filesize', str(MAX_ZIP_BYTES), '--user-agent', USER_AGENT,
+                                '--output', str(archive), req.full_url],
+                               check=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            except (OSError, subprocess.CalledProcessError) as retry:
+                raise ValueError('VODKA download failed (WinError 10049). IPv4 retry failed. '
+                                 'Try downloading vodka-win64.zip from git.gtahub.st in your browser.') from retry
+            with archive.open('rb') as stream:
+                yield stream
+        return
+    with response as stream:
+        yield stream
+
+
 def _download_asset_to_zip(asset, dest_zip):
     """Download a single ZIP or concatenate split .zip.001..00N parts into dest_zip."""
     parts = list(asset.get('parts') or []) if asset.get('isSplit') else [asset]
@@ -544,7 +573,7 @@ def _download_asset_to_zip(asset, dest_zip):
         for part in parts:
             req = urllib.request.Request(part['url'], headers={'User-Agent': USER_AGENT})
             h = hashlib.sha256()
-            with urllib.request.urlopen(req, timeout=120) as resp:
+            with open_archive(req, timeout=120) as resp:
                 while True:
                     chunk = resp.read(1024 * 256)
                     if not chunk:

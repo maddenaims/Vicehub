@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.7.6
+
+- Retry VODKA archive downloads with Windows curl over IPv4 when Windows reports error 10049.
+
 ## 2.7.5
 
 - VODKA installs and updates now use [GTAHub releases](https://git.gtahub.st/skuza/vodka/releases). Existing profiles using the old default link migrate automatically.
