@@ -110,7 +110,13 @@ def view(h):
                     need = FRAMEWORKS.get(check.get('requiredFramework'))
                     note = 'Needs ' + need if need else 'Can’t be turned on'
             cells[p['id']] = dict(on=on, note=note)
-        mods.append(dict(id=pkg['id'], name=pkg['name'], cells=cells))
+        installer = mod_manager.own_installer(pkg.get('files') or [])
+        if installer:  # A switch can only take back files an earlier version copied in.
+            for cell in cells.values():
+                cell['note'] = 'Copied only, not installed' if cell['on'] else ''
+                cell['locked'] = not cell['on']
+        mods.append(dict(id=pkg['id'], name=pkg['name'], cells=cells, installer=Path(installer).name,
+                         uninstaller=Path(mod_manager.own_uninstaller(pkg.get('files') or [])).name))
     mods.sort(key=lambda m: m['name'].casefold())
     return dict(launchers=launchers, mods=mods, trainers=trainers)
 
@@ -180,6 +186,7 @@ def _switch_loader(h, p, framework, extra=()):
         _trainer_on(h, p, t)
     for pkg in extra:
         mod_profiles._restore_stashed_configs(h, pid, pkg['id'])
+        _restore_edits(h, pid, pkg['id'])
     return names
 
 
@@ -197,8 +204,57 @@ def _turn_off(h, p, pkg):
     if not ins:
         return
     _remembered(h, pid)[pkg['id']] = dict(mode=ins.get('mode', 'mods'), prefix=ins.get('prefix', ''))
+    _keep_edits(h, pid, root, fresh, ins)
     mod_profiles._stash_edited_files_before_remove(h, pid, root, fresh, ins)
     mod_manager.remove(h, dict(mod=pkg['id'], profile=pid))
+
+
+def _edits_dir(h, pid, mod):
+    return h.DATA / 'edited-mod-files' / pid / mod
+
+
+def _keep_edits(h, pid, root, pkg, ins):
+    """Save mod files the user edited (other than settings, handled separately) so the mod can still turn off."""
+    folder, kept = _edits_dir(h, pid, pkg['id']), {}
+    for rec in ins['files']:
+        path = Path(rec['target'])
+        if rec.get('overriddenBy') or mod_profiles._is_config_file(path) or not path.is_file() or path.is_symlink():
+            continue
+        current = h.digest(path)
+        if current == rec.get('hash'):
+            continue
+        saved = folder / mod_manager.safe_name(rec['relative'])
+        mod_manager.remember(saved)
+        saved.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, saved)
+        kept[rec['relative']] = rec.get('hash')
+        rec['hash'] = current
+    if not kept:
+        return
+    mod_manager.remember(folder / 'edits.json')
+    (folder / 'edits.json').write_text(json.dumps(kept), encoding='utf-8')
+    mod_manager.save(root, pkg)
+
+
+def _restore_edits(h, pid, mod):
+    """Put edited files back, but only over the same version of the file they were made from."""
+    folder = _edits_dir(h, pid, mod)
+    try:
+        kept = json.loads((folder / 'edits.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    root, data = mod_manager.package(h, mod)
+    ins = _installation(data, pid)
+    if not ins:
+        return
+    for rec in ins['files']:
+        saved = folder / mod_manager.safe_name(rec['relative'])
+        target = Path(rec['target'])
+        if rec['relative'] in kept and rec.get('hash') == kept[rec['relative']] and saved.is_file() and target.is_file():
+            mod_manager.remember(target)
+            h.backup_copy(saved, target)
+            rec['hash'] = h.digest(target)
+    mod_manager.save(root, data)
 
 
 def _needed_by(h, pid, pkg):
@@ -237,6 +293,8 @@ def set_mod(h, args):
         with mod_manager.reversible_switch(h):
             _turn_off(h, p, pkg)
         return dict(message=name + ' is off on ' + launcher + '.')
+    if mod_manager.own_installer(pkg.get('files') or []):
+        raise ValueError(name + mod_manager.OWN_INSTALLER_MESSAGE)
     if _installation(pkg, pid):
         return dict(message=name + ' is already on.')
     check = mod_manager.check_compatibility(pkg, p)
@@ -275,6 +333,7 @@ def set_mod(h, args):
         mod_profiles.install_single(h, dict(profile=pid, mod=pkg['id'], mode=entry['mode'],
                                             prefix=entry['prefix'], installFixes=True))
         mod_profiles._restore_stashed_configs(h, pid, pkg['id'])
+        _restore_edits(h, pid, pkg['id'])
     added = [m['name'] for m in mod_manager.listing(h)
              if _installation(m, pid) and m['id'] not in before and m['id'] != pkg['id']]
     message = name + ' is on for ' + launcher + '.'
@@ -472,7 +531,35 @@ def enforce(h, pid):
                 _set_off(path)
 
 
+# ------------------------------------------------------------------ mods with their own installer
+
+def own_installer(h, args):
+    """Run a mod's own installer, or with args.uninstall its uninstaller, after asking."""
+    pkg = mod_manager.package(h, args.get('mod'))[1]
+    uninstall = bool(args.get('uninstall'))
+    word = 'uninstaller' if uninstall else 'installer'
+    find = mod_manager.own_uninstaller if uninstall else mod_manager.own_installer
+    script = find(pkg.get('files') or [])
+    if not script:
+        raise ValueError(pkg['name'] + ' has no ' + word + ' of its own.')
+    if hasattr(h, 'save_manager') and h.save_manager.running_game().get('running'):
+        raise ValueError('Close the game first, then try again.')
+    if not args.get('confirm'):
+        return dict(choice=dict(
+            title=pkg['name'] + ' has its own ' + word,
+            text='It opens ' + Path(script).name + ' from the mod’s author in a new window. Follow what it asks. '
+                 'It can change game files, and ViceHub can’t undo or check what it does.',
+            turnsOff=[], button='Run its ' + word))
+    name = mod_manager.run_own_installer(h, pkg['id'], uninstall)
+    message = 'Opened the ' + word + ' for ' + name + '. Finish in its window.'
+    if not uninstall:
+        message += ' Its files and backups stay in ' + str(mod_manager.installer_folder(h, pkg['id'])) + '.'
+    return dict(message=message)
+
+
 def action(h, name, args):
+    if name == 'mod-own-installer':
+        return own_installer(h, args)
     if name == 'mod-toggle':
         return set_mod(h, args)
     if name == 'mod-trainer':

@@ -3,10 +3,10 @@
 ## 2.10.0
 
 - NEW: One-tap mod installs and downloads work much better.
+- Updating repairs mods that an older version installed wrongly.
 - NEW: Record only game sound, and see sound levels while you record.
 - NEW: Tick several clips and delete them all at once.
-- Recording now spots darner, CoroQ and LarpCity.
-- Fix for mods not showing on AMER with ray tracing off.
+- Fixes: AMER mods with ray tracing off; spots darner, CoroQ and LarpCity.
 
 More details: https://github.com/maddenaims/Vicehub/releases/tag/v2.10.0
 

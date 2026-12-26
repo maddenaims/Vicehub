@@ -63,11 +63,12 @@ function renderRecList(){
    const series=c?.series||r.base?.series||null;
    const fpsMini=c?`<div class="rec-card-fps"><span><b>${c.avg}</b> avg · <b>${c.p1}</b> 1%${c.base?` · Base ${c.base.avg}`:''}</span>${series?recSpark(series):''}</div>`:(r.base?`<div class="rec-card-fps"><span>Base <b>${r.base.avg}</b> FPS</span>${series?recSpark(series):''}</div>`:'');
    const isPlay=recPlaying===r.id;
-   return `<div class="rec-card ${isPlay?'playing':''}">
+   return `<div class="rec-card ${isPlay?'playing':''}" ${r.live?'':`data-card="${r.id}"`}>
      <div class="rec-thumb" ${r.live?'':`data-recplay="${r.id}" data-strip="/strip/${r.id}" data-dur="${Math.max(0,r.stop-r.start).toFixed(2)}"`} title="${r.live?'Recording in progress':'Move mouse across thumbnail to scrub · Click to play ' + esc(r.name)}">
        <span class="rec-thumb-ph">🎬</span>
        ${r.live?'':`<img loading="lazy" src="/thumb/${r.id}" alt="" onerror="this.style.display='none'"><div class="strip-preview"></div><div class="strip-cursor"></div><div class="strip-time"></div><div class="strip-bar"><span></span></div>`}
        ${fpsPill}
+       ${r.live?'':`<button type="button" class="rec-pick" data-recsel="${r.id}" aria-pressed="false" aria-label="Select ${esc(r.name)}" title="Select (Shift+click selects a range)">✓</button>`}
        <div class="rec-thumb-tags">${r.clip?'<span class="rec-thumb-tag">Clip</span>':''}${r.trims?'<span class="rec-thumb-tag">Trimmed</span>':''}${!r.inLibrary&&!r.live?'<span class="rec-thumb-tag">External</span>':''}</div>
        <span class="rec-thumb-dur">${recDur(r.stop-r.start)}</span>
        ${r.live?'':`<div class="rec-thumb-play"><span>${isPlay?'❚❚':'▶'}</span></div>`}
@@ -93,12 +94,40 @@ function renderRecList(){
    <div class="rec-tools"><input id="recSearch" placeholder="Search recordings" value="${esc(recSearch)}"><button class="${recLauncher==='all'?'sel':''}" data-reclauncher="all">All</button>${recData.groups.map(g=>`<button class="${recLauncher===g.id?'sel':''}" data-reclauncher="${g.id}">${esc(g.name)} · ${g.recordings.length}</button>`).join('')}<button data-recrefresh>Refresh</button></div>
    <div class="rec-stats-inline"><span><strong>${all.length}</strong>clips (${recSize(bytes)})</span><span><strong>${(secs/3600).toFixed(1)}h</strong>recorded</span><span><strong>${withFps}</strong>with FPS</span></div>
  </div>`+
+ `<div class="rec-selbar"><strong data-recselinfo></strong><button type="button" data-recselall>Select all</button><button type="button" data-recselnone>Clear</button><button type="button" class="rec-del" data-recseldel>🗑 Delete selected</button></div>`+
  watchHtml+
  groups.map(g=>{const rs=g.recordings.filter(recMatches);if(!rs.length&&!g.captures.length&&recLauncher==='all')return '';const key=g.id||'none';return `<div class="rec-group"><h2>${esc(g.name)}</h2><span class="small">${g.recordings.length} recordings · ${g.recordings.filter(r=>r.captures.length).length} with FPS data</span></div>${rs.length?`<div class="rec-grid">${rs.map(card).join('')}</div>`:'<div class="empty" style="padding:20px">No recordings here yet.</div>'}${g.captures.length?`<div class="rec-orphans"><button data-recorphans="${key}">${recOpenOrphans[key]?'Hide':'Show'} ${g.captures.length} FPS captures without a video</button>${recOpenOrphans[key]?`<div class="rec-caps" style="margin-top:8px;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">${g.captures.map(c=>`<div><div class="small" style="margin-bottom:4px">${recTime(c.start)}</div>`+recCap(c)+`</div>`).join('')}</div>`:''}</div>`:''}`}).join('');
- const v=box.querySelector('video');if(v)v.addEventListener('error',()=>{const n=box.querySelector('[data-recvideoerr]');if(n)n.hidden=false});recAfterRender(box);
+ const v=box.querySelector('video');if(v)v.addEventListener('error',()=>{const n=box.querySelector('[data-recvideoerr]');if(n)n.hidden=false});recAfterRender(box);recSelPaint();
  const q=$('#recSearch');q.oninput=()=>{recSearch=q.value;const pos=q.selectionStart;renderRecList();const n=$('#recSearch');n.focus();n.setSelectionRange(pos,pos)};
 }
+// Selecting several videos. Only videos on screen stay selected, so Delete never touches a hidden one.
+const recSel=new Set();let recSelLast=null,recSelBusy=false;
+const recSelCss=document.createElement('style');recSelCss.textContent=`#recList button.rec-pick{position:absolute;top:7px;right:7px;z-index:4;width:26px;height:26px;min-width:0;padding:0;border-radius:7px;border:2px solid rgba(255,255,255,.75);background:rgba(8,10,14,.6);color:transparent;font-size:15px;font-weight:700;line-height:1;cursor:pointer}#recList button.rec-pick:hover{color:rgba(255,255,255,.7)}#recList button.rec-pick[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#14200f}.rec-card.picked{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent)}.rec-selbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px;font-size:13px}.rec-selbar.on{position:sticky;top:8px;z-index:20;padding:9px 12px;border:1px solid var(--accent);border-radius:10px;background:#161d24;box-shadow:0 8px 22px rgba(0,0,0,.4)}.rec-selbar button{padding:6px 11px;font-size:12px}`;document.head.append(recSelCss);
+const recCards=()=>[...document.querySelectorAll('#recList [data-card]')];
+function recSelPaint(){const box=$('#recList');if(!box)return;const cards=recCards(),shown=new Set(cards.map(c=>c.dataset.card));
+ for(const id of recSel)if(!shown.has(id))recSel.delete(id);
+ let bytes=0;for(const c of cards){const on=recSel.has(c.dataset.card);c.classList.toggle('picked',on);c.querySelector('.rec-pick').setAttribute('aria-pressed',on);if(on)bytes+=recFind(c.dataset.card)?.size||0}
+ const bar=box.querySelector('.rec-selbar');if(!bar)return;const n=recSel.size;bar.hidden=!cards.length;bar.classList.toggle('on',n>0);
+ bar.querySelector('[data-recselinfo]').textContent=n?`${n} selected · ${recSize(bytes)}`:'';
+ bar.querySelector('[data-recselall]').hidden=n===shown.size;bar.querySelector('[data-recselnone]').hidden=!n;
+ const del=bar.querySelector('[data-recseldel]');del.hidden=!n;del.disabled=recSelBusy}
+function recSelToggle(id,range){const ids=recCards().map(c=>c.dataset.card),a=ids.indexOf(recSelLast),b=ids.indexOf(id),on=!recSel.has(id);
+ for(const x of range&&a>=0&&b>=0?ids.slice(Math.min(a,b),Math.max(a,b)+1):[id])on?recSel.add(x):recSel.delete(x);
+ recSelLast=id;recSelPaint()}
+async function recSelDelete(){const picked=[...recSel].map(recFind).filter(Boolean),n=picked.length;if(!n||recSelBusy)return;
+ const names=picked.slice(0,5).map(r=>r.name).join('\n')+(n>5?`\n…and ${n-5} more`:'');
+ if(!confirm(`Delete ${n} video${n>1?'s':''} (${recSize(picked.reduce((a,r)=>a+r.size,0))})? ${n>1?'They move':'It moves'} to the Recycle Bin, so you can restore ${n>1?'them':'it'} from there.\n\n${names}`))return;
+ const ids=picked.map(r=>r.id);if(ids.includes(recPlaying))recPlaying=null;if(recEdit&&ids.includes(recEdit.id))recEdit=null;
+ recSelBusy=true;renderRecList();
+ const ok=await recPost('rec-delete-many',{ids});recSelBusy=false;
+ if(ok){recSel.clear();recSelPaint();toast(`Moved ${n} video${n>1?'s':''} to the Recycle Bin.`)}else loadRecordings()}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&page==='recordings'&&recSel.size&&!document.querySelector('dialog[open]')){recSel.clear();recSelPaint()}});
 document.addEventListener('click',async e=>{if(page!=='recordings')return;
+ const pick=e.target.closest('[data-recsel]')||(recSel.size&&!e.target.closest('button')&&e.target.closest('[data-card] .rec-thumb'));
+ if(pick){recSelToggle(pick.closest('[data-card]').dataset.card,e.shiftKey);return}
+ if(e.target.closest('[data-recselall]')){recCards().forEach(c=>recSel.add(c.dataset.card));recSelPaint();return}
+ if(e.target.closest('[data-recselnone]')){recSel.clear();recSelPaint();return}
+ if(e.target.closest('[data-recseldel]')){await recSelDelete();return}
  const playTarget=e.target.closest('[data-recplay]');
  if(playTarget&&!e.target.closest('button')){const id=playTarget.dataset.recplay;recPlaying=recPlaying===id?null:id;renderRecList();if(recPlaying)window.scrollTo({top:0,behavior:'smooth'});return}
  const b=e.target.closest('button');if(!b)return;const d=b.dataset;
@@ -283,7 +312,7 @@ document.addEventListener('input',e=>{if(page!=='recordings')return;const t=e.ta
 
 // ---------------------------------------------------------------- built-in recorder (recorder.py)
 let recRecSig='',recRecBusy=false,recIntroShown=false;
-const recRecCss=document.createElement('style');recRecCss.textContent=`.rr-dlg{width:min(620px,94vw);max-height:90vh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px 24px}.rr-dlg[open]{display:grid;gap:12px}.rr-dlg::backdrop{background:rgba(5,8,12,.72)}.rr-dlg h2{margin:0;font-size:20px}.rr-dlg h3{margin:6px 0 0;font-size:14px}.rr-choice{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:8px}.rr-ram{font-size:13px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#11161b}.rr-keyin{width:auto;min-width:44px;max-width:130px;text-align:center;cursor:pointer;border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;padding:4px 9px;font:600 13px Consolas,monospace;background:#11161b;color:var(--text)}.rr-keyin:focus{border-color:var(--accent);outline:none}.rr-card{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px 18px;margin:0 0 14px;display:grid;gap:10px}.rr-card h3{margin:0;font-size:15px}.rr-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rr-row.between{justify-content:space-between}.rr-keys{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.rr-key{border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;padding:3px 9px;font:600 12px Consolas,monospace;background:#11161b;color:var(--text)}.rr-prog{width:100%;height:10px;accent-color:#bded94}.rr-err{color:#ffb4b4;font-size:12px}.rr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px 16px}.rr-grid label{display:grid;gap:4px;font-size:12px;color:var(--muted)}.rr-grid input[type=text],.rr-grid input[type=number],.rr-grid select{padding:6px 8px}.rr-modal{position:fixed;inset:0;background:rgba(5,8,12,.72);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}.rr-dialog{max-width:620px;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px 26px;display:grid;gap:12px;max-height:90vh;overflow:auto}.rr-dialog h2{margin:0;font-size:20px}.rr-dialog ul{margin:0;padding-left:20px;display:grid;gap:7px;font-size:13.5px}.rr-note{font-size:12px;color:var(--muted)}`;document.head.append(recRecCss);
+const recRecCss=document.createElement('style');recRecCss.textContent=`.rr-dlg{width:min(620px,94vw);max-height:90vh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px 24px}.rr-dlg[open]{display:grid;gap:12px}.rr-dlg::backdrop{background:rgba(5,8,12,.72)}.rr-dlg h2{margin:0;font-size:20px}.rr-dlg h3{margin:6px 0 0;font-size:14px}.rr-choice{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:8px}.rr-meters{display:grid;gap:6px}.rr-meter{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;align-items:center;font-size:12px;color:var(--muted)}.rr-bar{position:relative;height:10px;border-radius:5px;overflow:hidden;background:linear-gradient(90deg,#6fbf5a 0 70%,#e0c04a 70% 90%,#e0605a 90%)}.rr-bar i{position:absolute;right:0;top:0;bottom:0;width:100%;background:#11161b;transition:width .08s linear}.rr-ram{font-size:13px;padding:8px 11px;border:1px solid var(--line);border-radius:8px;background:#11161b}.rr-keyin{width:auto;min-width:44px;max-width:130px;text-align:center;cursor:pointer;border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;padding:4px 9px;font:600 13px Consolas,monospace;background:#11161b;color:var(--text)}.rr-keyin:focus{border-color:var(--accent);outline:none}.rr-card{border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:14px 18px;margin:0 0 14px;display:grid;gap:10px}.rr-card h3{margin:0;font-size:15px}.rr-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.rr-row.between{justify-content:space-between}.rr-keys{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.rr-key{border:1px solid var(--line);border-bottom-width:3px;border-radius:7px;padding:3px 9px;font:600 12px Consolas,monospace;background:#11161b;color:var(--text)}.rr-prog{width:100%;height:10px;accent-color:#bded94}.rr-err{color:#ffb4b4;font-size:12px}.rr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px 16px}.rr-grid label{display:grid;gap:4px;font-size:12px;color:var(--muted)}.rr-grid input[type=text],.rr-grid input[type=number],.rr-grid select{padding:6px 8px}.rr-modal{position:fixed;inset:0;background:rgba(5,8,12,.72);z-index:60;display:flex;align-items:center;justify-content:center;padding:20px}.rr-dialog{max-width:620px;width:100%;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px 26px;display:grid;gap:12px;max-height:90vh;overflow:auto}.rr-dialog h2{margin:0;font-size:20px}.rr-dialog ul{margin:0;padding-left:20px;display:grid;gap:7px;font-size:13.5px}.rr-note{font-size:12px;color:var(--muted)}`;document.head.append(recRecCss);
 function recRecorder(){return recLive&&recLive.recorder?recLive.recorder:null}
 async function recrAct(action,args={},msg){try{const r=await fetch('/api/'+action,{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:JSON.stringify(args)});const d=await r.json();if(!r.ok)throw Error(d.error);if(d.live)recLive=d.live;if(msg)toast(msg);recRecSig='';recRenderRecorder(true);return true}catch(e){toast(e.message);recRecSig='';recRenderRecorder(true);return false}}
 function recrKeyHtml(k){return `<span class="rr-key">${esc(k)}</span>`}
@@ -306,6 +335,7 @@ function recRenderRecorder(force){
  <div class="rr-keys">${recrKeyHtml(s.toggleKey)} start / stop recording ${s.replayEnabled?`${recrKeyHtml(s.replayKey)} save the last ${recrLen(s.replaySeconds)}`:''}</div>
  <div class="rr-row"><button data-recr="toggle" ${on?'':'disabled'}>${r.recording?'■ Stop recording':'● Start recording'}</button>${s.replayEnabled?`<button data-recr="replay" ${on?'':'disabled'}>Save last ${recrLen(s.replaySeconds)}</button>`:''}${r.running?`<button data-recr="stop" ${r.recording?'disabled':''}>Close recorder</button>`:`<button data-recr="start" ${on?'':'disabled'}>Open recorder now</button>`}<button data-recr="settings">⚙ Recorder settings</button><button data-recr="intro">How it works</button></div>
  ${r.restartNeeded?'<div class="rr-err" style="color:#d8b26a">Some changes apply the next time the recorder opens. <button data-recr="restart" style="padding:3px 8px;font-size:11px">Restart recorder</button></div>':''}${r.error&&on&&!r.ready?`<div class="small">${esc(r.error)}</div>`:''}${he}
+ ${r.recording?'<div class="rr-meters" id="rrMeters"></div>':''}
 </div>`;
 }
 function recShowIntro(){
@@ -370,6 +400,7 @@ function recrDlgDraw(msg,bad){
  ${s.replayEnabled?`<div class="rr-row">${[15,30,60,120,300,600].map(n=>`<button type="button" data-rr-len="${n}" class="${s.replaySeconds===n?'primary':''}">${n<60?n+'s':n/60+' min'}</button>`).join('')}<label style="margin:0">or <input type="number" min="5" max="1200" data-rr-set="replaySeconds" value="${s.replaySeconds}" style="width:90px"> seconds</label></div>
  <div class="rr-ram">Replay uses about <b data-rr-ram>${recrRam(s.replaySeconds,s.quality,r.bitrates)}</b> of RAM at ${esc(s.quality)} quality, on top of what the recorder itself uses.</div>`:'<div class="rr-note">Replay is off. No memory is set aside for it and its key is free for other apps.</div>'}
  <h3>Video and sound</h3><div class="rr-grid">
+  <label>Sound to record<select data-rr-set="audioSource">${opt('desktop',s.audioSource,'Desktop sound (everything you hear)')}${opt('game',s.audioSource,'Game sound only (silent with no game open)')}</select></label>
   <label>Quality (higher uses more RAM and disk)<select data-rr-set="quality">${opt('standard',s.quality,'Standard')}${opt('high',s.quality,'High')}${opt('ultra',s.quality,'Ultra')}</select></label>
   <label>Frame rate<select data-rr-set="fps">${opt(60,s.fps,'60 FPS')}${opt(30,s.fps,'30 FPS')}</select></label>
   <label>Resolution<select data-rr-set="resolution">${opt('1080p',s.resolution,'1080p')}${opt('native',s.resolution,'Your screen size')}</select></label>
@@ -381,3 +412,11 @@ function recrDlgDraw(msg,bad){
  <div class="rr-row between">${r.installed?`<span class="rr-note">Recorder ${esc(r.version||'')} <button type="button" data-rr-remove>Remove recorder</button></span>`:'<span></span>'}<button type="button" class="primary" data-rr-close>Done</button></div>`;
 }
 window.openRecorderSettings=openRecorderSettings;
+
+// Live sound levels, shown on the Recorder card while it records.
+let recrMeterBusy=false;
+setInterval(async()=>{const box=$('#rrMeters');if(!box||document.hidden||recrMeterBusy)return;recrMeterBusy=true;
+ try{const r=await fetch('/api/recorder-levels');if(!r.ok)return;const d=await r.json();
+  if(box.childElementCount!==d.meters.length)box.innerHTML=d.meters.map(m=>`<div class="rr-meter"><span>${esc(m.label)}</span><div class="rr-bar" role="meter" aria-label="${esc(m.label)} level" aria-valuemin="0" aria-valuemax="100"><i></i></div></div>`).join('');
+  d.meters.forEach((m,i)=>{const bar=box.children[i].querySelector('.rr-bar');bar.firstElementChild.style.width=(100-m.level*100)+'%';bar.setAttribute('aria-valuenow',Math.round(m.level*100))});
+ }catch(e){}finally{recrMeterBusy=false}},100);

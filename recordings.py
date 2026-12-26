@@ -18,6 +18,7 @@ MIME = {
     '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
     '.webp': 'image/webp', '.gif': 'image/gif',
 }
+STANDALONE_GAMES = ('darner.exe', 'coroq-engine.exe')  # games that run from outside every launcher folder; filed Unsorted
 IGNORED_EXE = ('unins', 'uninstall', 'crash', 'helper', 'update', 'setup', 'redist', 'dxsetup', 'launcher', 'installer', 'elevate')
 TOLERANCE = 8  # seconds of slack when pairing captures with recordings
 INDEX_LOCK = threading.RLock()
@@ -336,6 +337,14 @@ def launcher_for_process(h, name, when=None):
         if opened: return max(opened)[1], 'launch history'
     return '', ''
 
+def standalone_game(pid, name):
+    """A known game that is not one of the hub's launchers, so it must not be filed under one by its program name."""
+    name = name.lower()
+    if name in STANDALONE_GAMES: return True
+    # LarpCity (CNF-Larp builds) is also called larp.exe, like Larp More Better. Only its folder tells them apart.
+    if name != 'larp.exe': return False
+    return any(part.startswith('cnf-larp') for part in process_path(pid).lower().replace('\\', '/').split('/'))
+
 def running_game(h, procs):
     """Best guess of the running game: {'launcher','process','pid'}."""
     exes = launcher_exes(h)
@@ -343,6 +352,8 @@ def running_game(h, procs):
     for pid, name in hits:
         owner = launcher_for_path(h, process_path(pid))
         if owner: return {'launcher': owner, 'process': name, 'pid': pid}
+    for pid, name in procs:
+        if standalone_game(pid, name): return {'launcher': '', 'process': name, 'pid': pid, 'other': True}
     for pid, name in hits:
         owner, _ = launcher_for_process(h, name)
         if owner: return {'launcher': owner, 'process': name, 'pid': pid}
@@ -608,6 +619,7 @@ def listing(h, live=None):
     def capture_launcher(c):
         known = index['captureLaunchers'].get(norm(c['path']))
         if known and any(p['id'] == known for p in profiles): return known, 'detected live'
+        if known == '': return '', ''  # seen live in a game that has no launcher here
         with h.LOCK: return launcher_for_process(h, c['process'], c['start'])
     profile_ids = {p['id'] for p in profiles}
     for r in recs:
@@ -822,6 +834,20 @@ def delete_recording(h, ident):
         with m.lock: m.changed += 1
     with h.LOCK: h.event('Moved to Recycle Bin: ' + path.name); h.persist()
 
+def delete_recordings(h, ids):
+    """Delete several recordings. One that cannot be deleted does not stop the others."""
+    if not isinstance(ids, list) or not ids: raise ValueError('Select at least one video.')
+    ids = list(dict.fromkeys(str(i) for i in ids))
+    listing(h)
+    failed = []
+    for ident in ids:
+        name = Path(_last_paths.get(ident) or '').name or 'A video no longer in the list'
+        try: delete_recording(h, ident)
+        except (ValueError, OSError) as e: failed.append(name + ': ' + str(e))
+    if failed:
+        more = ' And %d more.' % (len(failed) - 3) if len(failed) > 3 else ''
+        raise ValueError('Moved %d of %d to the Recycle Bin. Not deleted: %s%s' % (len(ids) - len(failed), len(ids), '; '.join(failed[:3]), more))
+
 def action(h, name, args):
     if name.startswith('rec-recorder-'):
         import recorder
@@ -841,6 +867,7 @@ def action(h, name, args):
         if {'obs64.exe', 'capframex.exe'} <= names: raise ValueError('OBS and CapFrameX are already open.')
         ensure_apps_async(h); return
     if name == 'rec-delete': return delete_recording(h, args['id'])
+    if name == 'rec-delete-many': return delete_recordings(h, args.get('ids'))
     if name == 'rec-open': os.startfile(str(path_for(h, args['id']))); return
     if name == 'rec-reveal':
         subprocess.Popen(['explorer', '/select,', str(path_for(h, args['id']))]); return
@@ -1024,7 +1051,8 @@ class Monitor:
         with self.lock:
             if kind == 'cfx-start':
                 launcher = self.launcher_now(d.get('pid')) if live else ''
-                self.cfx.update(capturing=True, start=t, process=d['process'], pid=d.get('pid'), launcher=launcher)
+                other = live and not launcher and bool((self.game or {}).get('other'))
+                self.cfx.update(capturing=True, start=t, process=d['process'], pid=d.get('pid'), launcher=launcher, other=other)
                 if live:
                     if self.obs['recording'] and not self.rec_launcher: self.rec_launcher = launcher
                     self.open_notice('cfx-start')
@@ -1039,7 +1067,7 @@ class Monitor:
                 if live:
                     self.recent_captures.append((d['path'], self.cfx['launcher'], t))
                     self.recent_captures = self.recent_captures[-20:]
-                    if self.cfx['launcher']:
+                    if self.cfx['launcher'] or self.cfx.get('other'):
                         with INDEX_LOCK:
                             index = load_index(self.h)
                             index['captureLaunchers'][norm(d['path'])] = self.cfx['launcher']

@@ -365,6 +365,7 @@ def check_compatibility(data,profile,assumed_framework=None):
     comp=data.get('compatibility') or classify_package(data.get('files') or [],None,data.get('name',''),data.get('source',''),data.get('kind',''))
     compat=list(comp.get('compat') or ['any'])
     is_loader=bool(comp.get('isLoader'))
+    if not is_loader and has_vise_package(data.get('files')): compat=['vise']  # ViceHook has no packages.
     loader_fw=comp.get('loaderFramework') or ''
     # Legacy manifests can predate bundled-loader detection.
     bundles_vh=not is_loader and (bool(comp.get('bundlesViceHook')) or
@@ -1134,6 +1135,8 @@ def exclude_managed(h,profile,entries):
 def automatic_prefix(files):
     """Recognize a bundled mods folder, a runner bin layout or one ZIP wrapper."""
     if not files: return ''
+    # These keep their folders; special_routes places each file.
+    if has_vise_package(files) or launcher_layout(files) is not None: return ''
     for rel in files:
         parts=rel.split('/')
         low=[x.lower() for x in parts]
@@ -1142,12 +1145,174 @@ def automatic_prefix(files):
             return '/'.join(parts[:-2])
         if len(parts) in (2,3) and low[-2]=='mods':
             return '/'.join(parts[:-1])
-    first=files[0].split('/')[0]
-    if first.lower() in ('scripts','plugins','mods','bin'): return ''
-    if all(f.startswith(first+'/') for f in files) and any(
-            len(f.split('/'))==2 and f.lower().endswith('.asi') for f in files):
-        return first
+    return wrapper_prefix(files)
+
+
+# Read-me files and screenshots often sit beside the folder that holds the mod.
+_EXTRAS=('.txt','.md','.png','.jpg','.jpeg','.gif','.webp','.url','.pdf','.html')
+_CODE=('.asi','.luau','.vmod','.lua')
+
+def wrapper_prefix(files):
+    """The folder (or folders inside each other) a ZIP wraps its mod in, or '' if it has none."""
+    payload=[f for f in files if '/' in f or not f.lower().endswith(_EXTRAS)]
+    prefix=''
+    while payload:
+        rest=[f[len(prefix):] for f in payload]
+        heads={f.split('/')[0] for f in rest}
+        if len(heads)!=1 or any('/' not in f for f in rest): break
+        head=heads.pop()
+        if head.lower() in ('scripts','plugins','mods','bin'): break
+        prefix+=head+'/'
+    if not prefix: return ''
+    inner=[f[len(prefix):].lower().split('/') for f in payload]
+    top=[p[0] for p in inner if len(p)==1]
+    if any(name.endswith('.asi') for name in top): return prefix[:-1]
+    # A DLL mod such as homestead loads from its own folder, so that folder stays.
+    if any(name.endswith('.dll') for name in top): return ''
+    if any(p[-1].endswith(_CODE) and (len(p)==1 or p[0] in ('scripts','plugins')) for p in inner):
+        return prefix[:-1]
     return ''
+
+
+_INSTALL_SCRIPT=re.compile(r'(?:[0-9]+ ?[-_. ] ?)?install(?:er)?(?:[-_ ]?[\w()-]+)?\.(?:bat|cmd)',re.I)
+
+def own_installer(files):
+    """The install script of a mod that only works after running it, else ''.
+
+    Copying such a mod into a launcher does nothing: it has no plugin or script for the loader to pick up.
+    """
+    if any(f.lower().endswith(_CODE) for f in files): return ''
+    heads={f.split('/')[0] for f in files}
+    cut=len(next(iter(heads)))+1 if len(heads)==1 and all('/' in f for f in files) else 0
+    inner=[f[cut:] for f in files]
+    # A ZIP laid out as launcher folders can simply be copied, whether or not it also ships a script.
+    if any('/' in f and f.split('/')[0].lower() in ('mods','plugins','scripts') for f in inner): return ''
+    found=sorted(full for full,f in zip(files,inner) if '/' not in f and _INSTALL_SCRIPT.fullmatch(f))
+    return found[0] if found else ''
+
+
+_UNINSTALL_SCRIPT=re.compile(r'(?:[0-9]+ ?[-_. ] ?)?uninstall(?:er)?(?:[-_ ]?[\w()-]+)?\.(?:bat|cmd)',re.I)
+
+def own_uninstaller(files):
+    """The uninstall script beside a mod's own install script, else ''."""
+    installer=own_installer(files)
+    if not installer: return ''
+    folder=installer.rpartition('/')[0]
+    found=sorted(f for f in files if f.rpartition('/')[0]==folder and _UNINSTALL_SCRIPT.fullmatch(f.rpartition('/')[2]))
+    return found[0] if found else ''
+
+
+OWN_INSTALLER_MESSAGE=(' has its own installer, so copying its files into a launcher does nothing. '
+                       'Open My mods and press Run its installer.')
+
+def installer_folder(h,pid):
+    return h.DATA/'mod-installers'/package(h,pid)[0].name
+
+
+def _installer_copy(h,pid):
+    """The folder a mod's installer runs in, filled from the library the first time only.
+
+    These installers keep their undo backup beside themselves, so this copy is never overwritten
+    and stays when the mod is removed from the library.
+    """
+    keep=installer_folder(h,pid)
+    if keep.is_symlink() or keep.is_junction(): raise ValueError('Linked installer folders are unsupported.')
+    if not keep.is_dir():
+        keep.parent.mkdir(parents=True,exist_ok=True)
+        temp=keep.with_name(keep.name+'.partial')  # a half-made copy never counts as the real one
+        shutil.rmtree(temp,ignore_errors=True)
+        shutil.copytree(package(h,pid)[0]/'content',temp)
+        temp.rename(keep)
+    return keep
+
+
+def run_own_installer(h,pid,uninstall=False):
+    """Open a mod's own install or uninstall script in its own window, from a lasting copy of the mod."""
+    root,data=package(h,pid)
+    script=(own_uninstaller if uninstall else own_installer)(data.get('files') or [])
+    if not script: raise ValueError(data['name']+' has no '+('uninstaller' if uninstall else 'installer')+' of its own.')
+    path=_installer_copy(h,pid)/safe_name(script)
+    # cmd.exe reads these characters as commands, so a name using them is never passed to it.
+    if not re.fullmatch(r'[\w .()\[\]-]+',path.name) or not path.is_file() or path.is_symlink():
+        raise ValueError('This script can’t be started here. Open the mod’s folder and run it yourself.')
+    if os.name!='nt': raise ValueError('Mod installers only run on Windows.')
+    subprocess.Popen(['cmd.exe','/d','/c','.\\'+path.name],cwd=str(path.parent),
+                     creationflags=subprocess.CREATE_NEW_CONSOLE)
+    if not uninstall:
+        data['installerRan']=True;save(root,data)  # deleting the mod then warns about undoing it first
+    h.event('Started the '+('uninstaller' if uninstall else 'installer')+' for '+data['name'])
+    return data['name']
+
+
+def has_vise_package(files):
+    return any(str(f).replace('\\','/').rsplit('/',1)[-1].lower()=='vise.mod.json' for f in files or [])
+
+
+def vise_packages(files,content=None):
+    """{folder in the ZIP, ending in '/' or '': package id} for VISE one-folder packages."""
+    found={}
+    for rel in files:
+        folder,_,name=rel.rpartition('/')
+        if name.lower()!='vise.mod.json': continue
+        ident=''
+        try: ident=str(json.loads((Path(content)/rel).read_text(encoding='utf-8-sig'))['id'])
+        except (OSError,TypeError,ValueError,KeyError): pass
+        ident=ident or folder.rsplit('/',1)[-1]
+        if not re.fullmatch(r'[\w-][\w.-]*',ident):
+            raise ValueError('This VISE mod has no usable name in its vise.mod.json.')
+        found[folder+'/' if folder else '']=ident
+    return found
+
+
+def launcher_layout(files):
+    """The wrapper ('' or 'folder/') of a ZIP made to be copied over the launcher folder, else None.
+
+    It has both runner files under bin/ and files the launcher loads itself under mods/.
+    """
+    for rel in files:
+        parts=rel.split('/');low=[x.lower() for x in parts]
+        if not low[-1].endswith(_CODE): continue
+        for i in range(len(parts)-2):
+            if low[i]!='bin' or low[i+1] not in ('plugins','scripts'): continue
+            wrapper=''.join(x+'/' for x in parts[:i])
+            if any(f.startswith(wrapper) and f[len(wrapper):].lower().startswith('mods/')
+                   and f.lower().endswith(_CODE+('.dll',)) for f in files):
+                return wrapper
+    return None
+
+
+def special_routes(files,content,launcher_root,launcher_bin,mods_dir):
+    """Places for ZIPs whose folders matter, on a VISE launcher.
+
+    Returns {file: (base folder, path below it, label, allowed root) or a reason to skip it}.
+    Files that are not listed follow the normal rules.
+    """
+    routes={}
+    packages=vise_packages(files,content)
+    if packages:
+        for rel in files:
+            folder=next((f for f in sorted(packages,key=len,reverse=True) if rel.startswith(f)),None)
+            if folder is not None:
+                routes[rel]=(launcher_bin/'packages'/packages[folder],rel[len(folder):],'packages',launcher_bin)
+            elif rel.lower().endswith(_EXTRAS):
+                routes[rel]='Documentation kept in library'
+        return routes
+    wrapper=launcher_layout(files)
+    if wrapper is None: return routes
+    in_bin=launcher_bin!=launcher_root
+    for rel in files:
+        if not rel.startswith(wrapper): continue
+        inner=rel[len(wrapper):];top,_,rest=inner.partition('/');top=top.lower()
+        if not rest: routes[rel]='Documentation kept in library'
+        elif top=='mods': routes[rel]=(mods_dir,rest,'mods',mods_dir)
+        elif top=='bin' and (in_bin or (rest.split('/')[0].lower() in ('plugins','scripts') and not any(
+                f.lower().startswith((wrapper+rest.split('/')[0]+'/').lower()) for f in files))):
+            sub=rest.split('/')[0].lower()
+            routes[rel]=(launcher_bin,rest,sub if sub in ('plugins','scripts') else 'root',launcher_bin)
+        elif top in ('plugins','scripts') and not in_bin:
+            routes[rel]=(launcher_bin,inner,top,launcher_bin)
+        else: routes[rel]='Made for a different launcher'
+    return routes
 
 
 def package_document(path):
@@ -1201,9 +1366,15 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
     if not prefix and mode=='mods' and not comp.get('isLoader'):
         prefix=automatic_prefix(raw_files)
     # Pre-scan mapped paths so VISE companion folders next to .asi plugins route together
+    vise_route=bool(mode=='mods' and compat_info.get('routeMode')=='vise' and launcher_bin)
+    routes=special_routes(raw_files,root/'content',launcher_root,launcher_bin,target) \
+        if vise_route and not prefix and not comp.get('isLoader') else {}
     mapped_pairs=[]
     skipped=[]
     for rel in raw_files:
+        if isinstance(routes.get(rel),str):
+            skipped.append(dict(source=rel,relative=rel,reason=routes[rel]))
+            continue
         if prefix and not rel.startswith(prefix+'/'):continue
         mapped=rel[len(prefix)+1:] if prefix else rel
         base=mapped.rsplit('/',1)[-1].lower()
@@ -1215,9 +1386,8 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
             mapped.lower().endswith(('.asi','.dll','.lua','.luau','.vmod')) for _,mapped in mapped_pairs):
         # Generic top-level documentation belongs to the stored ZIP, never to a shared mod path.
         skipped.extend(dict(source=rel,relative=mapped,reason='Documentation kept in library')
-                       for rel,mapped in mapped_pairs if package_document(mapped))
-        mapped_pairs=[(rel,mapped) for rel,mapped in mapped_pairs if not package_document(mapped)]
-    vise_route=bool(mode=='mods' and compat_info.get('routeMode')=='vise' and launcher_bin)
+                       for rel,mapped in mapped_pairs if rel not in routes and package_document(mapped))
+        mapped_pairs=[(rel,mapped) for rel,mapped in mapped_pairs if rel in routes or not package_document(mapped)]
     asi_stems={Path(m.rsplit('/',1)[-1]).stem.lower() for _,m in mapped_pairs if m.lower().endswith('.asi')}
     result=[];seen=set()
     owned={}
@@ -1228,8 +1398,10 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
                 if f.get('overriddenBy'):continue
                 owned[str(Path(f['target']).resolve()).casefold()]=dict(mod=item['id'],name=item['name'],profile=ins['profile'])
     for rel,mapped in mapped_pairs:
-        dest_base=target;dest_rel=mapped;routed='mods' if mode=='mods' else 'root'
-        if vise_route:
+        dest_base=target;dest_rel=mapped;routed='mods' if mode=='mods' else 'root';allowed_root=None
+        if rel in routes:
+            dest_base,dest_rel,routed,allowed_root=routes[rel]
+        elif vise_route:
             low=mapped.lower();parts=low.split('/')
             if vise_plugin_path(low,parts,asi_stems):
                 dest_base=launcher_bin/'plugins';routed='plugins'
@@ -1241,7 +1413,7 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
                 dest_base=launcher_bin/'scripts';dest_rel='/'.join(mapped.split('/')[1:]);routed='scripts'
         path=dest_base/dest_rel
         resolved=path.resolve()
-        allowed_root=launcher_bin if routed in ('plugins','scripts') else target
+        allowed_root=allowed_root or (launcher_bin if routed in ('plugins','scripts') else target)
         if not resolved.is_relative_to(allowed_root) or any(x.is_symlink() or x.is_junction() for x in [path,*path.parents]):raise ValueError('Linked destination paths are unsupported.')
         key=str(resolved).casefold()
         if key in seen:raise ValueError('Duplicate destination path.')
@@ -1261,6 +1433,10 @@ def plan_with_compat(h,pid,profile,mode='mods',prefix='',files=None,replacing=No
 
 def plan(h,pid,profile,mode='mods',prefix='',files=None,replacing=None,allow_overrides=False):
     """files and replacing are for updates: the new version's file list and the installation it takes over."""
+    if files is None and replacing is None:
+        data=package(h,pid)[1]
+        if data.get('kind')!='installer' and own_installer(data.get('files') or []):
+            raise ValueError(data['name']+OWN_INSTALLER_MESSAGE)
     root,data,p,result,_,_=plan_with_compat(h,pid,profile,mode,prefix,files,replacing,allow_overrides=allow_overrides)
     return root,data,p,result
 
@@ -1337,6 +1513,15 @@ def _unlink_override(h,profile,mid,record):
         if changed: save(library(h)/item['id'],item)
 
 
+def _prune_package_folders(path):
+    """Delete the folders a removed VISE package file leaves empty, up to packages/."""
+    if not any(p.name.lower()=='packages' and p.parent.name.lower()=='bin' for p in path.parents): return
+    for folder in path.parents:
+        if folder.name.lower()=='packages': return
+        try: folder.rmdir()
+        except OSError: return
+
+
 def remove(h,args):
     root,data=package(h,args['mod'])
     ins=next((i for i in data['installations'] if i['profile']==args['profile']),None)
@@ -1363,7 +1548,9 @@ def remove(h,args):
                 recovery.parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(path,recovery)
             if rec['previous']:h.backup_copy(Path(rec['previous']),path)
-            else:path.unlink(missing_ok=True)
+            else:
+                path.unlink(missing_ok=True)
+                _prune_package_folders(path)
             restored_keys.add(str(path.resolve()).casefold())
         data['installations'].remove(ins);save(root,data)
         # Release any overridden records in other mods that pointed to this removed mod

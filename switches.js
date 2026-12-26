@@ -18,7 +18,8 @@ function switchStyle(){
 .sw-switch:disabled,.sw-tick:disabled{opacity:.35;cursor:not-allowed}
 .sw-tick{width:26px!important;height:26px;margin:0!important;accent-color:var(--accent);cursor:pointer}
 .sw-bar{display:flex;gap:10px;flex-wrap:wrap;justify-content:space-between;align-items:center;margin-bottom:14px}
-.sw-bar h2{margin:0}`;
+.sw-bar h2{margin:0}
+.sw-own{display:block;margin-top:6px;font-size:12px;color:var(--muted)}`;
  document.head.appendChild(st);
 }
 function switchHead(first,launchers){
@@ -36,16 +37,31 @@ function renderSwitches(){
  const trainers=d.trainers.map(t=>`<tr><td><strong>${esc(t.name)}</strong></td>${d.launchers.map(l=>{
   const c=t.cells[l.id];
   return `<td class="sw-cell"><input type="checkbox" class="sw-tick" data-trainer="${esc(t.id)}" data-profile="${esc(l.id)}" aria-label="${esc(t.name)} on ${esc(l.name)}" ${c.on?'checked':''} ${off(l)?'disabled':''}>${c.on?`<small>Press ${esc(c.key)} in game</small>`:''}${c.note?`<small>${esc(c.note)}</small>`:''}</td>`}).join('')}</tr>`).join('');
- const mods=d.mods.map(m=>`<tr><td><strong>${esc(m.name)}</strong></td>${d.launchers.map(l=>{
+ const mods=d.mods.map(m=>`<tr><td><strong>${esc(m.name)}</strong>${m.installer?`<small class="sw-own">Has its own installer <button type="button" data-owninstaller="${esc(m.id)}" ${running?'disabled':''}>Run its installer</button>${m.uninstaller?` <button type="button" data-ownuninstaller="${esc(m.id)}" ${running?'disabled':''}>Run its uninstaller</button>`:''}</small>`:''}</td>${d.launchers.map(l=>{
   const c=m.cells[l.id];
-  return `<td class="sw-cell"><button type="button" class="sw-switch" role="switch" aria-checked="${c.on}" data-mod="${esc(m.id)}" data-profile="${esc(l.id)}" aria-label="${esc(m.name)} on ${esc(l.name)}" ${off(l)?'disabled':''}></button>${c.note?`<small>${esc(c.note)}</small>`:''}</td>`}).join('')}</tr>`).join('');
+  return `<td class="sw-cell"><button type="button" class="sw-switch" role="switch" aria-checked="${c.on}" data-mod="${esc(m.id)}" data-profile="${esc(l.id)}" aria-label="${esc(m.name)} on ${esc(l.name)}" ${off(l)||c.locked?'disabled':''}></button>${c.note?`<small>${esc(c.note)}</small>`:''}</td>`}).join('')}</tr>`).join('');
  $('#content').innerHTML=(running?'<div class="notice">The game is open. Close it to change mods.</div>':'')+
   `<div class="sw-bar"><h2>Trainers</h2></div><div class="sw-wrap"><table class="sw-table">${switchHead('Tick to use',d.launchers)}<tbody>${trainers}</tbody></table></div>`+
   `<div class="sw-bar"><h2>Mods</h2><div><button type="button" data-page="browse">Get more mods</button> <button type="button" class="primary" id="swAdd">+ Add a mod file</button></div></div>`+
   (d.mods.length?`<div class="sw-wrap"><table class="sw-table">${switchHead('On or off',d.launchers)}<tbody>${mods}</tbody></table></div>`:'<div class="empty">No mods yet. Press “Add a mod file” and pick the ZIP you downloaded.</div>');
  $('#swAdd').onclick=()=>pickZIP('',async()=>{render();toast('Added. Now flip its switch on.')});
  document.querySelectorAll('.sw-switch').forEach(b=>b.onclick=()=>flipSwitch('mod-toggle',{profile:b.dataset.profile,mod:b.dataset.mod,on:b.getAttribute('aria-checked')!=='true'}));
+ document.querySelectorAll('[data-owninstaller]').forEach(b=>b.onclick=()=>flipSwitch('mod-own-installer',{mod:b.dataset.owninstaller}));
+ document.querySelectorAll('[data-ownuninstaller]').forEach(b=>b.onclick=()=>flipSwitch('mod-own-installer',{mod:b.dataset.ownuninstaller,uninstall:true}));
  document.querySelectorAll('.sw-tick').forEach(b=>b.onchange=()=>flipSwitch('mod-trainer',{profile:b.dataset.profile,trainer:b.dataset.trainer,on:b.checked}));
+}
+// Shown once, after an update repaired mods an older version installed wrongly.
+let repairShown=false;
+function showRepairSummary(){
+ const r=state&&state.modRepair;if(!r||repairShown)return;repairShown=true;
+ const list=(title,items)=>items.length?`<h3>${title}</h3><ul>${items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'';
+ const d=document.createElement('dialog');d.className='repair-dlg';
+ d.style.cssText='width:min(620px,94vw);max-height:85vh;overflow:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:14px;padding:20px 24px';
+ d.innerHTML=`<h2 style="margin-top:0">We checked your mods</h2>${list('Fixed',r.fixed)}${list('Needs your attention',r.attention)}<button type="button" class="primary">OK</button>`;
+ document.body.appendChild(d);
+ d.querySelector('button').onclick=()=>d.close();
+ d.addEventListener('close',()=>{d.remove();fetch('/api/mod-repair-seen',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Token':state.token},body:'{}'})});
+ d.showModal();
 }
 async function flipSwitch(action,args){
  const ok=await api(action,args);

@@ -7,7 +7,7 @@ background, so people can record with one key and save replay clips without ever
 - Recordings go to the Recordings library; the existing Recordings monitor reads the private OBS
   logs, so the F8 overlay, filing by launcher and FPS pairing keep working.
 """
-import base64, hashlib, json, os, re, secrets, socket, struct, subprocess, threading, time, uuid, zipfile
+import base64, hashlib, json, math, os, re, secrets, socket, struct, subprocess, threading, time, uuid, zipfile
 import configparser
 import urllib.request
 from pathlib import Path
@@ -26,6 +26,7 @@ DEFAULTS = {
     'enabled': False, 'introSeen': False, 'installed': '', 'version': '',
     'toggleKey': '=', 'replayKey': '-', 'hotkeysAlways': False, 'keysMigrated': False, 'replaySeconds': 30,
     'replayEnabled': True,
+    'audioSource': 'desktop',     # desktop = everything you hear, game = only the game's own sound
     'captureMode': 'auto',        # auto = game window (or the frame-gen window), window, display
     'micOn': False, 'fps': 60, 'quality': 'high', 'resolution': '1080p', 'encoder': 'auto',
     'autoLaunch': True, 'closeWithGame': True,
@@ -137,8 +138,8 @@ class ObsError(Exception):
     def __init__(self, message, code=0): super().__init__(message); self.code = code
 
 class ObsWs:
-    def __init__(self, port, password, timeout=5):
-        self.port, self.password, self.timeout = int(port), password or '', timeout
+    def __init__(self, port, password, timeout=5, events=None):
+        self.port, self.password, self.timeout, self.events = int(port), password or '', timeout, events
         self.sock = None; self.buf = b''
 
     def connect(self):
@@ -162,6 +163,7 @@ class ObsWs:
         hello = self._recv_json()
         if hello.get('op') != 0: raise ObsError('Unexpected greeting from the recorder.')
         ident = {'rpcVersion': 1}
+        if self.events is not None: ident['eventSubscriptions'] = self.events
         auth = (hello.get('d') or {}).get('authentication')
         if auth:
             secret = base64.b64encode(hashlib.sha256((self.password + auth['salt']).encode()).digest()).decode()
@@ -220,6 +222,42 @@ class ObsWs:
             message += data
             if fin: return json.loads(message.decode('utf-8'))
 
+
+METER_EVENTS = 1 << 16  # obs-websocket's InputVolumeMeters, sent about 20 times a second
+
+def meter_fraction(mul):
+    """A linear audio peak as a 0..1 bar position on a -60 dB to 0 dB scale."""
+    if mul <= 0: return 0.0
+    return round(max(0.0, min(1.0, (20 * math.log10(mul) + 60) / 60)), 3)
+
+class Meters:
+    """Listens for OBS's volume levels on its own connection, only while a recording is running."""
+    def __init__(self):
+        self.lock = threading.Lock(); self.thread = None; self.levels = {}; self.at = 0.0
+
+    def ensure(self, port, password, wanted):
+        with self.lock:
+            if self.thread and self.thread.is_alive(): return
+            self.thread = threading.Thread(target=self.run, args=(port, password, wanted), daemon=True); self.thread.start()
+
+    def run(self, port, password, wanted):
+        ws = ObsWs(port, password, events=METER_EVENTS)
+        try:
+            ws.connect()
+            while wanted():
+                m = ws._recv_json(); d = m.get('d') or {}
+                if m.get('op') != 5 or d.get('eventType') != 'InputVolumeMeters': continue
+                levels = {}
+                for item in (d.get('eventData') or {}).get('inputs', []):
+                    peaks = [c[1] for c in item.get('inputLevelsMul') or [] if len(c) > 1]
+                    levels[item.get('inputName')] = max(peaks, default=0.0)
+                self.levels, self.at = levels, time.time()
+        except (OSError, ValueError, ObsError): pass
+        finally:
+            ws.close(); self.levels = {}
+
+    def read(self, name):
+        return meter_fraction(self.levels.get(name, 0.0)) if time.time() - self.at < 1 else 0.0
 
 # ---------------------------------------------------------------- install
 JOB = {'state': 'idle', 'progress': 0.0, 'message': '', 'error': ''}
@@ -465,7 +503,7 @@ class Recorder:
         self.ready = False; self.recording = False; self.replay = False; self.target = ''
         self.target_kind = ''; self.last_error = ''; self.notice = None; self.seq = 0
         self.last_replay = None; self.game_gone_since = None; self.launched_at = 0.0; self.connect_after = 0.0
-        self.restart_needed = False; self.base = (1920, 1080); self.stop = False; self.warnings = []; self.target_key = None; self.keys_on = None; self.key_lock = threading.Lock()
+        self.restart_needed = False; self.base = (1920, 1080); self.stop = False; self.warnings = []; self.meters = Meters(); self.audio_names = {}; self.audio_value = None; self.target_key = None; self.keys_on = None; self.key_lock = threading.Lock()
 
     # -- lifecycle
     def start(self, h):
@@ -597,6 +635,7 @@ class Recorder:
                 self.recording = bool(self.ws.request('GetRecordStatus').get('outputActive'))
                 self.replay = bool(s['replayEnabled'] and self.ws.request('GetReplayBufferStatus').get('outputActive'))
                 self.last_error = '; '.join(self.warnings[:3])
+                if self.recording: self.start_meters()
             except (OSError, ObsError) as e:
                 self.last_error = str(e)
                 if self.ws: self.ws.close()
@@ -637,8 +676,17 @@ class Recorder:
         # Game sound and (optionally) the microphone are OBS's own global audio sources, recorded without being in a scene.
         special = self.soft('audio', lambda: ws.request('GetSpecialInputs')) or {}
         desktop, mic = special.get('desktop1'), special.get('mic1')
-        if not desktop: ensure('Desktop Audio', 'wasapi_output_capture', {'device_id': 'default'}); desktop = 'Desktop Audio'
-        self.soft('audio', lambda: ws.request('SetInputMute', {'inputName': desktop, 'inputMuted': False}))
+        if not desktop: ensure('Desktop Audio', 'wasapi_output_capture', {'device_id': 'default'}); desktop = 'Desktop Audio'; self.soft('audio', lambda: self.item_enabled('Desktop Audio', True))
+        game_only = self.ensure_game_sound(ensure) if s['audioSource'] == 'game' else False
+        self.soft('audio', lambda: ws.request('SetInputMute', {'inputName': desktop, 'inputMuted': game_only}))
+        if 'Desktop Audio' in existing and desktop != 'Desktop Audio':  # a source left by an earlier build
+            self.soft('audio', lambda: ws.request('SetInputMute', {'inputName': 'Desktop Audio', 'inputMuted': game_only}))
+        if 'Game Sound' in existing:
+            self.soft('audio', lambda: ws.request('SetInputMute', {'inputName': 'Game Sound', 'inputMuted': not game_only}))
+            if game_only: self.soft('audio', lambda: self.item_enabled('Game Sound', True))
+        self.audio_names = {'Game sound' if game_only else 'Desktop sound': 'Game Sound' if game_only else desktop}
+        if s['micOn']: self.audio_names['Microphone'] = mic or 'Microphone'
+        self.audio_value = None
         if 'Microphone' in existing:  # a source left by an earlier build must follow the same switch
             self.soft('mic', lambda: ws.request('SetInputMute', {'inputName': 'Microphone', 'inputMuted': not s['micOn']}))
         if mic: self.soft('mic', lambda: ws.request('SetInputMute', {'inputName': mic, 'inputMuted': not s['micOn']}))
@@ -646,6 +694,13 @@ class Recorder:
             ensure('Microphone', 'wasapi_input_capture', {'device_id': 'default'})
             self.soft('mic', lambda: self.item_enabled('Microphone', True))
         self.target = ''; self.target_key = None; self.ready = True
+
+    def ensure_game_sound(self, ensure):
+        """OBS's application audio capture (Windows 10 2004 and later). Falls back to desktop sound if refused."""
+        try: ensure('Game Sound', 'wasapi_process_output_capture', {'priority': 2})
+        except ObsError as e:
+            self.warnings.append('Game-only sound is not available, recording desktop sound instead (' + str(e) + ')'); return False
+        return True
 
     def fit(self, name):
         w, hh = self.base
@@ -679,6 +734,7 @@ class Recorder:
             top, exe = 'Game', game['process']
         value = window_value(self.list_items(top, 'window'), exe) if top else ''  # re-read: the window may appear late
         screen = pick_monitor(self.list_items('Display', 'monitor_id'), window_screen_origin(game['pid']) if game else None)
+        self.soft('audio', lambda: self.update_game_sound(game))  # sound comes from the game process, even with a frame-gen presenter
         key = (top, value, screen)
         if key == self.target_key: return
         if top: self.ws.request('SetInputSettings', {'inputName': top, 'inputSettings': {'window': value, 'priority': 2}, 'overlay': True})
@@ -687,6 +743,21 @@ class Recorder:
         self.item_enabled('Display', True)
         self.target_key = key; self.target = (top or 'Display') + ':' + exe
         self.say('Recorder capturing ' + (exe or 'the screen') + (' (screen as backup)' if top else ''))
+
+    def update_game_sound(self, game):
+        if 'Game sound' not in self.audio_names or not game: return
+        value = window_value(self.list_items('Game Sound', 'window'), game['process'])
+        if value == self.audio_value: return
+        self.ws.request('SetInputSettings', {'inputName': 'Game Sound', 'inputSettings': {'window': value, 'priority': 2}, 'overlay': True})
+        self.audio_value = value
+
+    def start_meters(self):
+        s = settings(self.h)
+        self.meters.ensure(s['wsPort'], s['wsPassword'], lambda: self.recording)
+
+    def levels(self):
+        live = bool(self.recording)
+        return {'recording': live, 'meters': [{'label': label, 'level': self.meters.read(name)} for label, name in self.audio_names.items()] if live else []}
 
     # -- actions
     def call(self, fn, wait=25):
@@ -712,6 +783,7 @@ class Recorder:
         except ValueError as e:
             self.last_error = str(e); self.push_notice('warn', 'RECORDER', 'Not ready', [(False, str(e))]); raise
         self.recording = started
+        if started: self.start_meters()
         return 'Recording started' if started else 'Recording stopped'
 
     def save_replay(self):
@@ -766,17 +838,18 @@ class Recorder:
                     'recording': self.recording, 'replayActive': self.replay, 'target': self.target, 'error': self.last_error,
                     'hotkeyErrors': dict(self.hotkeys.errors), 'lastReplay': self.last_replay, 'restartNeeded': self.restart_needed, 'bitrates': QUALITY_BITRATE,
                     'settings': {k: s[k] for k in ('introSeen', 'toggleKey', 'replayKey', 'replaySeconds', 'captureMode', 'micOn', 'fps', 'quality',
-                                                   'resolution', 'encoder', 'autoLaunch', 'closeWithGame', 'hotkeysAlways', 'replayEnabled')}, 'keysActive': bool(self.keys_on)}
+                                                   'resolution', 'encoder', 'autoLaunch', 'closeWithGame', 'hotkeysAlways', 'replayEnabled', 'audioSource')}, 'keysActive': bool(self.keys_on)}
 
 RECORDER = Recorder()
 
 def start(h): RECORDER.start(h)
+def levels(): return RECORDER.levels()
 def status(h):
     RECORDER.h = RECORDER.h or h
     return RECORDER.status()
 
 
-CHOICES = {'captureMode': ('auto', 'window', 'display'), 'quality': tuple(QUALITY_BITRATE), 'resolution': ('1080p', 'native'),
+CHOICES = {'audioSource': ('desktop', 'game'), 'captureMode': ('auto', 'window', 'display'), 'quality': tuple(QUALITY_BITRATE), 'resolution': ('1080p', 'native'),
            'encoder': ('auto', 'x264')}
 RESTART_KEYS = {'replayEnabled', 'replaySeconds', 'fps', 'quality', 'resolution', 'encoder'}
 
@@ -835,7 +908,7 @@ def action(h, name, args):
         if changed & RESTART_KEYS and R.running():
             if R.recording: R.restart_needed = True  # applied after this recording
             else: R.restart()
-        if changed & {'captureMode', 'micOn'}: R.ready = False; R.target = ''; R.target_key = None  # re-apply on the next tick
+        if changed & {'captureMode', 'micOn', 'audioSource'}: R.ready = False; R.target = ''; R.target_key = None  # re-apply on the next tick
         return
     if name == 'rec-recorder-remove':
         import shutil

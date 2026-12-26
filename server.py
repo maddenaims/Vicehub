@@ -7,6 +7,7 @@ import settings_manager
 import mod_manager
 import mod_profiles
 import mod_switches
+import repair
 import github_mods
 import app_update
 import save_manager
@@ -275,7 +276,7 @@ def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
     hub = sys.modules[__name__]
-    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),loadoutIntroPending=not (DATA/'loadout-intro-seen').exists(),modLoadouts=mod_profiles.loadouts_listing(hub),masterModList=mod_profiles.master_list_view(hub),modConflicts=mod_profiles.scan_conflicts(hub),modSwitches=mod_switches.view(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
+    return dict(profiles=state['profiles'], events=state['events'], lastLaunchedId=(last['id'] if last else ''), runningGame=save_manager.running_game(), saves=sorted(saves,key=lambda s:(1 if s.get('pinned') else 0, s['id']),reverse=True), savesVault=str(DATA/'saves'), packagesDir=str(DATA/'packages'), token=TOKEN,settings=settings_manager.catalog(hub),presets=settings_manager.presets(hub),packages=mod_manager.listing(hub),frameworks=mod_manager.frameworks_view(hub),loadoutIntroPending=not (DATA/'loadout-intro-seen').exists(),modLoadouts=mod_profiles.loadouts_listing(hub),masterModList=mod_profiles.master_list_view(hub),modConflicts=mod_profiles.scan_conflicts(hub),modSwitches=mod_switches.view(hub),modRepair=repair.summary(hub),safeMode=diagnostics.safe_mode_status(hub),lastCrash=diagnostics.last_crash_summary(hub),playtime=playtime.summary(hub),desktopPrefs=_desktop_prefs(),githubToken=mod_manager.github_token_status(),launcherRollbacks=launcher_updates.list_rollbacks(hub),installerSessions=mod_manager.installer_status(hub),gameSaves=save_manager.listing(hub),launcherCatalog=launcher_installer.catalog_view(hub),gameDir=launcher_installer.get_game_dir(hub))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass
@@ -327,6 +328,9 @@ class Handler(BaseHTTPRequestHandler):
             if self.path=='/api/hub-custom': return self.respond(customize.view(sys.modules[__name__]))
             if self.path.startswith('/hub-art/'): return customize.serve_art(self,sys.modules[__name__])
             if self.path=='/api/capture-status': return self.respond(recordings.live_status(sys.modules[__name__]) or {})
+            if self.path=='/api/recorder-levels':
+                import recorder
+                return self.respond(recorder.levels())
             if self.path=='/api/recordings': return self.respond(recordings.listing(sys.modules[__name__],recordings.live_status(sys.modules[__name__])))
             if self.path=='/api/projects': return self.respond(projects.listing(sys.modules[__name__]))
             if self.path=='/api/image-inpaint-status': return self.respond(image_inpaint.status())
@@ -483,6 +487,9 @@ class Handler(BaseHTTPRequestHandler):
             self.respond({'ok':True});threading.Thread(target=self.server.shutdown,daemon=True).start();return
         if action=='pick-path':
             return self.respond({'path':pick_path(args.get('kind','folder'),args.get('title',''),args.get('initial',''),args.get('filter',''))})
+        if action=='mod-repair-seen':
+            with LOCK: repair.dismiss(sys.modules[__name__])
+            return self.respond({'ok':True})
         if action=='loadout-intro-seen':
             (DATA/'loadout-intro-seen').touch()
             return self.respond({'ok':True})
@@ -626,7 +633,7 @@ class Handler(BaseHTTPRequestHandler):
                 elif action in ('mod-config-save','mod-config-reset'): extra['configResult']=res
                 elif action=='mod-conflict-resolve': extra['conflictResult']=res
                 self.respond(dict(view(), **extra)); return
-            if action in ('mod-toggle','mod-trainer'):
+            if action in ('mod-toggle','mod-trainer','mod-own-installer'):
                 res=mod_switches.action(sys.modules[__name__],action,args)
                 if not res.get('choice'): mod_switches.enforce(sys.modules[__name__],args.get('profile'))
                 share_amer()
@@ -746,6 +753,8 @@ if __name__=='__main__':
             sys.exit(0)
     ensure_hub_folders()
     for p in state['profiles']: discovery.complete(p, create_missing=True)  # pick up settings files and ensure folders
+    try: repair.run(sys.modules[__name__])
+    except Exception as exc: event('Could not check older mod installs ('+str(exc)+')')
     share_amer()
     persist()
     if not state['profiles'] and not state.get('autoDiscovered'):

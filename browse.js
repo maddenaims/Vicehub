@@ -12,7 +12,8 @@ async function removeMasterDownload(args){
  return api('mod-master-remove',args);
 }
 async function downloadBrowseZip(primary,name,source){
- const url=primary.url, bridge=window.chrome?.webview;
+ // Site links end in "#actuelle". That fragment is not part of the address the download window needs.
+ const url=String(primary.url).split('#')[0], bridge=window.chrome?.webview;
  const args={url,name,source,browseZip:true};
  if(bridge&&/^https:\/\/gta6-mods\.fr\/.*\/(download|telechargement)\/\d+\/?$/i.test(url)){
   const id=crypto.randomUUID();
@@ -32,6 +33,31 @@ async function downloadBrowseZip(primary,name,source){
   toast('Importing '+name+'…');
  }
  return api('mod-download',args);
+}
+// One tap: after a mod lands in the library, turn it on for the launcher that Play uses.
+async function installToPlayLauncher(id){
+ const launcher=getActiveProfile(), pkg=(state.packages||[]).find(x=>x.id===id);
+ if(!pkg)return;
+ if(!launcher){toast('Added to your library. Add a launcher on Home, then turn it on in My mods.');return}
+ if(pkg.kind==='installer'){toast('Added. This one is an installer: run it from your library.');return}
+ const row=(state.modSwitches?.mods||[]).find(x=>x.id===id);
+ if(!row){toast('Added. Loaders and trainers are managed on My mods.');return}
+ if(row.installer)await flipSwitch('mod-own-installer',{mod:id});
+ else if(row.cells[launcher.id]?.on)toast(pkg.name+' is already on for '+launcher.name+'.');
+ else await flipSwitch('mod-toggle',{profile:launcher.id,mod:id,on:true});
+ if(detailPage&&!modDetailOverlay.hidden)renderModPage();
+}
+async function downloadFromModPage(download,install){
+ const page=detailPage, target=browseImportTarget();
+ const known=(state.packages||[]).find(x=>x.kind!=='installer'&&normModUrl(x.source)===normModUrl(page.url));
+ if(install&&known&&!target){await installToPlayLauncher(known.id);return}
+ toast('Downloading '+page.name+'…');
+ const ok=download.exe?await api('mod-download',{url:download.url,name:page.name,source:page.url})
+  :await downloadBrowseZip(download,page.name,page.url);
+ if(!ok)return;
+ if(target)await target(state.added);
+ else if(install)await installToPlayLauncher(state.added);
+ else toast('Added '+page.name+' to your library.');
 }
 let zipAdded=null;
 function pickZIP(source='',onAdded=null){packageSource=source;zipAdded=onAdded;zipPicker.value='';zipPicker.click()}
@@ -316,8 +342,9 @@ function renderModPage(){
   :(mlEntry?(mlEntry.loadoutCount?`✓ In Master List (${mlEntry.loadoutCount} loadout${mlEntry.loadoutCount===1?'':'s'})`:'✓ In Master Mod List — Remove'):'+ Add to Master Mod List');
  const mlBtn=d.url?`<button type="button" class="${inTarget?'':'primary'}" data-master-toggle="${esc(d.url)}" data-master-name="${esc(d.name||'')}" data-master-author="${esc(d.author||'')}" data-master-version="${esc(d.version||'')}" data-master-image="${esc((d.images||[])[0]||'')}" style="width:100%;margin-top:8px">${esc(addBtnLabel)}</button>`:'';
  const fwBadge=browseFwPillHtml(d,false);
- const ghBox=ghPrimary?`<div class="download-option"><strong>GitHub · <a href="${esc(ghPrimary.url)}" target="_blank" rel="noopener noreferrer">${esc(ghPrimary.repo)} ↗</a></strong>${ghExisting?`<p class="small">Already in your library (${esc(ghExisting.github.tag)})${ghExisting.latest?.available?' · Update '+esc(ghExisting.latest.tag)+' available':' · Tracking updates'}.</p><div class="actions" style="margin-top:4px"><button data-openlib="${ghExisting.id}">Manage in library →</button>${ghExisting.latest?.available?`<button class="primary" data-modupdate="${ghExisting.id}">Update</button>`:''}</div>`:`<p class="small">1-click install from GitHub. Adds the latest release to your library and tracks future updates.</p><button class="primary" data-ghquick="${esc(ghPrimary.link||ghPrimary.url)}">Install from GitHub</button><button data-ghbrowse="${esc(ghPrimary.url)}">Choose version</button>`}</div>`:'';
- modModalBody.innerHTML=`<div class="mod-detail-heading"><div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h1 id="modModalTitle">${esc(d.name)}</h1>${fwBadge}</div><p>${esc(d.author?'By '+d.author:'')}${d.published?' · Published '+esc(d.published):''}</p></div><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Original website ↗</a></div>${d.message?`<div class="notice">${esc(d.message)}</div>`:''}<div class="mod-detail-layout"><div>${(d.images||[]).length?`<img class="mod-hero" id="modHero" src="${esc(d.images[0])}" alt="${esc(d.name)}" referrerpolicy="no-referrer"><div class="mod-thumbs">${d.images.length>1?d.images.map(src=>`<button data-modimage="${esc(src)}"><img src="${esc(src)}" alt="View screenshot" loading="lazy"></button>`).join(''):''}</div>`:''}<div class="mod-tabs">${(d.tabs||[]).map(t=>`<button class="${t.name===detailTab?'primary':''}" data-detailtab="${esc(t.name)}">${esc(t.name)}</button>`).join('')}</div><article class="mod-article">${tab?.available?formatModArticleHtml(tab.html):'<p>This section is loaded dynamically by the website. Use Original website to read it there.</p>'}</article><section class="mod-comments" id="modComments"></section></div><aside class="mod-download-panel"><h2>Get this mod</h2><p class="small">Read Installation before choosing a download. Some mods have different packages for different launchers.</p>${mlBtn}${ghBox}${(d.downloads||[]).map((f,i)=>`<div class="download-option"><strong>${esc(f.name.replace(/\s+\d[\d,.]* downloads.*$/i,''))}</strong>${(f.external||f.page)?`<p class="small">${f.external?"The website sends this download to the author's release page.":"Continue through the website's download page, then import the downloaded ZIP or EXE."}</p><a class="button-link" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">${f.external?'Open author downloads ↗':'Open download page ↗'}</a>`:`<button data-detaildownload="${i}" class="primary">Download ${f.exe?'EXE':'ZIP'} to hub</button><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">Open download ↗</a>`}</div>`).join('')||'<p class="small">Open the original page for download options.</p>'}<button id="importDetailZIP" style="width:100%;margin-top:18px">Import downloaded ZIP / EXE</button><p class="small">ZIPs and EXE installers are retained in your library. Installing into a launcher is a separate step.</p><button data-page="mods" style="width:100%">Go to my library →</button></aside></div>`;
+ const playOn=getActiveProfile(),installLabel=tgtLo?`Download into "${tgtLo.name}"`:playOn?`Install on ${playOn.name}`:'';
+ const ghBox=ghPrimary?`<div class="download-option"><strong>GitHub · <a href="${esc(ghPrimary.url)}" target="_blank" rel="noopener noreferrer">${esc(ghPrimary.repo)} ↗</a></strong>${ghExisting?`<p class="small">Already in your library (${esc(ghExisting.github.tag)})${ghExisting.latest?.available?' · Update '+esc(ghExisting.latest.tag)+' available':' · Tracking updates'}.</p><div class="actions" style="margin-top:4px"><button data-openlib="${ghExisting.id}">Manage in library →</button>${ghExisting.latest?.available?`<button class="primary" data-modupdate="${ghExisting.id}">Update</button>`:''}</div>`:`<p class="small">Gets the latest release, turns it on for your Play launcher and tracks future updates.</p><button class="primary" data-ghquick="${esc(ghPrimary.link||ghPrimary.url)}">${esc(installLabel||'Install')} from GitHub</button><button data-ghbrowse="${esc(ghPrimary.url)}">Choose version</button>`}</div>`:'';
+ modModalBody.innerHTML=`<div class="mod-detail-heading"><div><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h1 id="modModalTitle">${esc(d.name)}</h1>${fwBadge}</div><p>${esc(d.author?'By '+d.author:'')}${d.published?' · Published '+esc(d.published):''}</p></div><a href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Original website ↗</a></div>${d.message?`<div class="notice">${esc(d.message)}</div>`:''}<div class="mod-detail-layout"><div>${(d.images||[]).length?`<img class="mod-hero" id="modHero" src="${esc(d.images[0])}" alt="${esc(d.name)}" referrerpolicy="no-referrer"><div class="mod-thumbs">${d.images.length>1?d.images.map(src=>`<button data-modimage="${esc(src)}"><img src="${esc(src)}" alt="View screenshot" loading="lazy"></button>`).join(''):''}</div>`:''}<div class="mod-tabs">${(d.tabs||[]).map(t=>`<button class="${t.name===detailTab?'primary':''}" data-detailtab="${esc(t.name)}">${esc(t.name)}</button>`).join('')}</div><article class="mod-article">${tab?.available?formatModArticleHtml(tab.html):'<p>This section is loaded dynamically by the website. Use Original website to read it there.</p>'}</article><section class="mod-comments" id="modComments"></section></div><aside class="mod-download-panel"><h2>Get this mod</h2><p class="small">Read Installation before choosing a download. Some mods have different packages for different launchers.</p>${mlBtn}${ghBox}${(d.downloads||[]).map((f,i)=>`<div class="download-option"><strong>${esc(f.name.replace(/\s+\d[\d,.]* downloads.*$/i,''))}</strong>${f.external?`<p class="small">The website sends this download to the author's release page.</p><a class="button-link" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">Open author downloads ↗</a>`:`${installLabel&&!f.exe?`<button data-detailinstall="${i}" class="primary">${esc(installLabel)}</button>`:''}<button data-detaildownload="${i}" ${installLabel&&!f.exe?'':'class="primary"'}>${installLabel&&!f.exe?'Download only':`Download ${f.exe?'EXE':'ZIP'} to hub`}</button>${f.page?'<p class="small">A GTA6-Mods window opens. Tick “Verify you are human” if it asks.</p>':''}<a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">Open download ↗</a>`}</div>`).join('')||'<p class="small">Open the original page for download options.</p>'}<button id="importDetailZIP" style="width:100%;margin-top:18px">Import downloaded ZIP / EXE</button><p class="small">ZIPs and EXE installers are retained in your library.</p><button data-page="mods" style="width:100%">Go to my library →</button></aside></div>`;
  loadModComments();
 }
 function modCompatInfo(m){return m?.compatibility||{compat:['any'],isLoader:false,loaderFramework:'',bundlesViceHook:false,reason:'Universal',manualOverride:false}}
@@ -898,7 +925,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.id==='backCatalogue')closeModDetail();
  if(b.dataset.detailtab){detailTab=b.dataset.detailtab;renderModPage()}
  if(b.dataset.modimage){const hero=modModalBody.querySelector('#modHero')||$('#modHero');if(hero)hero.src=b.dataset.modimage}
- if(b.dataset.detaildownload!==undefined){const download=detailPage.downloads[Number(b.dataset.detaildownload)];const target=browseImportTarget();toast('Downloading package…');if(await api('mod-download',{url:download.url,name:detailPage.name,source:detailPage.url})&&target)await target(state.added)}
+ if(b.dataset.detaildownload!==undefined||b.dataset.detailinstall!==undefined){
+  const install=b.dataset.detailinstall!==undefined,download=detailPage.downloads[Number(install?b.dataset.detailinstall:b.dataset.detaildownload)];
+  b.disabled=true;try{await downloadFromModPage(download,install)}catch(error){toast(error.message)}finally{b.disabled=false}
+ }
  if(b.dataset.librarymod){librarySelected=b.dataset.librarymod;modConfigsCache={mod:null,items:null,loading:false};renderLibrary()}
  if(b.dataset.openlib){closeModDetail(true);page='mods';librarySelected=b.dataset.openlib;modConfigsCache={mod:null,items:null,loading:false};render()}
  if(b.dataset.page){closeModDetail(true)}
@@ -910,7 +940,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.switchFw){const p=(state.profiles||[]).find(x=>x.id===b.dataset.switchFw),tgt=b.dataset.switchTarget,lbl=tgt==='vise'?'VISE':'ViceHook';if(confirm(`Switch ${p?.name||'this launcher'} to ${lbl}? Existing conflicting loader files will be backed up and removed first.`)){const ok=await api('mod-switch-framework',{profile:b.dataset.switchFw,target:tgt});if(ok){toast(`Ready for ${lbl} — old loader files backed up and removed.`);if(b.dataset.reopenInstall&&modDialog.open)invalidatePlan()}}return}
  if(b.dataset.installmod){installMod=b.dataset.installmod;const m=state.packages.find(m=>m.id===installMod);$('#installTitle').textContent='Install · '+m.name;let firstOk='';$('#installProfile').innerHTML=state.profiles.map(p=>{const chk=evalModCompat(m,p.id),fwLbl=chk.fw.framework==='none'?'':(' · '+chk.fw.label),tag=chk.compatible?'':' [Incompatible]';if(chk.compatible&&!firstOk)firstOk=p.id;return `<option value="${p.id}">${esc(p.name+fwLbl+tag)}</option>`}).join('');if(b.dataset.targetprofile)$('#installProfile').value=b.dataset.targetprofile;else if(firstOk)$('#installProfile').value=firstOk;const roots=new Set(m.files.map(f=>f.split('/')[0]));$('#installPrefix').value=m.github?.kind==='source'&&roots.size===1?[...roots][0]:'';if($('#installAllowOverrides'))$('#installAllowOverrides').checked=false;$('#archiveHint').textContent='ZIP contents: '+m.files.slice(0,12).join(', ')+(m.files.length>12?'…':'');invalidatePlan();modDialog.showModal()}
  if(b.dataset.removemod&&confirm('Remove this mod’s tracked files from '+state.profiles.find(p=>p.id===b.dataset.profile)?.name+'? Original replaced files will be restored; the hub copy stays retained.'))await api('mod-remove',{mod:b.dataset.removemod,profile:b.dataset.profile});
- if(b.dataset.deletemod&&confirm('Permanently delete this mod’s retained hub files?')){if(await api('mod-delete',{mod:b.dataset.deletemod})){librarySelected=null;renderLibrary()}}
+ if(b.dataset.deletemod&&confirm((state.packages.find(m=>m.id===b.dataset.deletemod)?.installerRan?'You ran this mod’s own installer. Deleting it here does not undo that. If you have not run its uninstaller yet, press Cancel and use “Run its uninstaller” in My mods first.\n\n':'')+'Permanently delete this mod’s retained hub files?')){if(await api('mod-delete',{mod:b.dataset.deletemod})){librarySelected=null;renderLibrary()}}
 });
 document.addEventListener('keydown',e=>{
  if(e.key!=='Escape')return;

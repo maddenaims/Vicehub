@@ -89,7 +89,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('button');i
  if(b.dataset.ghquick){
   const target=browseImportTarget();
   const ok=await ghPost('mod-github-add',{url:b.dataset.ghquick,name:detailPage?.name||'',source:detailPage?.url||''},'Installing from GitHub…');
-  if(ok&&target)await target(state.added);else if(ok){page='mods';librarySelected=state.added||null;render()}
+  if(ok&&target)await target(state.added);else if(ok)await installToPlayLauncher(state.added);
  }
  if('modcheck' in b.dataset){
   const only=b.dataset.modcheck||'';

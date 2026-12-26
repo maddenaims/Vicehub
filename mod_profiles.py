@@ -1317,8 +1317,11 @@ def _simulate_package_targets(h, pkg, profile):
     vise_route = bool(chk.get('routeMode') == 'vise' and launcher_bin)
     raw_files = list(pkg.get('files') or [])
     prefix = mod_manager.automatic_prefix(raw_files)
+    routes = mod_manager.special_routes(raw_files, mod_manager.package(h, pkg['id'])[0]/'content',
+                                        mod_manager.runner_root_dir(profile), launcher_bin, mods_dir) if vise_route else {}
     mapped_pairs = []
     for rel in raw_files:
+        if isinstance(routes.get(rel), str): continue
         base = rel.rsplit('/', 1)[-1].lower()
         if chk.get('stripViceHook') and base == 'vicehook.dll':
             continue
@@ -1331,7 +1334,9 @@ def _simulate_package_targets(h, pkg, profile):
     for _, mapped in mapped_pairs:
         dest_base = mods_dir
         dest_rel = mapped
-        if vise_route:
+        if _ in routes:
+            dest_base, dest_rel = routes[_][:2]
+        elif vise_route:
             low = mapped.lower()
             parts = low.split('/')
             if mod_manager.vise_plugin_path(low, parts, asi_stems):
