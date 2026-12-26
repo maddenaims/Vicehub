@@ -165,6 +165,92 @@ def _has_stash_files(profile,framework):
     except OSError:
         return False
 
+# ---------------------------------------------------------------- AMER with ray tracing off
+# AMER's No-RT and Legacy modes run bin\legacy\larp-legacy.exe. It reads mods from bin\mods and
+# bin\legacy\mods, and loads VISE from bin\legacy, so it never sees <AMER>\mods or the VISE in bin\.
+_AMER_SHARED='.vicehub-amer.json'
+_AMER_VISE_FILES=('xinput1_4.dll','vise_core.dll','vise.ini','ViceHook.dll','ViceHook.ini')
+_AMER_VISE_FOLDERS=('plugins','scripts','profiles','mods')
+
+def _is_link(path):
+    return path.is_symlink() or path.is_junction()
+
+def _link_folder(source,dest):
+    if os.name=='nt':
+        import _winapi
+        _winapi.CreateJunction(str(source),str(dest))
+    else:
+        os.symlink(source,dest,target_is_directory=True)
+
+def _unlink_folder(path):
+    if os.name=='nt':os.rmdir(path)  # removes a junction itself, never what it points to
+    else:os.unlink(path)
+
+def share_amer_mods(profile):
+    """Make an AMER launcher's mods and trainers load with ray tracing off too.
+
+    Only adds links and copies, lists them in .vicehub-amer.json, and only ever removes what is listed."""
+    exe=Path(profile.get('exe') or '')
+    if exe.name.lower()!='amerlauncher.exe':return
+    root=exe.parent
+    bin_dir=root/'bin'
+    legacy=bin_dir/'legacy'
+    if not (legacy/'larp-legacy.exe').is_file() or _is_link(bin_dir) or _is_link(legacy):return
+    manifest=root/_AMER_SHARED
+    try:made=json.loads(manifest.read_text(encoding='utf-8'))
+    except (OSError,ValueError):made={}
+    kept={}
+    def key(path):return path.relative_to(root).as_posix()
+    def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+    def share(source,dest):
+        name=key(dest)
+        if source.is_dir():
+            if _is_link(dest):
+                if name in made:
+                    if dest.exists() and os.path.samefile(source,dest):
+                        kept[name]='link'
+                        return
+                    _unlink_folder(dest)
+                else:return  # Someone else's link.
+            if not dest.exists():
+                _link_folder(source,dest)
+                kept[name]='link'
+            elif dest.is_dir():
+                for child in source.iterdir():
+                    if not _is_link(child):share(child,dest/child.name)
+            return
+        if _is_link(dest):return
+        wanted=digest(source)
+        if dest.exists():
+            # A file that is already there and isn't an untouched copy of ours stays.
+            if not dest.is_file() or made.get(name)!=digest(dest):return
+            if made[name]==wanted:
+                kept[name]=wanted
+                return
+        shutil.copy2(source,dest)
+        kept[name]=wanted
+    try:
+        mods=root/'mods'
+        if mods.is_dir() and not _is_link(mods):share(mods,bin_dir/'mods')
+        if (bin_dir/'vise_core.dll').is_file() and (bin_dir/'xinput1_4.dll').is_file():
+            for file in _AMER_VISE_FILES:
+                if (bin_dir/file).is_file():share(bin_dir/file,legacy/file)
+            for folder in _AMER_VISE_FOLDERS:
+                if (bin_dir/folder).is_dir():share(bin_dir/folder,legacy/folder)
+        for name,value in made.items():
+            if name in kept:continue
+            path=root/safe_name(name)
+            if any(_is_link(x) for x in path.parents if x!=root and x.is_relative_to(root)):continue
+            if _is_link(path):
+                if value=='link':_unlink_folder(path)
+            elif path.is_file() and digest(path)==value:path.unlink()
+    except BaseException:
+        kept={**made,**kept}  # Keep track of everything so a later run can finish.
+        raise
+    finally:
+        if kept:manifest.write_text(json.dumps(kept,indent=1),encoding='utf-8')
+        else:manifest.unlink(missing_ok=True)
+
 def detect_framework(profile):
     """Detect whether a launcher uses ViceHook, VISE, both (conflict), or neither."""
     root=runner_root_dir(profile)

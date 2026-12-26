@@ -266,6 +266,11 @@ def _on_game_exit(hub):
             diagnostics.inspect_crash(hub, rec['profile'], duration_sec=rec['durationSec'], quick_exit=True, save_report=True)
         persist()
 
+def share_amer():
+    for p in state['profiles']:
+        try: mod_manager.share_amer_mods(p)
+        except (OSError,ValueError) as exc: event(p['name']+': could not set up mods for ray tracing off ('+str(exc)+')')
+
 def view():
     saves = [json.loads(p.read_text(encoding='utf-8')) for p in (DATA/'saves').glob('*.json')] if (DATA/'saves').exists() else []
     last = session_sync.last_launcher(sys.modules[__name__])
@@ -613,6 +618,7 @@ class Handler(BaseHTTPRequestHandler):
             if action in ('mod-repair-files','mod-loadout-save','mod-loadout-member','mod-loadout-rename','mod-loadout-delete','mod-loadout-apply','mod-master-add','mod-master-remove','mod-conflict-resolve','mod-config-save','mod-config-reset'):
                 res=mod_profiles.action(sys.modules[__name__],action,args)
                 if action=='mod-loadout-apply': mod_switches.enforce(sys.modules[__name__],res['profile'])
+                share_amer()
                 persist()
                 extra={}
                 if action=='mod-loadout-save': extra['savedLoadoutId']=res['id']
@@ -623,6 +629,7 @@ class Handler(BaseHTTPRequestHandler):
             if action in ('mod-toggle','mod-trainer'):
                 res=mod_switches.action(sys.modules[__name__],action,args)
                 if not res.get('choice'): mod_switches.enforce(sys.modules[__name__],args.get('profile'))
+                share_amer()
                 persist(); self.respond(dict(view(), switchResult=res)); return
             if action.startswith('diag-'):
                 res=diagnostics.action(sys.modules[__name__],action,args)
@@ -638,6 +645,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.respond(dict(view(), desktopPrefs=prefs)); return
             if action.startswith('mod-'):
                 mod_manager.action(sys.modules[__name__],action,args)
+                share_amer()
             elif action.startswith('save-'):
                 res=save_manager.action(sys.modules[__name__],action,args)
                 if isinstance(res, dict):
@@ -712,6 +720,7 @@ class Handler(BaseHTTPRequestHandler):
                 safe_mode=bool(args.get('safeMode'))
                 if safe_mode: diagnostics.enter_safe_mode(sys.modules[__name__],p['id'])
                 if recordings.settings(sys.modules[__name__]).get('autoStart'): recordings.ensure_apps_async(sys.modules[__name__])
+                share_amer()
                 if args.get('direct') and save_manager.direct_play(sys.modules[__name__],p): pass
                 elif exe.suffix.lower()=='.exe': subprocess.Popen([str(exe)],cwd=exe.parent)
                 else: os.startfile(str(exe),cwd=str(exe.parent))
@@ -737,6 +746,7 @@ if __name__=='__main__':
             sys.exit(0)
     ensure_hub_folders()
     for p in state['profiles']: discovery.complete(p, create_missing=True)  # pick up settings files and ensure folders
+    share_amer()
     persist()
     if not state['profiles'] and not state.get('autoDiscovered'):
         threading.Thread(target=auto_discover, daemon=True).start()
